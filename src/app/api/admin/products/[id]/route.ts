@@ -1,4 +1,7 @@
-import { handleAdminDelete, handleAdminUpdate } from "@/lib/auth/admin-crud";
+import {
+  handleAdminDelete,
+  handleStaffAvailabilityOrAdminUpdate,
+} from "@/lib/auth/admin-crud";
 import { productPatchSchema } from "@/lib/domain/admin-schemas";
 
 export async function PATCH(
@@ -6,7 +9,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  return handleAdminUpdate(
+  return handleStaffAvailabilityOrAdminUpdate(
     request,
     "products",
     id,

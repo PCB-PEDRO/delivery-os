@@ -9,8 +9,5 @@ export default async function AdminMenuPage() {
   if (!session.allowed) {
     redirect("/admin/login");
   }
-  if (session.profile.role !== "ADMIN") {
-    redirect("/admin");
-  }
-  return <MenuManager />;
+  return <MenuManager userRole={session.profile.role} />;
 }

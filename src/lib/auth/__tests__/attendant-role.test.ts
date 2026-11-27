@@ -6,11 +6,15 @@ import {
   isAttendantAllowedAdminPath,
   isAttendantProfile,
   isStaffProfile,
+  parseAttendantAvailabilityPatch,
 } from "@/lib/auth/admin-guard";
 import type { Profile } from "@/types/database";
 
 let mockAuthUser: { id: string; email?: string } | null = null;
 let mockProfile: Profile | null = null;
+const mockDbUpdates: Array<{ table: string; payload: unknown; id?: string }> =
+  [];
+const mockDbInserts: Array<{ table: string; payload: unknown }> = [];
 
 vi.mock("@/lib/supabase/config", () => ({
   hasPublicSupabaseEnv: () => true,
@@ -30,14 +34,45 @@ vi.mock("@/lib/supabase/server", () => ({
 
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
-    from: () => ({
+    from: (table: string) => ({
       select: () => ({
         eq: () => ({
           maybeSingle: async () => ({
-            data: mockProfile,
+            data: table === "profiles" ? mockProfile : null,
             error: null,
           }),
         }),
+        order: async () => ({
+          data: [],
+          error: null,
+        }),
+      }),
+      insert: (payload: unknown) => {
+        mockDbInserts.push({ table, payload });
+        return {
+          select: () => ({
+            single: async () => ({
+              data: { id: "new-id", ...(payload as Record<string, unknown>) },
+              error: null,
+            }),
+          }),
+        };
+      },
+      update: (payload: unknown) => ({
+        eq: (_col: string, id: string) => {
+          mockDbUpdates.push({ table, payload, id });
+          return {
+            select: () => ({
+              single: async () => ({
+                data: { id, ...(payload as Record<string, unknown>) },
+                error: null,
+              }),
+            }),
+          };
+        },
+      }),
+      delete: () => ({
+        eq: async () => ({ error: null }),
       }),
     }),
   }),
@@ -89,13 +124,15 @@ describe("ATTENDANT role guards and route rules", () => {
     });
   });
 
-  it("enforces operational-only admin routes for ATTENDANT", () => {
-    // Allowed operational paths
+  it("enforces allowed operational, menu, and coupons routes for ATTENDANT", () => {
+    // Allowed paths
     expect(isAttendantAllowedAdminPath("/admin")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/login")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/pedidos")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/caixa")).toBe(true);
+    expect(isAttendantAllowedAdminPath("/admin/cardapio")).toBe(true);
+    expect(isAttendantAllowedAdminPath("/admin/cupons")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/caixa/reg-123/cupom")).toBe(
       true
     );
@@ -105,11 +142,9 @@ describe("ATTENDANT role guards and route rules", () => {
 
     // Blocked managerial paths
     expect(isAttendantAllowedAdminPath("/admin/vendas")).toBe(false);
-    expect(isAttendantAllowedAdminPath("/admin/cardapio")).toBe(false);
     expect(isAttendantAllowedAdminPath("/admin/equipe")).toBe(false);
     expect(isAttendantAllowedAdminPath("/admin/configuracoes")).toBe(false);
     expect(isAttendantAllowedAdminPath("/admin/personalizacao")).toBe(false);
-    expect(isAttendantAllowedAdminPath("/admin/cupons")).toBe(false);
     expect(isAttendantAllowedAdminPath("/admin/bairros")).toBe(false);
     expect(isAttendantAllowedAdminPath("/admin/ifood")).toBe(false);
     expect(isAttendantAllowedAdminPath("/admin/pedidos/ord-456/editar")).toBe(
@@ -119,10 +154,42 @@ describe("ATTENDANT role guards and route rules", () => {
       false
     );
   });
+
+  it("validates parseAttendantAvailabilityPatch strictly", () => {
+    expect(parseAttendantAvailabilityPatch({ available: false })).toEqual({
+      ok: true,
+      available: false,
+    });
+    expect(parseAttendantAvailabilityPatch({ active: true })).toEqual({
+      ok: true,
+      available: true,
+    });
+    expect(parseAttendantAvailabilityPatch({ is_available: false })).toEqual({
+      ok: true,
+      available: false,
+    });
+
+    const withPrice = parseAttendantAvailabilityPatch({
+      available: false,
+      price: 10,
+    });
+    expect(withPrice.ok).toBe(false);
+    if (!withPrice.ok) expect(withPrice.status).toBe(403);
+
+    const withBasePrice = parseAttendantAvailabilityPatch({ base_price: 25 });
+    expect(withBasePrice.ok).toBe(false);
+    if (!withBasePrice.ok) expect(withBasePrice.status).toBe(403);
+
+    const empty = parseAttendantAvailabilityPatch({});
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) expect(empty.status).toBe(400);
+  });
 });
 
 describe("API handler enforcement for ATTENDANT vs ADMIN", () => {
   beforeEach(() => {
+    mockDbUpdates.length = 0;
+    mockDbInserts.length = 0;
     mockAuthUser = {
       id: "00000000-0000-4000-8000-000000000777",
       email: "atendente@delis.com.br",
@@ -136,7 +203,7 @@ describe("API handler enforcement for ATTENDANT vs ADMIN", () => {
     };
   });
 
-  it("allows ATTENDANT on requireStaffApi and GET /api/admin/me", async () => {
+  it("allows ATTENDANT on requireStaffApi, GET /api/admin/me, GET coupons and GET menu endpoints", async () => {
     const { requireStaffApi } = await import("@/lib/auth/server-admin");
     const staffResult = await requireStaffApi();
     expect(staffResult.ok).toBe(true);
@@ -145,42 +212,287 @@ describe("API handler enforcement for ATTENDANT vs ADMIN", () => {
     }
 
     const { GET: getMe } = await import("@/app/api/admin/me/route");
-    const res = await getMe();
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { profile?: Profile };
-    expect(json.profile?.role).toBe("ATTENDANT");
+    const meRes = await getMe();
+    expect(meRes.status).toBe(200);
+
+    const { GET: getCoupons } = await import("@/app/api/admin/coupons/route");
+    const couponsRes = await getCoupons();
+    expect(couponsRes.status).toBe(200);
+
+    const { GET: getMenu } = await import("@/app/api/admin/menu/route");
+    expect((await getMenu()).status).toBe(200);
+
+    const { GET: getCategories } = await import(
+      "@/app/api/admin/categories/route"
+    );
+    expect((await getCategories()).status).toBe(200);
+
+    const { GET: getProducts } = await import(
+      "@/app/api/admin/products/route"
+    );
+    expect((await getProducts()).status).toBe(200);
+
+    const { GET: getAddonGroups } = await import(
+      "@/app/api/admin/addon-groups/route"
+    );
+    expect((await getAddonGroups()).status).toBe(200);
+
+    const { GET: getAddonItems } = await import(
+      "@/app/api/admin/addon-items/route"
+    );
+    expect((await getAddonItems()).status).toBe(200);
   });
 
-  it("returns HTTP 403 for ATTENDANT on ADMIN-only routes (dashboard, team, products)", async () => {
-    const { requireAdminApi } = await import("@/lib/auth/server-admin");
-    const adminResult = await requireAdminApi();
-    expect(adminResult.ok).toBe(false);
-    if (!adminResult.ok) {
-      expect(adminResult.response.status).toBe(403);
-    }
-
-    const { GET: getDashboard } = await import(
-      "@/app/api/admin/dashboard/route"
+  it("returns HTTP 403 when ATTENDANT attempts to create, edit or delete coupons", async () => {
+    const { POST: postCoupon } = await import("@/app/api/admin/coupons/route");
+    const postRes = await postCoupon(
+      new Request("http://localhost:3000/api/admin/coupons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: "TESTE10",
+          discount_type: "PERCENTAGE",
+          discount_value: 10,
+        }),
+      })
     );
-    const dashRes = await getDashboard(
-      new Request("http://localhost:3000/api/admin/dashboard")
-    );
-    expect(dashRes.status).toBe(403);
+    expect(postRes.status).toBe(403);
 
-    const { GET: getTeam } = await import("@/app/api/admin/team/route");
-    const teamRes = await getTeam();
-    expect(teamRes.status).toBe(403);
+    const { PATCH: patchCoupon, DELETE: deleteCoupon } = await import(
+      "@/app/api/admin/coupons/[id]/route"
+    );
+    const patchRes = await patchCoupon(
+      new Request("http://localhost:3000/api/admin/coupons/coup-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: false }),
+      }),
+      { params: Promise.resolve({ id: "coup-1" }) }
+    );
+    expect(patchRes.status).toBe(403);
+
+    const delRes = await deleteCoupon(
+      new Request("http://localhost:3000/api/admin/coupons/coup-1", {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: "coup-1" }) }
+    );
+    expect(delRes.status).toBe(403);
+  });
+
+  it("allows ATTENDANT to pause/reactivate products and addon items, but returns 403 for price/name edits", async () => {
+    const { PATCH: patchProduct } = await import(
+      "@/app/api/admin/products/[id]/route"
+    );
+
+    const okPause = await patchProduct(
+      new Request("http://localhost:3000/api/admin/products/prod-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: false }),
+      }),
+      { params: Promise.resolve({ id: "prod-1" }) }
+    );
+    expect(okPause.status).toBe(200);
+    expect(mockDbUpdates[0]).toEqual({
+      table: "products",
+      id: "prod-1",
+      payload: { available: false },
+    });
+
+    const rejectPrice = await patchProduct(
+      new Request("http://localhost:3000/api/admin/products/prod-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base_price: 1.0 }),
+      }),
+      { params: Promise.resolve({ id: "prod-1" }) }
+    );
+    expect(rejectPrice.status).toBe(403);
+
+    const rejectNameAndAvail = await patchProduct(
+      new Request("http://localhost:3000/api/admin/products/prod-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ available: true, name: "Outro Nome" }),
+      }),
+      { params: Promise.resolve({ id: "prod-1" }) }
+    );
+    expect(rejectNameAndAvail.status).toBe(403);
+
+    const { PATCH: patchAddonItem } = await import(
+      "@/app/api/admin/addon-items/[id]/route"
+    );
+    const okAddonPause = await patchAddonItem(
+      new Request("http://localhost:3000/api/admin/addon-items/item-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ available: false }),
+      }),
+      { params: Promise.resolve({ id: "item-1" }) }
+    );
+    expect(okAddonPause.status).toBe(200);
+
+    const rejectAddonPrice = await patchAddonItem(
+      new Request("http://localhost:3000/api/admin/addon-items/item-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ price: 0 }),
+      }),
+      { params: Promise.resolve({ id: "item-1" }) }
+    );
+    expect(rejectAddonPrice.status).toBe(403);
+    expect(mockDbUpdates).toHaveLength(2);
+  });
+
+  it("allows ATTENDANT to create addon groups and addon items, but returns 403 on DELETE and admin-only routes", async () => {
+    const { POST: postAddonGroup } = await import(
+      "@/app/api/admin/addon-groups/route"
+    );
+    const grpRes = await postAddonGroup(
+      new Request("http://localhost:3000/api/admin/addon-groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          product_id: "00000000-0000-4000-8000-000000000301",
+          name: "Extras",
+          min_select: 0,
+          max_select: 3,
+          sort_order: 1,
+        }),
+      })
+    );
+    expect(grpRes.status).toBe(201);
+
+    const { POST: postAddonItem } = await import(
+      "@/app/api/admin/addon-items/route"
+    );
+    const itemRes = await postAddonItem(
+      new Request("http://localhost:3000/api/admin/addon-items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          group_id: "00000000-0000-4000-8000-000000000401",
+          name: "Bacon Extra",
+          price: 5.5,
+          available: true,
+        }),
+      })
+    );
+    expect(itemRes.status).toBe(201);
+    expect(mockDbInserts).toHaveLength(2);
+
+    // Forbidden admin-only operations
+    const { POST: postCategory } = await import(
+      "@/app/api/admin/categories/route"
+    );
+    expect(
+      (
+        await postCategory(
+          new Request("http://localhost:3000/api/admin/categories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "Nova" }),
+          })
+        )
+      ).status
+    ).toBe(403);
 
     const { POST: postProduct } = await import(
       "@/app/api/admin/products/route"
     );
-    const prodRes = await postProduct(
-      new Request("http://localhost:3000/api/admin/products", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Teste" }),
-      })
+    expect(
+      (
+        await postProduct(
+          new Request("http://localhost:3000/api/admin/products", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "Teste" }),
+          })
+        )
+      ).status
+    ).toBe(403);
+
+    const { DELETE: deleteProduct } = await import(
+      "@/app/api/admin/products/[id]/route"
     );
-    expect(prodRes.status).toBe(403);
+    expect(
+      (
+        await deleteProduct(
+          new Request("http://localhost:3000/api/admin/products/prod-1", {
+            method: "DELETE",
+          }),
+          { params: Promise.resolve({ id: "prod-1" }) }
+        )
+      ).status
+    ).toBe(403);
+
+    const { DELETE: deleteCategory } = await import(
+      "@/app/api/admin/categories/[id]/route"
+    );
+    expect(
+      (
+        await deleteCategory(
+          new Request("http://localhost:3000/api/admin/categories/cat-1", {
+            method: "DELETE",
+          }),
+          { params: Promise.resolve({ id: "cat-1" }) }
+        )
+      ).status
+    ).toBe(403);
+
+    const { PATCH: patchAddonGroup, DELETE: deleteAddonGroup } = await import(
+      "@/app/api/admin/addon-groups/[id]/route"
+    );
+    expect(
+      (
+        await patchAddonGroup(
+          new Request("http://localhost:3000/api/admin/addon-groups/grp-1", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "Hack" }),
+          }),
+          { params: Promise.resolve({ id: "grp-1" }) }
+        )
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await deleteAddonGroup(
+          new Request("http://localhost:3000/api/admin/addon-groups/grp-1", {
+            method: "DELETE",
+          }),
+          { params: Promise.resolve({ id: "grp-1" }) }
+        )
+      ).status
+    ).toBe(403);
+
+    const { DELETE: deleteAddonItem } = await import(
+      "@/app/api/admin/addon-items/[id]/route"
+    );
+    expect(
+      (
+        await deleteAddonItem(
+          new Request("http://localhost:3000/api/admin/addon-items/item-1", {
+            method: "DELETE",
+          }),
+          { params: Promise.resolve({ id: "item-1" }) }
+        )
+      ).status
+    ).toBe(403);
+
+    const { GET: getDashboard } = await import(
+      "@/app/api/admin/dashboard/route"
+    );
+    expect(
+      (
+        await getDashboard(
+          new Request("http://localhost:3000/api/admin/dashboard")
+        )
+      ).status
+    ).toBe(403);
+
+    const { GET: getTeam } = await import("@/app/api/admin/team/route");
+    expect((await getTeam()).status).toBe(403);
   });
 });

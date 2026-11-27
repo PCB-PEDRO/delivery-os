@@ -23,9 +23,15 @@ import type {
   Category,
   FractionalPricingRule,
   Product,
+  UserRole,
 } from "@/types/database";
 
-export function MenuManager() {
+interface MenuManagerProps {
+  userRole?: UserRole;
+}
+
+export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
+  const isAttendant = userRole === "ATTENDANT";
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [products, setProducts] = React.useState<Product[]>([]);
   const [addonGroups, setAddonGroups] = React.useState<AddonGroup[]>([]);
@@ -256,14 +262,18 @@ export function MenuManager() {
   };
 
   const toggleProductAvailable = async (prod: Product) => {
+    setError(null);
     const res = await fetch(`/api/admin/products/${prod.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ available: !prod.available }),
     });
-    if (res.ok) {
-      await loadMenu();
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(body.error ?? "Erro ao alterar disponibilidade do produto.");
+      return;
     }
+    await loadMenu();
   };
 
   const deleteProduct = async (id: string) => {
@@ -337,11 +347,17 @@ export function MenuManager() {
   };
 
   const toggleAddonItemAvailable = async (item: AddonItem) => {
-    await fetch(`/api/admin/addon-items/${item.id}`, {
+    setError(null);
+    const res = await fetch(`/api/admin/addon-items/${item.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ available: !item.available }),
     });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(body.error ?? "Erro ao alterar disponibilidade do adicional.");
+      return;
+    }
     await loadMenu();
   };
 
@@ -370,21 +386,23 @@ export function MenuManager() {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={openNewCategory}>
-            <Plus className="h-4 w-4" />
-            Nova Categoria
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={openNewProduct}
-            disabled={categories.length === 0}
-          >
-            <Plus className="h-4 w-4" />
-            Novo Produto
-          </Button>
-        </div>
+        {!isAttendant ? (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={openNewCategory}>
+              <Plus className="h-4 w-4" />
+              Nova Categoria
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={openNewProduct}
+              disabled={categories.length === 0}
+            >
+              <Plus className="h-4 w-4" />
+              Novo Produto
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       {error ? (
@@ -428,22 +446,26 @@ export function MenuManager() {
                 {cat.name}
                 {!cat.active ? " (Inativa)" : ""}
               </button>
-              <button
-                type="button"
-                onClick={() => openEditCategory(cat)}
-                aria-label={`Editar ${cat.name}`}
-                className="opacity-70 hover:opacity-100 cursor-pointer"
-              >
-                <Edit2 className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => deleteCategory(cat.id)}
-                aria-label={`Excluir ${cat.name}`}
-                className="text-rose-400 hover:text-rose-500 cursor-pointer"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
+              {!isAttendant ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openEditCategory(cat)}
+                    aria-label={`Editar ${cat.name}`}
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <Edit2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteCategory(cat.id)}
+                    aria-label={`Excluir ${cat.name}`}
+                    className="text-rose-400 hover:text-rose-500 cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </>
+              ) : null}
             </div>
           ))}
         </div>
@@ -515,23 +537,27 @@ export function MenuManager() {
                       <Layers className="h-3.5 w-3.5" />
                       Adicionais ({groupsCount})
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openEditProduct(prod)}
-                    >
-                      <Edit2 className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => deleteProduct(prod.id)}
-                      className="text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    {!isAttendant ? (
+                      <>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openEditProduct(prod)}
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => deleteProduct(prod.id)}
+                          className="text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -540,12 +566,14 @@ export function MenuManager() {
         </div>
       )}
 
-      {/* Category Modal */}
-      <BottomSheetModal
-        open={catModalOpen}
-        onOpenChange={setCatModalOpen}
-        title={editingCat ? "Editar Categoria" : "Nova Categoria"}
-      >
+      {!isAttendant ? (
+        <>
+          {/* Category Modal */}
+          <BottomSheetModal
+            open={catModalOpen}
+            onOpenChange={setCatModalOpen}
+            title={editingCat ? "Editar Categoria" : "Nova Categoria"}
+          >
         <form onSubmit={saveCategory} className="space-y-4 p-5">
           <h3 className="text-base font-semibold text-gray-900">
             {editingCat ? "Editar Categoria" : "Nova Categoria"}
@@ -740,6 +768,8 @@ export function MenuManager() {
           </Button>
         </form>
       </BottomSheetModal>
+        </>
+      ) : null}
 
       {/* Addon Groups & Items Modal */}
       <BottomSheetModal
@@ -826,13 +856,15 @@ export function MenuManager() {
                             min: {group.min_select} • max: {group.max_select}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => deleteAddonGroup(group.id)}
-                          className="text-rose-600 hover:underline text-xs cursor-pointer"
-                        >
-                          Excluir grupo
-                        </button>
+                        {!isAttendant ? (
+                          <button
+                            type="button"
+                            onClick={() => deleteAddonGroup(group.id)}
+                            className="text-rose-600 hover:underline text-xs cursor-pointer"
+                          >
+                            Excluir grupo
+                          </button>
+                        ) : null}
                       </div>
 
                       <div className="divide-y divide-gray-100">
@@ -858,13 +890,15 @@ export function MenuManager() {
                               >
                                 {item.available ? "Pausar" : "Ativar"}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => deleteAddonItem(item.id)}
-                                className="text-rose-500 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              {!isAttendant ? (
+                                <button
+                                  type="button"
+                                  onClick={() => deleteAddonItem(item.id)}
+                                  className="text-rose-500 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              ) : null}
                             </div>
                           </div>
                         ))}

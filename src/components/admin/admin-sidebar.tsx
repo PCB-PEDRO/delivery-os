@@ -51,9 +51,19 @@ const NAV_ITEMS: NavItem[] = [
     staffAllowed: true,
   },
   { href: "/admin/vendas", label: "Vendas", icon: BarChart3 },
-  { href: "/admin/cardapio", label: "Cardápio", icon: UtensilsCrossed },
+  {
+    href: "/admin/cardapio",
+    label: "Cardápio",
+    icon: UtensilsCrossed,
+    staffAllowed: true,
+  },
   { href: "/admin/bairros", label: "Bairros & Taxas", icon: MapPin },
-  { href: "/admin/cupons", label: "Cupons", icon: Tag },
+  {
+    href: "/admin/cupons",
+    label: "Cupons",
+    icon: Tag,
+    staffAllowed: true,
+  },
   { href: "/admin/equipe", label: "Equipe", icon: Users },
   { href: "/admin/configuracoes", label: "Personalização", icon: Palette },
 ];

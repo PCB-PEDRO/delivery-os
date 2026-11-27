@@ -9,8 +9,5 @@ export default async function AdminCouponsPage() {
   if (!session.allowed) {
     redirect("/admin/login");
   }
-  if (session.profile.role !== "ADMIN") {
-    redirect("/admin");
-  }
-  return <CouponsManager />;
+  return <CouponsManager userRole={session.profile.role} />;
 }

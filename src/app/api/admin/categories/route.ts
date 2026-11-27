@@ -1,7 +1,32 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/auth/server-admin";
+import { requireAdminApi, requireStaffApi } from "@/lib/auth/server-admin";
 import { categorySchema } from "@/lib/domain/admin-schemas";
 import { createAdminClient } from "@/lib/supabase/admin";
+
+export async function GET() {
+  const auth = await requireStaffApi();
+  if (!auth.ok) return auth.response;
+
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("categories")
+    .select("*")
+    .order("sort_order", { ascending: true });
+
+  if (error) {
+    return NextResponse.json(
+      { error: "Erro ao carregar categorias." },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({
+    categories: (data ?? []).map((c) => ({
+      ...c,
+      sort_order: Number(c.sort_order),
+    })),
+  });
+}
 
 export async function POST(request: Request) {
   const auth = await requireAdminApi();
