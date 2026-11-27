@@ -382,6 +382,23 @@ export async function createOrderServerSide(
     await repo.incrementCouponUses(appliedCoupon.id);
   }
 
+  if (repo.upsertCustomer) {
+    try {
+      await repo.upsertCustomer({
+        phone: payload.customerPhone,
+        fullName: payload.customerName,
+        neighborhoodId: selectedNeighborhood?.id ?? null,
+        street: addressJson?.street ?? null,
+        addressNumber: addressJson?.number ?? null,
+        complement: addressJson?.complement ?? null,
+        reference: addressJson?.reference ?? null,
+        orderDate: now,
+      });
+    } catch (err) {
+      console.warn("[createOrderServerSide] Non-blocking customer upsert failed:", err);
+    }
+  }
+
   const whatsappMessage = buildWhatsAppOrderMessage({
     displayNumber,
     storeName: settings.name,

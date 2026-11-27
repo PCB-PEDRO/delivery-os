@@ -1,3 +1,4 @@
+import type { CustomerUpsertInput } from "@/lib/domain/customers";
 import type {
   AddressData,
   Coupon,
@@ -69,6 +70,7 @@ export interface OrderRepository {
     input: PersistOrderInput
   ): Promise<{ orderId: string; displayNumber: number }>;
   incrementCouponUses(couponId: string): Promise<void>;
+  upsertCustomer?(input: CustomerUpsertInput): Promise<void>;
 }
 
 export interface CreateOrderResponseData {

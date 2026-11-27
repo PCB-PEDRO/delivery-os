@@ -1,4 +1,6 @@
+import type { CustomerUpsertInput } from "@/lib/domain/customers";
 import { mockStoreSettings } from "@/lib/mock-data";
+import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { OrderRepository, PersistOrderInput } from "@/lib/orders/types";
 import type {
@@ -219,5 +221,9 @@ export class SupabaseOrderRepository implements OrderRepository {
       .from("coupons")
       .update({ current_uses: nextUses })
       .eq("id", couponId);
+  }
+
+  async upsertCustomer(input: CustomerUpsertInput): Promise<void> {
+    await safeUpsertCustomerFromOrder(input);
   }
 }

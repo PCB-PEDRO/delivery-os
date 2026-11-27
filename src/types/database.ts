@@ -201,6 +201,23 @@ export interface CourierLocation {
   updated_at: string;
 }
 
+export interface Customer {
+  id: string;
+  phone: string;
+  full_name: string;
+  neighborhood_id: string | null;
+  neighborhood_name?: string | null;
+  street: string | null;
+  address_number: string | null;
+  complement: string | null;
+  reference: string | null;
+  notes: string | null;
+  orders_count: number;
+  last_order_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
 // Composite UI & Cart contracts
 
 export interface AddonGroupWithItems extends AddonGroup {

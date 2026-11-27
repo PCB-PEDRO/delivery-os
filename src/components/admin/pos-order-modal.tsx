@@ -12,6 +12,7 @@ import {
   Search,
   ShoppingBag,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -22,12 +23,14 @@ import {
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
+import { formatPhoneDisplay } from "@/lib/domain/customers";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   AddonGroup,
   AddonGroupWithItems,
   AddonItem,
   Category,
+  Customer,
   Neighborhood,
   OrderPaymentMethod,
   PaymentMethod,
@@ -87,6 +90,7 @@ export function PosOrderModal({
   const [street, setStreet] = React.useState("");
   const [addressNumber, setAddressNumber] = React.useState("");
   const [complement, setComplement] = React.useState("");
+  const [reference, setReference] = React.useState("");
   const [manualDiscountStr, setManualDiscountStr] = React.useState("");
   const [payLater, setPayLater] = React.useState(false);
   const [paymentMethod, setPaymentMethod] =
@@ -94,10 +98,23 @@ export function PosOrderModal({
   const [changeForStr, setChangeForStr] = React.useState("");
   const [paymentNotes, setPaymentNotes] = React.useState("");
 
+  // Customer autocomplete state
+  const [customerQuery, setCustomerQuery] = React.useState("");
+  const [customerSuggestions, setCustomerSuggestions] = React.useState<
+    Customer[]
+  >([]);
+  const [searchingCustomers, setSearchingCustomers] = React.useState(false);
+  const [showSuggestions, setShowSuggestions] = React.useState(false);
+  const [selectedCustomerHint, setSelectedCustomerHint] = React.useState<
+    string | null
+  >(null);
+
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const customerBoxRef = React.useRef<HTMLDivElement>(null);
+  const suppressSearchRef = React.useRef(false);
 
   const loadCatalog = React.useCallback(async () => {
     setLoadingCatalog(true);
@@ -172,6 +189,85 @@ export function PosOrderModal({
     return () => clearTimeout(t);
   }, [open, catalogLoaded, loadCatalog]);
 
+  // Debounced customer autocomplete lookup (250ms)
+  React.useEffect(() => {
+    if (suppressSearchRef.current) {
+      suppressSearchRef.current = false;
+      return;
+    }
+
+    const q = customerQuery.trim();
+    if (q.length < 2) {
+      setCustomerSuggestions([]);
+      setShowSuggestions(false);
+      setSearchingCustomers(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setSearchingCustomers(true);
+      try {
+        const res = await fetch(
+          `/api/admin/customers?q=${encodeURIComponent(q)}`,
+          { cache: "no-store", signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const body = (await res.json()) as { customers?: Customer[] };
+        const found = body.customers ?? [];
+        setCustomerSuggestions(found);
+        setShowSuggestions(found.length > 0);
+      } catch {
+        // Ignore aborted or transient autocomplete errors
+      } finally {
+        setSearchingCustomers(false);
+      }
+    }, 250);
+
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [customerQuery]);
+
+  // Close customer suggestions dropdown on outside click
+  React.useEffect(() => {
+    if (!showSuggestions) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        customerBoxRef.current &&
+        !customerBoxRef.current.contains(event.target as Node)
+      ) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, [showSuggestions]);
+
+  const handleSelectCustomer = (customer: Customer) => {
+    suppressSearchRef.current = true;
+    setCustomerName(customer.full_name);
+    setCustomerPhone(formatPhoneDisplay(customer.phone));
+    if (
+      customer.neighborhood_id &&
+      neighborhoods.some((n) => n.id === customer.neighborhood_id)
+    ) {
+      setNeighborhoodId(customer.neighborhood_id);
+    }
+    setStreet(customer.street ?? "");
+    setAddressNumber(customer.address_number ?? "");
+    setComplement(customer.complement ?? "");
+    setReference(customer.reference ?? "");
+    setCustomerSuggestions([]);
+    setShowSuggestions(false);
+    setSelectedCustomerHint(
+      `Cliente carregado (${customer.orders_count} pedido${
+        customer.orders_count === 1 ? "" : "s"
+      }) • você pode editar os dados`
+    );
+  };
+
   const resetForm = () => {
     setCart([]);
     setAddonModalProduct(null);
@@ -179,9 +275,14 @@ export function PosOrderModal({
     setTableNumber("");
     setCustomerName("");
     setCustomerPhone("");
+    setCustomerQuery("");
+    setCustomerSuggestions([]);
+    setShowSuggestions(false);
+    setSelectedCustomerHint(null);
     setStreet("");
     setAddressNumber("");
     setComplement("");
+    setReference("");
     setManualDiscountStr("");
     setPayLater(false);
     setPaymentMethod("PIX");
@@ -410,6 +511,7 @@ export function PosOrderModal({
                   street: street.trim(),
                   number: addressNumber.trim(),
                   complement: complement.trim() || undefined,
+                  reference: reference.trim() || undefined,
                 }
               : undefined,
           manualDiscount: effectiveDiscount,
@@ -893,42 +995,129 @@ export function PosOrderModal({
                           className="h-9 text-xs"
                         />
                       </div>
-                      <Input
-                        value={complement}
-                        onChange={(e) => setComplement(e.target.value)}
-                        placeholder="Complemento / Referência (opcional)"
-                        className="h-9 text-xs"
-                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input
+                          value={complement}
+                          onChange={(e) => setComplement(e.target.value)}
+                          placeholder="Complemento (opcional)"
+                          className="h-9 text-xs"
+                        />
+                        <Input
+                          value={reference}
+                          onChange={(e) => setReference(e.target.value)}
+                          placeholder="Referência (opcional)"
+                          className="h-9 text-xs"
+                        />
+                      </div>
                     </div>
                   ) : null}
                 </div>
 
-                {/* Customer Info */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-gray-700">
-                      Cliente {payLater ? "*" : "(opcional)"}
-                    </label>
-                    <Input
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder={
-                        payLater ? "Nome completo *" : "Ex: Balcão / João"
-                      }
-                      className="h-9 text-xs"
-                    />
+                {/* Customer Info with Autocomplete */}
+                <div ref={customerBoxRef} className="relative space-y-1.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-gray-700">
+                        Cliente {payLater ? "*" : "(opcional)"}
+                      </label>
+                      <Input
+                        value={customerName}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomerName(val);
+                          setCustomerQuery(val);
+                          setSelectedCustomerHint(null);
+                        }}
+                        onFocus={() => {
+                          if (customerSuggestions.length > 0) {
+                            setShowSuggestions(true);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setShowSuggestions(false);
+                        }}
+                        placeholder={
+                          payLater ? "Nome completo *" : "Buscar por nome..."
+                        }
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 flex items-center justify-between text-xs font-medium text-gray-700">
+                        <span>Telefone (opcional)</span>
+                        {searchingCustomers ? (
+                          <span className="text-[10px] text-gray-400">
+                            buscando...
+                          </span>
+                        ) : null}
+                      </label>
+                      <Input
+                        value={customerPhone}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomerPhone(val);
+                          setCustomerQuery(val);
+                          setSelectedCustomerHint(null);
+                        }}
+                        onFocus={() => {
+                          if (customerSuggestions.length > 0) {
+                            setShowSuggestions(true);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setShowSuggestions(false);
+                        }}
+                        placeholder="(82) 9..."
+                        className="h-9 text-xs"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-gray-700">
-                      Telefone (opcional)
-                    </label>
-                    <Input
-                      value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="(82) 9..."
-                      className="h-9 text-xs"
-                    />
-                  </div>
+
+                  {selectedCustomerHint ? (
+                    <p className="flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                      <UserCheck className="h-3.5 w-3.5" />
+                      {selectedCustomerHint}
+                    </p>
+                  ) : null}
+
+                  {showSuggestions && customerSuggestions.length > 0 ? (
+                    <div
+                      role="listbox"
+                      aria-label="Clientes encontrados"
+                      className="absolute left-0 right-0 top-[62px] z-30 max-h-56 overflow-y-auto rounded-lg border border-black/15 bg-white shadow-xl divide-y divide-gray-100"
+                    >
+                      {customerSuggestions.map((customer) => (
+                        <button
+                          key={customer.id}
+                          type="button"
+                          onClick={() => handleSelectCustomer(customer)}
+                          className="flex w-full items-start justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-amber-50 cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-semibold text-gray-900">
+                              {customer.full_name}
+                            </p>
+                            <p className="truncate text-[11px] text-gray-500">
+                              {formatPhoneDisplay(customer.phone)}
+                              {customer.neighborhood_name
+                                ? ` • ${customer.neighborhood_name}`
+                                : ""}
+                              {customer.street
+                                ? ` — ${customer.street}${
+                                    customer.address_number
+                                      ? `, ${customer.address_number}`
+                                      : ""
+                                  }`
+                                : ""}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-700">
+                            {customer.orders_count} ped.
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Discount + Payment */}

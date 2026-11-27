@@ -5,6 +5,8 @@ import {
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
 import { validateChangeFor } from "@/lib/domain/checkout";
+import type { CustomerUpsertInput } from "@/lib/domain/customers";
+import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { roundCurrency } from "@/lib/utils/currency";
 import { sanitizePhoneDigits } from "@/lib/utils/whatsapp";
@@ -158,6 +160,7 @@ export interface PosOrderRepository {
       payment_notes: string | null;
     }
   ): Promise<Order>;
+  upsertCustomer?(input: CustomerUpsertInput): Promise<void>;
 }
 
 export class SupabasePosOrderRepository implements PosOrderRepository {
@@ -334,6 +337,10 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
     }
 
     return data as Order;
+  }
+
+  async upsertCustomer(input: CustomerUpsertInput): Promise<void> {
+    await safeUpsertCustomerFromOrder(input);
   }
 }
 
@@ -573,6 +580,24 @@ export async function createPosOrderServerSide(
     courier_fee: courierFee,
     items: persistedItems,
   });
+
+  if (repo.upsertCustomer && resolvedCustomerPhone.length >= 8) {
+    try {
+      await repo.upsertCustomer({
+        phone: resolvedCustomerPhone,
+        fullName: resolvedCustomerName,
+        neighborhoodId: selectedNeighborhood?.id ?? null,
+        street: addressJson?.street ?? null,
+        addressNumber: addressJson?.number ?? null,
+        complement: addressJson?.complement ?? null,
+        reference: addressJson?.reference ?? null,
+        notes: paymentNotes,
+        orderDate: now,
+      });
+    } catch (err) {
+      console.warn("[createPosOrderServerSide] Non-blocking customer upsert failed:", err);
+    }
+  }
 
   return {
     ok: true,
