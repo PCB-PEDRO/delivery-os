@@ -1,0 +1,411 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateCashRegisterSummary,
+  classifySalesChannel,
+  closeCashRegisterService,
+  openCashRegisterService,
+  type CashRegisterRepository,
+} from "@/lib/domain/cash-register";
+import {
+  aggregateSalesDashboard,
+  resolveDashboardDateRange,
+} from "@/lib/domain/sales-dashboard";
+import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
+import { mockStoreSettings } from "@/lib/mock-data";
+import { createOrderServerSide } from "@/lib/orders/create-order";
+import { createMockOrderRepository } from "@/lib/orders/mock-order-repository";
+import type {
+  CashRegister,
+  CashRegisterMovement,
+  Order,
+  OrderItem,
+} from "@/types/database";
+
+function makeOrder(partial: Partial<Order>): Order {
+  return {
+    id: partial.id ?? "ord-1",
+    display_number: partial.display_number ?? 100,
+    origin: partial.origin ?? "OWN_MENU",
+    external_id: partial.external_id ?? null,
+    status: partial.status ?? "CONCLUDED",
+    customer_name: partial.customer_name ?? "Cliente",
+    customer_phone: partial.customer_phone ?? "82999112233",
+    delivery_type: partial.delivery_type ?? "DELIVERY",
+    table_number: partial.table_number ?? null,
+    address_json: partial.address_json ?? null,
+    neighborhood_id: partial.neighborhood_id ?? null,
+    coupon_code: partial.coupon_code ?? null,
+    discount_amount: partial.discount_amount ?? 0,
+    subtotal: partial.subtotal ?? partial.total ?? 50,
+    delivery_fee: partial.delivery_fee ?? 0,
+    total: partial.total ?? 50,
+    payment_method: partial.payment_method ?? "PIX",
+    payment_status: partial.payment_status ?? "PAID",
+    paid_at: partial.paid_at ?? null,
+    payment_notes: partial.payment_notes ?? null,
+    change_for: partial.change_for ?? null,
+    courier_id: partial.courier_id ?? null,
+    courier_fee: partial.courier_fee ?? null,
+    cash_register_id: partial.cash_register_id ?? "cash-1",
+    created_at: partial.created_at ?? "2026-11-26T22:00:00.000Z",
+    delivered_at: partial.delivered_at ?? null,
+  };
+}
+
+describe("sales channel classification", () => {
+  it("classifies OWN_MENU + DELIVERY and POS/WhatsApp COUNTER + DELIVERY under OWN_DELIVERY, IFOOD under IFOOD, and COUNTER/TABLE/PICKUP under LOCAL", () => {
+    expect(
+      classifySalesChannel({ origin: "OWN_MENU", delivery_type: "DELIVERY" })
+    ).toBe("OWN_DELIVERY");
+
+    // Critical requirement: Delivery via WhatsApp/PDV (origin: COUNTER, delivery_type: DELIVERY) counts as OWN_DELIVERY, not LOCAL
+    expect(
+      classifySalesChannel({ origin: "COUNTER", delivery_type: "DELIVERY" })
+    ).toBe("OWN_DELIVERY");
+
+    expect(
+      classifySalesChannel({ origin: "IFOOD", delivery_type: "DELIVERY" })
+    ).toBe("IFOOD");
+    expect(
+      classifySalesChannel({ origin: "IFOOD", delivery_type: "PICKUP" })
+    ).toBe("IFOOD");
+
+    expect(
+      classifySalesChannel({ origin: "COUNTER", delivery_type: "COUNTER" })
+    ).toBe("LOCAL");
+    expect(
+      classifySalesChannel({ origin: "COUNTER", delivery_type: "TABLE" })
+    ).toBe("LOCAL");
+    expect(
+      classifySalesChannel({ origin: "OWN_MENU", delivery_type: "PICKUP" })
+    ).toBe("LOCAL");
+    expect(
+      classifySalesChannel({ origin: "COUNTER", delivery_type: "PICKUP" })
+    ).toBe("LOCAL");
+  });
+});
+
+describe("cash register summary & lifecycle", () => {
+  it("calculates expected_cash (opening + cash sales + supplies - withdrawals), cash_difference (surplus/shortage), channels, and excludes cancelled/open tabs", () => {
+    const orders: Order[] = [
+      // 1. Own Menu Delivery PIX (R$ 60, taxa 5)
+      makeOrder({
+        id: "o1",
+        origin: "OWN_MENU",
+        delivery_type: "DELIVERY",
+        payment_method: "PIX",
+        payment_status: "PAID",
+        delivery_fee: 5,
+        total: 60,
+      }),
+      // 2. POS Delivery Cash (WhatsApp) -> OWN_DELIVERY + CASH (R$ 40)
+      makeOrder({
+        id: "o2",
+        origin: "COUNTER",
+        delivery_type: "DELIVERY",
+        payment_method: "CASH",
+        payment_status: "PAID",
+        delivery_fee: 4,
+        total: 40,
+      }),
+      // 3. iFood Card (R$ 80)
+      makeOrder({
+        id: "o3",
+        origin: "IFOOD",
+        delivery_type: "DELIVERY",
+        payment_method: "CARD_ON_DELIVERY",
+        payment_status: "PAID",
+        total: 80,
+      }),
+      // 4. Local Table Cash (R$ 30, discount 5)
+      makeOrder({
+        id: "o4",
+        origin: "COUNTER",
+        delivery_type: "TABLE",
+        payment_method: "CASH",
+        payment_status: "PAID",
+        discount_amount: 5,
+        total: 30,
+      }),
+      // 5. Open Tab (PAY_LATER) -> NOT in cash drawer or gross revenue yet
+      makeOrder({
+        id: "o5",
+        origin: "COUNTER",
+        delivery_type: "TABLE",
+        status: "PREPARING",
+        payment_method: "PAY_LATER",
+        payment_status: "PAY_LATER",
+        total: 45,
+      }),
+      // 6. Cancelled order -> goes to cancelled only
+      makeOrder({
+        id: "o6",
+        origin: "OWN_MENU",
+        delivery_type: "DELIVERY",
+        status: "CANCELLED",
+        payment_method: "CASH",
+        payment_status: "PENDING",
+        total: 25,
+      }),
+    ];
+
+    const movements: CashRegisterMovement[] = [
+      {
+        id: "m1",
+        cash_register_id: "cash-1",
+        type: "SUPPLY",
+        amount: 50,
+        reason: "Reforço troco",
+        created_by: "admin-1",
+        created_at: "2026-11-26T20:00:00.000Z",
+      },
+      {
+        id: "m2",
+        cash_register_id: "cash-1",
+        type: "WITHDRAWAL",
+        amount: 20,
+        reason: "Gelo",
+        created_by: "admin-1",
+        created_at: "2026-11-26T21:00:00.000Z",
+      },
+    ];
+
+    // Expected cash = 100 (opening) + (40 + 30) cash sales + 50 supply - 20 withdrawal = 200
+    // Counted 212 => surplus +12
+    const surplus = calculateCashRegisterSummary({
+      openingBalance: 100,
+      orders,
+      movements,
+      countedCash: 212,
+    });
+
+    expect(surplus.completed_orders_count).toBe(4);
+    expect(surplus.gross_revenue).toBe(210);
+    expect(surplus.average_ticket).toBe(52.5);
+    expect(surplus.total_delivery_fees).toBe(9);
+    expect(surplus.total_discounts).toBe(5);
+    expect(surplus.channels.own_delivery).toEqual({ count: 2, total: 100 });
+    expect(surplus.channels.ifood).toEqual({ count: 1, total: 80 });
+    expect(surplus.channels.local).toEqual({ count: 1, total: 30 });
+    expect(surplus.cancelled).toEqual({ count: 1, total: 25 });
+    expect(surplus.open_tabs).toEqual({ count: 1, total: 45 });
+    expect(surplus.drawer.expected_cash).toBe(200);
+    expect(surplus.drawer.cash_difference).toBe(12);
+
+    // Counted 195 => shortage -5
+    const shortage = calculateCashRegisterSummary({
+      openingBalance: 100,
+      orders,
+      movements,
+      countedCash: 195,
+    });
+    expect(shortage.drawer.cash_difference).toBe(-5);
+  });
+
+  it("blocks opening a second cash register while one is already OPEN and closes cleanly", async () => {
+    let currentOpen: CashRegister | null = null;
+    const movements: CashRegisterMovement[] = [];
+    const repo: CashRegisterRepository = {
+      async getOpenRegister() {
+        return currentOpen;
+      },
+      async createOpenRegister(input) {
+        currentOpen = {
+          id: "cash-1",
+          status: "OPEN",
+          opened_by: input.opened_by,
+          opened_at: "2026-11-26T18:00:00.000Z",
+          opening_balance: input.opening_balance,
+          closed_by: null,
+          closed_at: null,
+          expected_cash: null,
+          counted_cash: null,
+          cash_difference: null,
+          summary_json: null,
+          notes: input.notes,
+        };
+        return currentOpen;
+      },
+      async insertMovement(input) {
+        const mov: CashRegisterMovement = {
+          id: `mov-${movements.length + 1}`,
+          ...input,
+          created_at: "2026-11-26T19:00:00.000Z",
+        };
+        movements.push(mov);
+        return mov;
+      },
+      async getRegisterOrders() {
+        return [
+          makeOrder({
+            id: "o1",
+            payment_method: "CASH",
+            payment_status: "PAID",
+            total: 50,
+          }),
+        ];
+      },
+      async getRegisterMovements() {
+        return movements;
+      },
+      async closeRegister(_id, payload) {
+        const closed: CashRegister = {
+          ...currentOpen!,
+          status: "CLOSED",
+          closed_by: payload.closed_by,
+          closed_at: payload.closed_at,
+          expected_cash: payload.expected_cash,
+          counted_cash: payload.counted_cash,
+          cash_difference: payload.cash_difference,
+          summary_json: payload.summary_json,
+          notes: payload.notes,
+        };
+        currentOpen = null;
+        return closed;
+      },
+    };
+
+    const firstOpen = await openCashRegisterService(
+      { openingBalance: 100, notes: "Turno noite" },
+      "admin-1",
+      repo
+    );
+    expect(firstOpen.ok).toBe(true);
+
+    const duplicateOpen = await openCashRegisterService(
+      { openingBalance: 50 },
+      "admin-2",
+      repo
+    );
+    expect(duplicateOpen.ok).toBe(false);
+    if (!duplicateOpen.ok) {
+      expect(duplicateOpen.status).toBe(409);
+    }
+
+    const closed = await closeCashRegisterService(
+      { countedCash: 150 },
+      "admin-1",
+      repo,
+      new Date("2026-11-26T23:59:00.000Z")
+    );
+    expect(closed.ok).toBe(true);
+    if (closed.ok) {
+      expect(closed.data.register.status).toBe("CLOSED");
+      expect(closed.data.register.expected_cash).toBe(150);
+      expect(closed.data.register.cash_difference).toBe(0);
+    }
+  });
+});
+
+describe("storefront open/closed rule tied to cash register", () => {
+  const nowOpen = new Date("2026-11-25T23:00:00.000Z");
+
+  it("marks store as closed when no cash register is OPEN and rejects storefront orders", async () => {
+    const statusWithoutCash = isStoreCurrentlyOpen(
+      { ...mockStoreSettings, is_open: true, manual_override: "FORCE_OPEN" },
+      nowOpen,
+      { hasOpenCashRegister: false }
+    );
+    expect(statusWithoutCash).toEqual({
+      isOpen: false,
+      reason: "CASH_REGISTER_CLOSED",
+    });
+
+    const repo = createMockOrderRepository({
+      openCashRegisterId: null,
+      cashRegisterEnforced: true,
+    });
+
+    const orderAttempt = await createOrderServerSide(
+      {
+        customerName: "João Cliente",
+        customerPhone: "(82) 99911-2233",
+        deliveryType: "PICKUP",
+        paymentMethod: "PIX",
+        items: [
+          {
+            productId: "prod-smash-classico",
+            quantity: 1,
+            selectedAddonItemIds: ["add-smash-ponto", "add-pao-brioche"],
+          },
+        ],
+      },
+      repo,
+      nowOpen
+    );
+
+    expect(orderAttempt.ok).toBe(false);
+    if (!orderAttempt.ok) {
+      expect(orderAttempt.status).toBe(409);
+    }
+    expect(repo.insertedOrders).toHaveLength(0);
+  });
+});
+
+describe("sales dashboard aggregation", () => {
+  it("excludes cancelled orders, resolves Maceio day boundaries, aggregates channels, and computes Top 10 products", () => {
+    // 2026-11-26 22:00 Maceio (UTC-3) = 2026-11-27 01:00 UTC (must belong to 2026-11-26!)
+    const nowLateMaceio = new Date("2026-11-27T01:00:00.000Z");
+    const range = resolveDashboardDateRange("today", null, null, nowLateMaceio);
+    expect(range.startDate).toBe("2026-11-26");
+    expect(range.endDate).toBe("2026-11-26");
+    expect(range.dayKeys).toEqual(["2026-11-26"]);
+
+    const orders: Order[] = [
+      makeOrder({
+        id: "d1",
+        origin: "COUNTER",
+        delivery_type: "DELIVERY",
+        payment_method: "PIX",
+        total: 100,
+        delivery_fee: 6,
+        created_at: "2026-11-27T01:00:00.000Z", // Maceio 2026-11-26 22:00
+      }),
+      makeOrder({
+        id: "d2",
+        origin: "IFOOD",
+        delivery_type: "DELIVERY",
+        payment_method: "CARD_ON_DELIVERY",
+        total: 60,
+        created_at: "2026-11-26T22:00:00.000Z", // Maceio 2026-11-26 19:00
+      }),
+      makeOrder({
+        id: "d3",
+        origin: "OWN_MENU",
+        delivery_type: "DELIVERY",
+        status: "CANCELLED",
+        payment_method: "PIX",
+        total: 200,
+        created_at: "2026-11-26T23:00:00.000Z",
+      }),
+    ];
+
+    const items: Pick<
+      OrderItem,
+      "order_id" | "product_name" | "quantity" | "unit_price"
+    >[] = [
+      { order_id: "d1", product_name: "Smash Duplo", quantity: 3, unit_price: 30 },
+      { order_id: "d2", product_name: "Combo Casal", quantity: 1, unit_price: 60 },
+      { order_id: "d3", product_name: "Cancelado Burger", quantity: 10, unit_price: 20 },
+    ];
+
+    const dashboard = aggregateSalesDashboard({ range, orders, items });
+    expect(dashboard.kpis.totalRevenue).toBe(160);
+    expect(dashboard.kpis.completedOrdersCount).toBe(2);
+    expect(dashboard.kpis.averageTicket).toBe(80);
+    expect(dashboard.kpis.cancelledCount).toBe(1);
+    expect(dashboard.kpis.cancelledTotal).toBe(200);
+    expect(dashboard.channels.own_delivery).toEqual({ count: 1, total: 100 });
+    expect(dashboard.channels.ifood).toEqual({ count: 1, total: 60 });
+    expect(dashboard.topProducts.map((p) => p.productName)).toEqual([
+      "Smash Duplo",
+      "Combo Casal",
+    ]);
+    expect(dashboard.dailySeries[0]).toEqual({
+      dateKey: "2026-11-26",
+      label: "26/11",
+      ordersCount: 2,
+      revenue: 160,
+    });
+  });
+});

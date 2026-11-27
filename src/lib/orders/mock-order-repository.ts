@@ -19,6 +19,8 @@ export function createMockOrderRepository(overrides?: {
   coupons?: Coupon[];
   neighborhoods?: Neighborhood[];
   products?: ProductWithAddons[];
+  openCashRegisterId?: string | null;
+  cashRegisterEnforced?: boolean;
 }): OrderRepository & {
   insertedOrders: Array<{
     orderId: string;
@@ -27,6 +29,11 @@ export function createMockOrderRepository(overrides?: {
   }>;
 } {
   const settings = overrides?.settings ?? mockStoreSettings;
+  const openCashRegisterId =
+    overrides && "openCashRegisterId" in overrides
+      ? (overrides.openCashRegisterId ?? null)
+      : "mock-cash-open";
+  const cashRegisterEnforced = overrides?.cashRegisterEnforced ?? true;
   const coupons = (overrides?.coupons ?? mockCoupons).map((c) => ({ ...c }));
   const neighborhoods = overrides?.neighborhoods ?? mockNeighborhoods;
   const products = overrides?.products ?? getProductsWithAddons();
@@ -41,6 +48,13 @@ export function createMockOrderRepository(overrides?: {
 
     async getStoreSettings() {
       return settings;
+    },
+
+    async getCashRegisterStatus() {
+      return {
+        enforced: cashRegisterEnforced,
+        openCashRegisterId,
+      };
     },
 
     async getProductsWithAddonsByIds(ids: string[]) {

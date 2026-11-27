@@ -24,6 +24,7 @@ interface StorefrontClientProps {
   products: ProductWithAddons[];
   neighborhoods: Neighborhood[];
   coupons: Coupon[];
+  hasOpenCashRegister?: boolean;
   dataSource?: "supabase" | "mock";
   fallbackReason?: string;
 }
@@ -34,6 +35,7 @@ export function StorefrontClient({
   products,
   neighborhoods,
   coupons,
+  hasOpenCashRegister = true,
   dataSource = "supabase",
   fallbackReason,
 }: StorefrontClientProps) {
@@ -55,8 +57,8 @@ export function StorefrontClient({
   const [isCartOpen, setIsCartOpen] = React.useState(false);
 
   const storeStatus = React.useMemo(
-    () => isStoreCurrentlyOpen(settings),
-    [settings]
+    () => isStoreCurrentlyOpen(settings, undefined, { hasOpenCashRegister }),
+    [settings, hasOpenCashRegister]
   );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();

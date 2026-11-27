@@ -6,6 +6,7 @@ import {
 } from "@/lib/ifood/mapper";
 import type { IfoodOrderDetails, IfoodSyncResult } from "@/lib/ifood/types";
 import { mockStoreSettings } from "@/lib/mock-data";
+import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { DeliveryType, OrderStatus } from "@/types/database";
 
@@ -60,26 +61,34 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
   async insertMappedOrder(
     mapped: ReturnType<typeof mapIfoodOrderToInternal>
   ): Promise<{ id: string; display_number: number }> {
+    const cashStatus = await getOpenCashRegisterStatusServer();
+
+    const insertPayload: Record<string, unknown> = {
+      origin: mapped.order.origin,
+      external_id: mapped.order.external_id,
+      status: mapped.order.status,
+      customer_name: mapped.order.customer_name,
+      customer_phone: mapped.order.customer_phone,
+      delivery_type: mapped.order.delivery_type,
+      address_json: mapped.order.address_json,
+      neighborhood_id: mapped.order.neighborhood_id,
+      coupon_code: mapped.order.coupon_code,
+      discount_amount: mapped.order.discount_amount,
+      subtotal: mapped.order.subtotal,
+      delivery_fee: mapped.order.delivery_fee,
+      total: mapped.order.total,
+      payment_method: mapped.order.payment_method,
+      change_for: mapped.order.change_for,
+      courier_fee: mapped.order.courier_fee,
+    };
+
+    if (cashStatus.openCashRegisterId) {
+      insertPayload.cash_register_id = cashStatus.openCashRegisterId;
+    }
+
     const { data: orderData, error: orderError } = await this.admin
       .from("orders")
-      .insert({
-        origin: mapped.order.origin,
-        external_id: mapped.order.external_id,
-        status: mapped.order.status,
-        customer_name: mapped.order.customer_name,
-        customer_phone: mapped.order.customer_phone,
-        delivery_type: mapped.order.delivery_type,
-        address_json: mapped.order.address_json,
-        neighborhood_id: mapped.order.neighborhood_id,
-        coupon_code: mapped.order.coupon_code,
-        discount_amount: mapped.order.discount_amount,
-        subtotal: mapped.order.subtotal,
-        delivery_fee: mapped.order.delivery_fee,
-        total: mapped.order.total,
-        payment_method: mapped.order.payment_method,
-        change_for: mapped.order.change_for,
-        courier_fee: mapped.order.courier_fee,
-      })
+      .insert(insertPayload)
       .select("id, display_number")
       .single();
 

@@ -78,7 +78,11 @@ function isWithinOvernightPreviousSlot(
 
 export interface StoreOpenStatus {
   isOpen: boolean;
-  reason: "OPEN" | "MANUAL_CLOSED" | "OUTSIDE_HOURS";
+  reason:
+    | "OPEN"
+    | "MANUAL_CLOSED"
+    | "OUTSIDE_HOURS"
+    | "CASH_REGISTER_CLOSED";
 }
 
 export function isStoreCurrentlyOpen(
@@ -86,8 +90,13 @@ export function isStoreCurrentlyOpen(
     StoreSettings,
     "is_open" | "manual_override" | "opening_hours_json"
   >,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { hasOpenCashRegister?: boolean }
 ): StoreOpenStatus {
+  if (options?.hasOpenCashRegister === false) {
+    return { isOpen: false, reason: "CASH_REGISTER_CLOSED" };
+  }
+
   if (!settings.is_open || settings.manual_override === "FORCE_CLOSED") {
     return { isOpen: false, reason: "MANUAL_CLOSED" };
   }

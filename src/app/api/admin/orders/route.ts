@@ -63,17 +63,24 @@ export async function GET(request: Request) {
     .order("created_at", { ascending: false })
     .limit(200);
 
-  const [ordersRes, payLaterRes, couriersRes, locationsRes] = await Promise.all([
-    ordersQuery,
-    payLaterQuery,
-    admin
-      .from("profiles")
-      .select("id, full_name, phone, role, active")
-      .eq("role", "COURIER")
-      .eq("active", true)
-      .order("full_name", { ascending: true }),
-    admin.from("courier_locations").select("*"),
-  ]);
+  const [ordersRes, payLaterRes, couriersRes, locationsRes, openCashRes] =
+    await Promise.all([
+      ordersQuery,
+      payLaterQuery,
+      admin
+        .from("profiles")
+        .select("id, full_name, phone, role, active")
+        .eq("role", "COURIER")
+        .eq("active", true)
+        .order("full_name", { ascending: true }),
+      admin.from("courier_locations").select("*"),
+      admin
+        .from("cash_registers")
+        .select("id, opened_at, opening_balance")
+        .eq("status", "OPEN")
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
   if (ordersRes.error) {
     return NextResponse.json(
@@ -116,6 +123,15 @@ export async function GET(request: Request) {
     payLaterOrders.reduce((acc, o) => acc + o.total, 0)
   );
 
+  const openCashRegister =
+    !openCashRes.error && openCashRes.data
+      ? {
+          id: String(openCashRes.data.id),
+          opened_at: String(openCashRes.data.opened_at),
+          opening_balance: Number(openCashRes.data.opening_balance ?? 0),
+        }
+      : null;
+
   return NextResponse.json(
     {
       orders: ordersWithItems,
@@ -123,6 +139,7 @@ export async function GET(request: Request) {
       payLaterTotal,
       couriers: (couriersRes.data ?? []) as Profile[],
       courierLocations: (locationsRes.data ?? []) as CourierLocation[],
+      openCashRegister,
     },
     {
       headers: {

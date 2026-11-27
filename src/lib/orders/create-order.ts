@@ -91,7 +91,15 @@ export async function createOrderServerSide(
     };
   }
 
-  const storeStatus = isStoreCurrentlyOpen(settings, now);
+  const cashStatus = repo.getCashRegisterStatus
+    ? await repo.getCashRegisterStatus()
+    : { enforced: false, openCashRegisterId: null };
+
+  const storeStatus = isStoreCurrentlyOpen(settings, now, {
+    hasOpenCashRegister: cashStatus.enforced
+      ? Boolean(cashStatus.openCashRegisterId)
+      : true,
+  });
   if (!storeStatus.isOpen) {
     return {
       ok: false,
@@ -375,6 +383,7 @@ export async function createOrderServerSide(
     payment_method: payload.paymentMethod,
     change_for: normalizedChangeFor,
     courier_fee: courierFee,
+    cash_register_id: cashStatus.openCashRegisterId,
     items: persistedItems,
   });
 

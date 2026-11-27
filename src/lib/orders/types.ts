@@ -58,11 +58,16 @@ export interface PersistOrderInput {
   payment_method: PaymentMethod;
   change_for: number | null;
   courier_fee: number;
+  cash_register_id?: string | null;
   items: PersistedOrderItem[];
 }
 
 export interface OrderRepository {
   getStoreSettings(): Promise<StoreSettings | null>;
+  getCashRegisterStatus?(): Promise<{
+    enforced: boolean;
+    openCashRegisterId: string | null;
+  }>;
   getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]>;
   getNeighborhoodById(id: string): Promise<Neighborhood | null>;
   getCouponByCode(code: string): Promise<Coupon | null>;

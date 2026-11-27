@@ -6,7 +6,8 @@ import {
   mockNeighborhoods,
   mockStoreSettings,
 } from "@/lib/mock-data";
-import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
+import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
+import { hasAdminSupabaseEnv, hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type {
   AddonGroup,
@@ -25,6 +26,7 @@ export interface StorefrontDataResult {
   products: ProductWithAddons[];
   neighborhoods: Neighborhood[];
   coupons: Coupon[];
+  hasOpenCashRegister: boolean;
   dataSource: "supabase" | "mock";
   fallbackReason?: string;
 }
@@ -36,6 +38,7 @@ function getMockFallback(reason: string): StorefrontDataResult {
     products: getProductsWithAddons(),
     neighborhoods: mockNeighborhoods,
     coupons: mockCoupons,
+    hasOpenCashRegister: true,
     dataSource: "mock",
     fallbackReason: reason,
   };
@@ -184,12 +187,21 @@ export const getStorefrontData = cache(
         current_uses: Number(coupon.current_uses ?? 0),
       }));
 
+      const cashRegisterStatus = hasAdminSupabaseEnv()
+        ? await getOpenCashRegisterStatusServer()
+        : { enforced: false, openCashRegisterId: null };
+
+      const hasOpenCashRegister = cashRegisterStatus.enforced
+        ? Boolean(cashRegisterStatus.openCashRegisterId)
+        : true;
+
       return {
         settings,
         categories,
         products,
         neighborhoods,
         coupons,
+        hasOpenCashRegister,
         dataSource: "supabase",
       };
     } catch (error) {

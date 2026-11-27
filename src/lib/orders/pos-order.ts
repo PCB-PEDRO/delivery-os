@@ -6,6 +6,7 @@ import {
 } from "@/lib/domain/addons";
 import { validateChangeFor } from "@/lib/domain/checkout";
 import type { CustomerUpsertInput } from "@/lib/domain/customers";
+import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { roundCurrency } from "@/lib/utils/currency";
@@ -255,29 +256,37 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
   async insertPosOrder(
     input: PersistPosOrderInput
   ): Promise<{ orderId: string; displayNumber: number }> {
+    const cashStatus = await getOpenCashRegisterStatusServer();
+
+    const insertPayload: Record<string, unknown> = {
+      origin: input.origin,
+      status: input.status,
+      customer_name: input.customer_name,
+      customer_phone: input.customer_phone,
+      delivery_type: input.delivery_type,
+      table_number: input.table_number,
+      address_json: input.address_json,
+      neighborhood_id: input.neighborhood_id,
+      coupon_code: input.coupon_code,
+      discount_amount: input.discount_amount,
+      subtotal: input.subtotal,
+      delivery_fee: input.delivery_fee,
+      total: input.total,
+      payment_method: input.payment_method,
+      payment_status: input.payment_status,
+      paid_at: input.paid_at,
+      payment_notes: input.payment_notes,
+      change_for: input.change_for,
+      courier_fee: input.courier_fee,
+    };
+
+    if (cashStatus.openCashRegisterId) {
+      insertPayload.cash_register_id = cashStatus.openCashRegisterId;
+    }
+
     const { data: orderData, error: orderError } = await this.client
       .from("orders")
-      .insert({
-        origin: input.origin,
-        status: input.status,
-        customer_name: input.customer_name,
-        customer_phone: input.customer_phone,
-        delivery_type: input.delivery_type,
-        table_number: input.table_number,
-        address_json: input.address_json,
-        neighborhood_id: input.neighborhood_id,
-        coupon_code: input.coupon_code,
-        discount_amount: input.discount_amount,
-        subtotal: input.subtotal,
-        delivery_fee: input.delivery_fee,
-        total: input.total,
-        payment_method: input.payment_method,
-        payment_status: input.payment_status,
-        paid_at: input.paid_at,
-        payment_notes: input.payment_notes,
-        change_for: input.change_for,
-        courier_fee: input.courier_fee,
-      })
+      .insert(insertPayload)
       .select("id, display_number")
       .single();
 

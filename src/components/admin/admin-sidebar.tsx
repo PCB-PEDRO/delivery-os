@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  BarChart3,
   ChefHat,
   ExternalLink,
   LogOut,
@@ -11,6 +12,7 @@ import {
   Tag,
   Users,
   UtensilsCrossed,
+  Wallet,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -26,6 +28,8 @@ interface AdminSidebarProps {
 
 const NAV_ITEMS = [
   { href: "/admin", label: "Pedidos (KDS)", icon: ChefHat, exact: true },
+  { href: "/admin/caixa", label: "Caixa", icon: Wallet },
+  { href: "/admin/vendas", label: "Vendas", icon: BarChart3 },
   { href: "/admin/cardapio", label: "Cardápio", icon: UtensilsCrossed },
   { href: "/admin/bairros", label: "Bairros & Taxas", icon: MapPin },
   { href: "/admin/cupons", label: "Cupons", icon: Tag },

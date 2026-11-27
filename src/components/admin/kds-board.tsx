@@ -7,15 +7,18 @@ import {
   Clock,
   Clock3,
   DollarSign,
+  Lock,
   MapPin,
   Plus,
   Printer,
   RefreshCw,
   Search,
+  Unlock,
   Volume2,
   VolumeX,
   XCircle,
 } from "lucide-react";
+import Link from "next/link";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
 import {
   playOrderChime,
@@ -142,6 +145,11 @@ export function KdsBoard() {
   );
   const [autoPrintEnabled, setAutoPrintEnabled] = React.useState(true);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
+  const [openCashRegister, setOpenCashRegister] = React.useState<{
+    id: string;
+    opened_at: string;
+    opening_balance: number;
+  } | null>(null);
 
   React.useEffect(() => {
     try {
@@ -212,6 +220,11 @@ export function KdsBoard() {
           payLaterTotal?: number;
           couriers?: Profile[];
           courierLocations?: CourierLocation[];
+          openCashRegister?: {
+            id: string;
+            opened_at: string;
+            opening_balance: number;
+          } | null;
           error?: string;
         };
         if (!res.ok) {
@@ -234,6 +247,7 @@ export function KdsBoard() {
         setPayLaterTotal(Number(body.payLaterTotal ?? 0));
         setCouriers(body.couriers ?? []);
         setCourierLocations(body.courierLocations ?? []);
+        setOpenCashRegister(body.openCashRegister ?? null);
       } catch {
         setError("Erro de conexão ao buscar pedidos.");
       } finally {
@@ -497,6 +511,27 @@ export function KdsBoard() {
               />
               {realtimeBadge.label}
             </span>
+            <Link
+              href="/admin/caixa"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
+                openCashRegister
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                  : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+              }`}
+              title="Gerenciar abertura e fechamento de caixa"
+            >
+              {openCashRegister ? (
+                <>
+                  <Unlock className="h-3 w-3" />
+                  Caixa Aberto
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3" />
+                  Caixa Fechado
+                </>
+              )}
+            </Link>
             {pendingCount > 0 ? (
               <Badge variant="danger">{pendingCount} pendente(s)</Badge>
             ) : null}

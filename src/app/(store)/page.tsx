@@ -10,6 +10,7 @@ export default async function StorePage() {
     products,
     neighborhoods,
     coupons,
+    hasOpenCashRegister,
     dataSource,
     fallbackReason,
   } = await getStorefrontData();
@@ -21,6 +22,7 @@ export default async function StorePage() {
       products={products}
       neighborhoods={neighborhoods}
       coupons={coupons}
+      hasOpenCashRegister={hasOpenCashRegister}
       dataSource={dataSource}
       fallbackReason={fallbackReason}
     />

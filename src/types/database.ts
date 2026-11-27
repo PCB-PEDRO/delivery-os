@@ -180,6 +180,7 @@ export interface Order {
   change_for: number | null;
   courier_id: string | null;
   courier_fee: number | null;
+  cash_register_id?: string | null;
   created_at: string;
   delivered_at: string | null;
 }
@@ -216,6 +217,76 @@ export interface Customer {
   last_order_at: string;
   created_at: string;
   updated_at: string;
+}
+
+export type CashRegisterStatus = "OPEN" | "CLOSED";
+export type CashMovementType = "SUPPLY" | "WITHDRAWAL";
+export type SalesChannel = "OWN_DELIVERY" | "IFOOD" | "LOCAL";
+
+export interface ChannelBreakdownEntry {
+  count: number;
+  total: number;
+}
+
+export interface CashRegisterSummary {
+  completed_orders_count: number;
+  in_progress_count: number;
+  gross_revenue: number;
+  average_ticket: number;
+  total_delivery_fees: number;
+  total_discounts: number;
+  channels: {
+    own_delivery: ChannelBreakdownEntry;
+    ifood: ChannelBreakdownEntry;
+    local: ChannelBreakdownEntry;
+  };
+  payments: {
+    CASH: ChannelBreakdownEntry;
+    PIX: ChannelBreakdownEntry;
+    CARD_ON_DELIVERY: ChannelBreakdownEntry;
+  };
+  cancelled: ChannelBreakdownEntry;
+  open_tabs: ChannelBreakdownEntry;
+  movements: {
+    supplies_count: number;
+    total_supplies: number;
+    withdrawals_count: number;
+    total_withdrawals: number;
+  };
+  drawer: {
+    opening_balance: number;
+    cash_sales_paid: number;
+    total_supplies: number;
+    total_withdrawals: number;
+    expected_cash: number;
+    counted_cash: number | null;
+    cash_difference: number | null;
+  };
+}
+
+export interface CashRegister {
+  id: string;
+  status: CashRegisterStatus;
+  opened_by: string | null;
+  opened_at: string;
+  opening_balance: number;
+  closed_by: string | null;
+  closed_at: string | null;
+  expected_cash: number | null;
+  counted_cash: number | null;
+  cash_difference: number | null;
+  summary_json: CashRegisterSummary | null;
+  notes: string | null;
+}
+
+export interface CashRegisterMovement {
+  id: string;
+  cash_register_id: string;
+  type: CashMovementType;
+  amount: number;
+  reason: string;
+  created_by: string | null;
+  created_at: string;
 }
 
 // Composite UI & Cart contracts
