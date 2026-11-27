@@ -24,6 +24,7 @@ const mockRepoSearch = vi.fn();
 
 vi.mock("@/lib/auth/server-admin", () => ({
   requireAdminApi: () => mockRequireAdminApi(),
+  requireStaffApi: () => mockRequireAdminApi(),
 }));
 
 vi.mock("@/lib/orders/supabase-customer-repository", async (importOriginal) => {

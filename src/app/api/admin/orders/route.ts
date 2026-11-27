@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/auth/server-admin";
+import { requireStaffApi } from "@/lib/auth/server-admin";
 import { getMaceioTodayRange } from "@/lib/domain/order-status";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { roundCurrency } from "@/lib/utils/currency";
@@ -36,7 +36,7 @@ function normalizeOrder(order: Order, items: OrderItem[]): OrderWithItems {
 }
 
 export async function GET(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requireStaffApi();
   if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);

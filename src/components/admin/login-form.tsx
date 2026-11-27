@@ -10,9 +10,11 @@ import type { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { isAttendantAllowedAdminPath } from "@/lib/auth/admin-guard";
 import { loginSchema } from "@/lib/domain/admin-schemas";
 import { createClient } from "@/lib/supabase/client";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
+import type { Profile } from "@/types/database";
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
@@ -24,7 +26,7 @@ export function AdminLoginForm() {
 
   const [authError, setAuthError] = React.useState<string | null>(() => {
     if (urlError === "unauthorized") {
-      return "Sua conta não possui permissão de administrador ativo.";
+      return "Sua conta não possui permissão de acesso ao painel.";
     }
     if (urlError === "config") {
       return "Configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY no .env.local.";
@@ -71,15 +73,25 @@ export function AdminLoginForm() {
           error?: string;
         };
         setAuthError(
-          body.error ?? "Sua conta não tem permissão de administrador."
+          body.error ?? "Sua conta não tem permissão para acessar o painel."
         );
         return;
       }
 
-      const safeNext =
+      const mePayload = (await verifyRes.json().catch(() => ({}))) as {
+        profile?: Pick<Profile, "role">;
+      };
+
+      const candidateNext =
         nextPath.startsWith("/admin") && !nextPath.startsWith("/admin/login")
           ? nextPath
           : "/admin";
+
+      const safeNext =
+        mePayload.profile?.role === "ATTENDANT" &&
+          !isAttendantAllowedAdminPath(candidateNext)
+          ? "/admin"
+          : candidateNext;
 
       router.replace(safeNext);
       router.refresh();

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/auth/server-admin";
+import { requireStaffApi } from "@/lib/auth/server-admin";
 import { SupabaseCustomerRepository } from "@/lib/orders/supabase-customer-repository";
 
 export async function GET(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requireStaffApi();
   if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);

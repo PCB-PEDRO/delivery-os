@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { CashClosingReceipt } from "@/components/admin/cash-closing-receipt";
-import { getAdminSession } from "@/lib/auth/server-admin";
+import { getStaffSession } from "@/lib/auth/server-admin";
 import { calculateCashRegisterSummary } from "@/lib/domain/cash-register";
 import { SupabaseCashRegisterRepository } from "@/lib/orders/supabase-cash-register-repository";
 import { getStorefrontData } from "@/lib/supabase/storefront";
@@ -14,7 +14,7 @@ export default async function CashRegisterClosingReceiptPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ autoprint?: string }>;
 }) {
-  const session = await getAdminSession();
+  const session = await getStaffSession();
   if (!session.allowed) {
     redirect("/admin/login");
   }

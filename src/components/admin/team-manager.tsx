@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Bike, Edit2, KeyRound, Plus, ShieldCheck } from "lucide-react";
+import { Bike, Edit2, Headset, KeyRound, Plus, ShieldCheck } from "lucide-react";
 import type { TeamMemberRecord } from "@/app/api/admin/team/route";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -167,8 +167,8 @@ export function TeamManager() {
             Gestão de Equipe
           </h1>
           <p className="text-xs text-gray-500">
-            Cadastre administradores e entregadores (motoboys) e gerencie
-            acessos e senhas.
+            Cadastre administradores, atendentes e entregadores (motoboys) e
+            gerencie acessos e senhas.
           </p>
         </div>
 
@@ -178,6 +178,7 @@ export function TeamManager() {
               [
                 ["ALL", "Todos"],
                 ["ADMIN", "Admins"],
+                ["ATTENDANT", "Atendentes"],
                 ["COURIER", "Entregadores"],
               ] as const
             ).map(([key, label]) => (
@@ -266,6 +267,11 @@ export function TeamManager() {
                           <>
                             <ShieldCheck className="h-3 w-3" />
                             Admin
+                          </>
+                        ) : member.role === "ATTENDANT" ? (
+                          <>
+                            <Headset className="h-3 w-3" />
+                            Atendente
                           </>
                         ) : (
                           <>
@@ -395,7 +401,8 @@ export function TeamManager() {
               className="h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm"
             >
               <option value="COURIER">Entregador (App /entregador)</option>
-              <option value="ADMIN">Administrador (Painel /admin)</option>
+              <option value="ATTENDANT">Atendente (KDS e Caixa)</option>
+              <option value="ADMIN">Administrador (Painel completo)</option>
             </select>
           </div>
 
@@ -459,6 +466,7 @@ export function TeamManager() {
                   className="h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm disabled:bg-gray-100"
                 >
                   <option value="COURIER">Entregador</option>
+                  <option value="ATTENDANT">Atendente</option>
                   <option value="ADMIN">Administrador</option>
                 </select>
               </div>

@@ -17,7 +17,7 @@ export const createTeamMemberSchema = z.object({
     .min(6, "A senha deve ter ao menos 6 caracteres.")
     .max(100, "Senha muito longa."),
   phone: z.string().trim().max(30).optional().default(""),
-  role: z.enum(["ADMIN", "COURIER"]),
+  role: z.enum(["ADMIN", "ATTENDANT", "COURIER"]),
 });
 
 export const updateTeamMemberSchema = z.object({
@@ -28,7 +28,7 @@ export const updateTeamMemberSchema = z.object({
     .max(120, "Nome muito longo.")
     .optional(),
   phone: z.string().trim().max(30).optional(),
-  role: z.enum(["ADMIN", "COURIER"]).optional(),
+  role: z.enum(["ADMIN", "ATTENDANT", "COURIER"]).optional(),
   active: z.boolean().optional(),
   password: z
     .string()

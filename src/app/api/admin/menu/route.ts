@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/auth/server-admin";
+import { requireStaffApi } from "@/lib/auth/server-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function GET() {
-  const auth = await requireAdminApi();
+  const auth = await requireStaffApi();
   if (!auth.ok) return auth.response;
 
   const admin = createAdminClient();

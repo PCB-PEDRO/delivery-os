@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { roundCurrency } from "@/lib/utils/currency";
 import { sanitizePhoneDigits } from "@/lib/utils/whatsapp";
-import type { AddressData, Order, OrderStatus } from "@/types/database";
+import type {
+  AddressData,
+  Order,
+  OrderPaymentMethod,
+  OrderPaymentStatus,
+  OrderStatus,
+} from "@/types/database";
 
 export const courierOrderPatchSchema = z.object({
   status: z.enum(["DISPATCHED", "CONCLUDED"]),
@@ -58,6 +64,35 @@ export function canCourierTransitionOrder({
     httpStatus: 400,
     error: `Transição não permitida para o entregador (${currentStatus} -> ${nextStatus}).`,
   };
+}
+
+export function buildCourierStatusUpdatePayload(
+  order: {
+    payment_status?: OrderPaymentStatus | null;
+    payment_method?: OrderPaymentMethod;
+  },
+  nextStatus: "DISPATCHED" | "CONCLUDED",
+  now: Date = new Date()
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    status: nextStatus,
+  };
+
+  if (nextStatus === "CONCLUDED") {
+    const nowIso = now.toISOString();
+    payload.delivered_at = nowIso;
+
+    // Mark cash/card/pix on-delivery orders with PENDING payment status as PAID on delivery confirmation
+    if (
+      order.payment_status !== "PAID" &&
+      order.payment_status !== "PAY_LATER"
+    ) {
+      payload.payment_status = "PAID";
+      payload.paid_at = nowIso;
+    }
+  }
+
+  return payload;
 }
 
 export function calculateDistanceMeters(

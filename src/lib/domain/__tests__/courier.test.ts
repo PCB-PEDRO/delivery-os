@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { NextResponse } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkCourierAccess, isCourierProfile } from "@/lib/auth/courier-guard";
 import {
+  buildCourierStatusUpdatePayload,
   calculateCourierEarnings,
   calculateDistanceMeters,
   canCourierTransitionOrder,
@@ -8,6 +10,41 @@ import {
   getMaceioPeriodRange,
   shouldSendLocationUpdate,
 } from "@/lib/domain/courier";
+
+const mockRequireCourierApi = vi.fn();
+const mockFetchOrder = vi.fn();
+const mockUpdateOrder = vi.fn();
+
+vi.mock("@/lib/auth/server-courier", () => ({
+  requireCourierApi: () => mockRequireCourierApi(),
+}));
+
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminClient: () => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: () => mockFetchOrder(),
+        }),
+      }),
+      update: (payload: Record<string, unknown>) => ({
+        eq: () => ({
+          eq: () => ({
+            select: () => ({
+              single: () => mockUpdateOrder(payload),
+            }),
+          }),
+        }),
+      }),
+    }),
+  }),
+}));
+
+vi.mock("@/lib/ifood/sync", () => ({
+  syncStatusToIfood: vi.fn().mockResolvedValue(null),
+}));
+
+import { PATCH as patchCourierOrderRoute } from "@/app/api/courier/orders/[id]/route";
 
 describe("courier authorization guards", () => {
   it("blocks unauthenticated and inactive profiles", () => {
@@ -276,5 +313,137 @@ describe("courier earnings calculation (America/Maceio)", () => {
     const month = calculateCourierEarnings(sampleOrders, "c1", "month", now);
     expect(month.completedCount).toBe(4);
     expect(month.totalEarnings).toBe(30.5);
+  });
+});
+
+describe("courier delivery confirmation payload & API protection", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("marks PENDING payment_status as PAID when courier confirms delivery", () => {
+    const fixedNow = new Date("2026-11-27T01:00:00.000Z");
+
+    expect(
+      buildCourierStatusUpdatePayload(
+        { payment_status: "PENDING", payment_method: "CASH" },
+        "DISPATCHED",
+        fixedNow
+      )
+    ).toEqual({ status: "DISPATCHED" });
+
+    expect(
+      buildCourierStatusUpdatePayload(
+        { payment_status: "PENDING", payment_method: "CARD_ON_DELIVERY" },
+        "CONCLUDED",
+        fixedNow
+      )
+    ).toEqual({
+      status: "CONCLUDED",
+      delivered_at: "2026-11-27T01:00:00.000Z",
+      payment_status: "PAID",
+      paid_at: "2026-11-27T01:00:00.000Z",
+    });
+
+    expect(
+      buildCourierStatusUpdatePayload(
+        { payment_status: "PAID", payment_method: "PIX" },
+        "CONCLUDED",
+        fixedNow
+      )
+    ).toEqual({
+      status: "CONCLUDED",
+      delivered_at: "2026-11-27T01:00:00.000Z",
+    });
+  });
+
+  it("allows assigned courier to confirm delivery and blocks non-owner couriers with 403", async () => {
+    mockRequireCourierApi.mockResolvedValue({
+      ok: true,
+      user: { id: "courier-1" },
+    });
+
+    // Owned by courier-1, DISPATCHED -> CONCLUDED
+    mockFetchOrder.mockResolvedValue({
+      data: {
+        id: "ord-1",
+        status: "DISPATCHED",
+        courier_id: "courier-1",
+        delivered_at: null,
+        payment_status: "PENDING",
+        payment_method: "CASH",
+      },
+      error: null,
+    });
+    mockUpdateOrder.mockImplementation((payload: Record<string, unknown>) => ({
+      data: {
+        id: "ord-1",
+        origin: "OWN_MENU",
+        external_id: null,
+        delivery_type: "DELIVERY",
+        ...payload,
+      },
+      error: null,
+    }));
+
+    const okRes = await patchCourierOrderRoute(
+      new Request("http://localhost:3000/api/courier/orders/ord-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "CONCLUDED" }),
+      }),
+      { params: Promise.resolve({ id: "ord-1" }) }
+    );
+    expect(okRes.status).toBe(200);
+    expect(mockUpdateOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "CONCLUDED",
+        payment_status: "PAID",
+      })
+    );
+
+    // Owned by another courier -> 403 forbidden
+    vi.clearAllMocks();
+    mockRequireCourierApi.mockResolvedValue({
+      ok: true,
+      user: { id: "courier-1" },
+    });
+    mockFetchOrder.mockResolvedValue({
+      data: {
+        id: "ord-2",
+        status: "DISPATCHED",
+        courier_id: "courier-99",
+        delivered_at: null,
+        payment_status: "PENDING",
+        payment_method: "CASH",
+      },
+      error: null,
+    });
+
+    const forbiddenRes = await patchCourierOrderRoute(
+      new Request("http://localhost:3000/api/courier/orders/ord-2", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "CONCLUDED" }),
+      }),
+      { params: Promise.resolve({ id: "ord-2" }) }
+    );
+    expect(forbiddenRes.status).toBe(403);
+    expect(mockUpdateOrder).not.toHaveBeenCalled();
+
+    // Unauthenticated -> 401
+    mockRequireCourierApi.mockResolvedValue({
+      ok: false,
+      response: NextResponse.json({ error: "Não autenticado" }, { status: 401 }),
+    });
+    const unauthRes = await patchCourierOrderRoute(
+      new Request("http://localhost:3000/api/courier/orders/ord-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "CONCLUDED" }),
+      }),
+      { params: Promise.resolve({ id: "ord-1" }) }
+    );
+    expect(unauthRes.status).toBe(401);
   });
 });

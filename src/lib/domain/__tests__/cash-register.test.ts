@@ -40,6 +40,7 @@ const mockGetProfileNamesMap = vi.fn();
 
 vi.mock("@/lib/auth/server-admin", () => ({
   requireAdminApi: () => mockRequireAdminApi(),
+  requireStaffApi: () => mockRequireAdminApi(),
 }));
 
 vi.mock("@/lib/orders/supabase-cash-register-repository", async (importOriginal) => {

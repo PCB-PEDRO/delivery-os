@@ -54,36 +54,26 @@ import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { formatBRL } from "@/lib/utils/currency";
 import type { CourierLocation, OrderStatus, Profile } from "@/types/database";
 
-const COLUMNS: {
-  status: OrderStatus;
+type KdsTab = "operation" | "dispatched" | "pay_later" | "concluded";
+
+const OPERATION_COLUMNS: {
+  status: "PENDING" | "PREPARING";
   title: string;
   accent: string;
-  actionLabel?: string;
 }[] = [
   {
     status: "PENDING",
     title: "Novos",
     accent: "border-t-amber-500",
-    actionLabel: "Aceitar e Preparar",
   },
   {
     status: "PREPARING",
     title: "Em Preparo",
     accent: "border-t-blue-500",
-    actionLabel: "Despachar / Concluir",
-  },
-  {
-    status: "DISPATCHED",
-    title: "Saiu p/ Entrega",
-    accent: "border-t-purple-500",
-    actionLabel: "Concluir Entrega",
-  },
-  {
-    status: "CONCLUDED",
-    title: "Concluídos",
-    accent: "border-t-emerald-500",
   },
 ];
+
+const AUTO_PRINT_STORAGE_KEY = "delis_kds_auto_print";
 
 function getPaymentShortLabel(method: string): string {
   if (method === "PIX") return "PIX";
@@ -91,8 +81,6 @@ function getPaymentShortLabel(method: string): string {
   if (method === "PAY_LATER") return "Comanda Aberta";
   return "Dinheiro";
 }
-
-const AUTO_PRINT_STORAGE_KEY = "delis_kds_auto_print";
 
 function getDeliveryModeLabel(order: OrderWithItems): string {
   if (order.delivery_type === "DELIVERY") return "Delivery";
@@ -115,6 +103,252 @@ function filterByQuery(list: OrderWithItems[], query: string): OrderWithItems[] 
   );
 }
 
+interface KdsOrderCardProps {
+  order: OrderWithItems;
+  couriers: Profile[];
+  locationByCourier: Map<string, CourierLocation>;
+  isUpdating: boolean;
+  isOverdue: boolean;
+  showFullDate?: boolean;
+  onUpdateOrder: (
+    order: Pick<OrderWithItems, "id" | "delivery_type">,
+    payload: { status?: OrderStatus; courier_id?: string | null }
+  ) => void;
+  onOpenDetail: (order: OrderWithItems) => void;
+  onOpenSettle: (order: OrderWithItems) => void;
+}
+
+function KdsOrderCard({
+  order,
+  couriers,
+  locationByCourier,
+  isUpdating,
+  isOverdue,
+  showFullDate = false,
+  onUpdateOrder,
+  onOpenDetail,
+  onOpenSettle,
+}: KdsOrderCardProps) {
+  const nextStatus = getNextPrimaryStatus(order.status, order.delivery_type);
+  const isPayLater = order.payment_status === "PAY_LATER";
+
+  return (
+    <article
+      className={`flex flex-col justify-between rounded-lg border border-black/10 bg-white p-3.5 shadow-xs space-y-2.5 ${
+        isOverdue ? "ring-2 ring-red-400/80" : ""
+      } ${
+        order.origin === "IFOOD"
+          ? "border-l-4 border-l-red-600"
+          : order.origin === "COUNTER"
+          ? "border-l-4 border-l-indigo-600"
+          : ""
+      }`}
+    >
+      <div className="space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-base font-bold text-gray-900">
+                #{order.display_number}
+              </span>
+              {order.origin === "IFOOD" ? (
+                <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                  iFood
+                </span>
+              ) : order.origin === "COUNTER" ? (
+                <span className="inline-flex items-center rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                  Balcão
+                </span>
+              ) : (
+                <Badge variant="secondary">Próprio</Badge>
+              )}
+              {isPayLater ? (
+                <span className="inline-flex items-center rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                  Comanda Aberta
+                </span>
+              ) : null}
+              {isOverdue ? (
+                <span className="inline-flex animate-pulse items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                  +5 min sem resposta
+                </span>
+              ) : null}
+              {order.origin === "IFOOD" && order.external_id ? (
+                <span className="font-mono text-[10px] text-gray-400">
+                  #{order.external_id.slice(-6)}
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-gray-500">
+              <Clock className="h-3 w-3" />
+              {showFullDate
+                ? formatMaceioDateTime(order.created_at)
+                : formatMaceioTime(order.created_at)}{" "}
+              • {getDeliveryModeLabel(order)}
+            </p>
+          </div>
+
+          <span className="text-sm font-bold text-gray-900">
+            {formatBRL(order.total)}
+          </span>
+        </div>
+
+        <div className="border-t border-gray-100 pt-2 text-xs">
+          <p className="font-semibold text-gray-800">{order.customer_name}</p>
+          <p className="text-gray-500">
+            {order.customer_phone || "Sem telefone"}
+            {order.address_json?.neighborhood_name
+              ? ` • ${order.address_json.neighborhood_name}`
+              : ""}
+          </p>
+          {order.payment_notes ? (
+            <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+              Obs: {order.payment_notes}
+            </p>
+          ) : null}
+        </div>
+
+        <ul className="space-y-1 rounded-md bg-gray-50 p-2 text-xs text-gray-700">
+          {order.items.slice(0, 4).map((item) => (
+            <li key={item.id} className="truncate">
+              <strong>{item.quantity}x</strong> {item.product_name}
+            </li>
+          ))}
+          {order.items.length > 4 ? (
+            <li className="text-[11px] text-gray-500">
+              + {order.items.length - 4} item(ns)...
+            </li>
+          ) : null}
+        </ul>
+
+        <div className="flex items-center justify-between text-[11px] text-gray-600">
+          <span>
+            Pgto: <strong>{getPaymentShortLabel(order.payment_method)}</strong>
+            {order.change_for
+              ? ` (Troco ${formatBRL(order.change_for)})`
+              : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenDetail(order)}
+            className="font-semibold text-blue-600 hover:underline cursor-pointer"
+          >
+            Detalhes
+          </button>
+        </div>
+
+        {order.delivery_type === "DELIVERY" &&
+        order.status !== "CONCLUDED" &&
+        order.status !== "CANCELLED" ? (
+          <div>
+            <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-gray-600">
+              <Bike className="h-3 w-3" />
+              Motoboy
+            </label>
+            <select
+              value={order.courier_id ?? ""}
+              disabled={isUpdating}
+              onChange={(e) =>
+                onUpdateOrder(order, {
+                  courier_id: e.target.value || null,
+                })
+              }
+              className="h-9 w-full rounded-md border border-black/12 bg-white px-2 text-xs text-gray-800"
+            >
+              <option value="">Sem entregador atribuído</option>
+              {couriers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.full_name}
+                </option>
+              ))}
+            </select>
+            {order.status === "DISPATCHED" &&
+            order.courier_id &&
+            locationByCourier.get(order.courier_id) ? (
+              <a
+                href={buildGoogleMapsCoordsUrl(
+                  locationByCourier.get(order.courier_id)!.lat,
+                  locationByCourier.get(order.courier_id)!.lng
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+              >
+                <MapPin className="h-3 w-3" />
+                Ver localização GPS ao vivo
+              </a>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 pt-1">
+        {isPayLater && order.status !== "CANCELLED" ? (
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => onOpenSettle(order)}
+            className="min-h-[36px] bg-emerald-700 text-xs text-white hover:bg-emerald-800"
+          >
+            <DollarSign className="h-3.5 w-3.5" />
+            Fechar Comanda
+          </Button>
+        ) : null}
+
+        {nextStatus ? (
+          <Button
+            type="button"
+            size="sm"
+            disabled={isUpdating}
+            onClick={() => onUpdateOrder(order, { status: nextStatus })}
+            className="min-h-[36px] flex-1 bg-zinc-900 text-xs text-white hover:bg-zinc-800"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {nextStatus === "PREPARING"
+              ? "Preparar"
+              : nextStatus === "DISPATCHED"
+              ? "Despachar"
+              : "Concluir"}
+          </Button>
+        ) : null}
+
+        <a
+          href={buildReceiptUrl(order.id, "kitchen", true)}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Reimprimir Comanda da Cozinha 80mm"
+          className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+        >
+          <Printer className="h-3.5 w-3.5" />
+          Cozinha
+        </a>
+
+        <a
+          href={buildReceiptUrl(order.id, "delivery", true)}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Reimprimir Cupom Cliente/Motoboy 80mm"
+          className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+        >
+          <Printer className="h-3.5 w-3.5" />
+          Cliente
+        </a>
+
+        {order.status !== "CONCLUDED" && order.status !== "CANCELLED" ? (
+          <button
+            type="button"
+            disabled={isUpdating}
+            onClick={() => onUpdateOrder(order, { status: "CANCELLED" })}
+            title="Cancelar pedido"
+            className="inline-flex min-h-[36px] items-center justify-center rounded-md border border-rose-200 px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
+          >
+            <XCircle className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
 export function KdsBoard() {
   const [orders, setOrders] = React.useState<OrderWithItems[]>([]);
   const [payLaterOrders, setPayLaterOrders] = React.useState<OrderWithItems[]>(
@@ -125,7 +359,8 @@ export function KdsBoard() {
   const [courierLocations, setCourierLocations] = React.useState<
     CourierLocation[]
   >([]);
-  const [view, setView] = React.useState<"today" | "all" | "pay_later">("today");
+  const [activeTab, setActiveTab] = React.useState<KdsTab>("operation");
+  const [dateScope, setDateScope] = React.useState<"today" | "all">("today");
   const [search, setSearch] = React.useState("");
   const [showCancelled, setShowCancelled] = React.useState(false);
   const [soundEnabled, setSoundEnabled] = React.useState(true);
@@ -159,7 +394,7 @@ export function KdsBoard() {
         setAutoPrintEnabled(false);
       }
     } catch {
-      // Ignore storage read errors
+      // Ignore storage errors
     }
   }, []);
 
@@ -169,7 +404,7 @@ export function KdsBoard() {
       try {
         window.localStorage.setItem(AUTO_PRINT_STORAGE_KEY, String(next));
       } catch {
-        // Ignore storage write errors
+        // Ignore storage errors
       }
       return next;
     });
@@ -178,12 +413,17 @@ export function KdsBoard() {
   const seenOrderIdsRef = React.useRef<Set<string> | null>(null);
   const soundEnabledRef = React.useRef(soundEnabled);
   const ordersRef = React.useRef<OrderWithItems[]>(orders);
+  const isCashOpenRef = React.useRef(Boolean(openCashRegister));
+
   React.useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
   React.useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
+  React.useEffect(() => {
+    isCashOpenRef.current = Boolean(openCashRegister);
+  }, [openCashRegister]);
 
   // Progressive urgent alert monitor every 15s for PENDING orders >= 5 minutes
   React.useEffect(() => {
@@ -200,8 +440,6 @@ export function KdsBoard() {
     return () => clearInterval(interval);
   }, []);
 
-  const apiScope = view === "all" ? "all" : "today";
-
   const fetchOrders = React.useCallback(
     async (options?: { silent?: boolean }) => {
       if (!options?.silent) {
@@ -210,10 +448,8 @@ export function KdsBoard() {
       try {
         setError(null);
         const res = await fetch(
-          `/api/admin/orders?scope=${apiScope}&_t=${Date.now()}`,
-          {
-            cache: "no-store",
-          }
+          `/api/admin/orders?scope=${dateScope}&_t=${Date.now()}`,
+          { cache: "no-store" }
         );
         const body = (await res.json()) as {
           orders?: OrderWithItems[];
@@ -256,7 +492,7 @@ export function KdsBoard() {
         setLoading(false);
       }
     },
-    [apiScope]
+    [dateScope]
   );
 
   const fetchOrdersRef = React.useRef(fetchOrders);
@@ -268,15 +504,13 @@ export function KdsBoard() {
     fetchOrders();
   }, [fetchOrders]);
 
-  const isCashOpenRef = React.useRef(Boolean(openCashRegister));
-  React.useEffect(() => {
-    isCashOpenRef.current = Boolean(openCashRegister);
-  }, [openCashRegister]);
-
-  // Keyboard shortcuts: F2 or Ctrl+K / Cmd+K opens POS modal (only when cash register is open)
+  // Keyboard shortcuts: F2 or Ctrl+K / Cmd+K opens POS modal (when cash register is open)
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "F2" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
+      if (
+        e.key === "F2" ||
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")
+      ) {
         e.preventDefault();
         if (isCashOpenRef.current) {
           setPosOpen(true);
@@ -318,7 +552,7 @@ export function KdsBoard() {
             supabase.realtime.setAuth(session.access_token);
           }
         } catch {
-          // Proceed with channel setup even if session lookup throws transiently
+          // Proceed with channel setup
         }
 
         if (disposed) return;
@@ -395,9 +629,6 @@ export function KdsBoard() {
     };
   }, []);
 
-  const pendingCount = orders.filter((o) => o.status === "PENDING").length;
-  const realtimeBadge = getRealtimeBadgeMeta(realtimeState);
-
   const updateOrder = async (
     order: Pick<OrderWithItems, "id" | "delivery_type">,
     payload: { status?: OrderStatus; courier_id?: string | null }
@@ -410,7 +641,6 @@ export function KdsBoard() {
           )
         : null;
 
-    // Open popup synchronously on user gesture to avoid browser popup blocker
     const printPopup = autoReceiptType
       ? window.open("", "_blank", "width=420,height=680")
       : null;
@@ -461,9 +691,21 @@ export function KdsBoard() {
     [payLaterOrders, normalizedSearch]
   );
 
+  const pendingCount = orders.filter((o) => o.status === "PENDING").length;
+  const operationCount = filteredOrders.filter(
+    (o) => o.status === "PENDING" || o.status === "PREPARING"
+  ).length;
+  const dispatchedOrders = filteredOrders.filter(
+    (o) => o.status === "DISPATCHED"
+  );
+  const concludedOrders = filteredOrders.filter(
+    (o) => o.status === "CONCLUDED"
+  );
   const cancelledOrders = filteredOrders.filter(
     (o) => o.status === "CANCELLED"
   );
+
+  const realtimeBadge = getRealtimeBadgeMeta(realtimeState);
 
   const locationByCourier = React.useMemo(
     () => new Map(courierLocations.map((loc) => [loc.courier_id, loc])),
@@ -471,13 +713,13 @@ export function KdsBoard() {
   );
 
   const activeGpsCouriers = React.useMemo(() => {
-    const nowMs = Date.now();
+    const currNow = Date.now();
     return couriers
       .map((c) => {
         const loc = locationByCourier.get(c.id);
         if (!loc) return null;
         const ageMin = Math.round(
-          (nowMs - new Date(loc.updated_at).getTime()) / 60000
+          (currNow - new Date(loc.updated_at).getTime()) / 60000
         );
         if (ageMin > 30) return null;
         return { courier: c, location: loc, ageMin };
@@ -495,64 +737,72 @@ export function KdsBoard() {
 
   return (
     <div className="space-y-4">
-      {/* Header & Controls */}
-      <div className="flex flex-col gap-3 rounded-xl border border-black/10 bg-white p-4 shadow-xs xl:flex-row xl:items-center xl:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold text-gray-900">
-              Gestor de Pedidos (KDS)
-            </h1>
+      {/* Compact Single-Line Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-black/10 bg-white px-4 py-3 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-lg font-bold text-gray-900 sm:text-xl">
+            Gestor de Pedidos (KDS)
+          </h1>
+
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+              realtimeBadge.tone === "live"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : realtimeBadge.tone === "reconnecting"
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-gray-200 bg-gray-100 text-gray-600"
+            }`}
+          >
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+              className={`h-2 w-2 rounded-full ${
                 realtimeBadge.tone === "live"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  ? "bg-emerald-500"
                   : realtimeBadge.tone === "reconnecting"
-                  ? "border-amber-300 bg-amber-50 text-amber-800"
-                  : "border-gray-200 bg-gray-100 text-gray-600"
+                  ? "animate-pulse bg-amber-500"
+                  : "bg-gray-400"
               }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  realtimeBadge.tone === "live"
-                    ? "bg-emerald-500"
-                    : realtimeBadge.tone === "reconnecting"
-                    ? "animate-pulse bg-amber-500"
-                    : "bg-gray-400"
-                }`}
-              />
-              {realtimeBadge.label}
-            </span>
-            <Link
-              href="/admin/caixa"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
-                openCashRegister
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                  : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-              }`}
-              title="Gerenciar abertura e fechamento de caixa"
-            >
-              {openCashRegister ? (
-                <>
-                  <Unlock className="h-3 w-3" />
-                  Caixa Aberto
-                </>
-              ) : (
-                <>
-                  <Lock className="h-3 w-3" />
-                  Caixa Fechado
-                </>
-              )}
-            </Link>
-            {pendingCount > 0 ? (
-              <Badge variant="danger">{pendingCount} pendente(s)</Badge>
-            ) : null}
-          </div>
-          <p className="mt-0.5 text-xs text-gray-500">
-            Pedidos da vitrine, iFood e balcão/PDV em tempo real. Atalho PDV: F2 ou Ctrl+K.
-          </p>
+            />
+            {realtimeBadge.label}
+          </span>
+
+          <Link
+            href="/admin/caixa"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
+              openCashRegister
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+            }`}
+            title="Gerenciar abertura e fechamento de caixa"
+          >
+            {openCashRegister ? (
+              <>
+                <Unlock className="h-3 w-3" />
+                Caixa Aberto
+              </>
+            ) : (
+              <>
+                <Lock className="h-3 w-3" />
+                Caixa Fechado
+              </>
+            )}
+          </Link>
+
+          {pendingCount > 0 ? (
+            <Badge variant="danger">{pendingCount} pendente(s)</Badge>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-44 sm:w-52">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="#pedido, mesa ou cliente"
+              className="h-9 pl-8 text-xs"
+            />
+          </div>
+
           <Button
             type="button"
             size="sm"
@@ -563,113 +813,149 @@ export function KdsBoard() {
                 ? "Abra o caixa em /admin/caixa antes de lançar pedidos"
                 : "Abrir lançamento rápido (F2 ou Ctrl+K)"
             }
-            className="min-h-[38px] bg-zinc-900 px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-9 bg-zinc-900 px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
-            Novo Pedido (Balcão)
+            Novo Pedido (F2)
           </Button>
 
-          <div className="relative w-44 sm:w-48">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="#pedido, mesa ou cliente"
-              className="min-h-[38px] pl-8 text-xs"
-            />
-          </div>
-
-          <div className="flex rounded-md border border-black/12 bg-gray-50 p-0.5 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => setView("today")}
-              className={`rounded px-2.5 py-1.5 cursor-pointer ${
-                view === "today"
-                  ? "bg-white text-gray-900 shadow-xs"
-                  : "text-gray-500"
-              }`}
-            >
-              Hoje
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("all")}
-              className={`rounded px-2.5 py-1.5 cursor-pointer ${
-                view === "all"
-                  ? "bg-white text-gray-900 shadow-xs"
-                  : "text-gray-500"
-              }`}
-            >
-              Todos
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("pay_later")}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 cursor-pointer ${
-                view === "pay_later"
-                  ? "bg-white text-amber-900 shadow-xs"
-                  : "text-gray-600"
-              }`}
-            >
-              <span>Comandas Abertas</span>
-              <span
-                className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
-                  payLaterOrders.length > 0
-                    ? "bg-amber-500 text-white"
-                    : "bg-gray-200 text-gray-600"
-                }`}
-              >
-                {payLaterOrders.length}
-              </span>
-            </button>
-          </div>
-
-          <Button
+          {/* 3 Icon-Only Secondary Controls */}
+          <button
             type="button"
-            variant={autoPrintEnabled ? "default" : "outline"}
-            size="sm"
             onClick={toggleAutoPrint}
-            title="Imprimir automaticamente ao Preparar (Cozinha) e Despachar/Concluir (Cliente)"
+            title={
+              autoPrintEnabled
+                ? "Auto-impressão ativada (clique para desativar)"
+                : "Auto-impressão desativada (clique para ativar)"
+            }
+            aria-label="Alternar auto-impressão"
+            className={`flex h-9 w-9 items-center justify-center rounded-md border transition cursor-pointer ${
+              autoPrintEnabled
+                ? "border-amber-400 bg-amber-50 text-amber-800"
+                : "border-black/12 bg-white text-gray-500 hover:bg-gray-50"
+            }`}
           >
-            <Printer className="h-3.5 w-3.5" />
-            {autoPrintEnabled ? "Auto-impressão: ON" : "Auto-impressão: OFF"}
-          </Button>
+            <Printer className="h-4 w-4" />
+          </button>
 
-          <Button
+          <button
             type="button"
-            variant={soundEnabled ? "default" : "outline"}
-            size="sm"
             onClick={() => {
               const next = !soundEnabled;
               setSoundEnabled(next);
               if (next) playOrderChime();
             }}
+            title={
+              soundEnabled
+                ? "Alerta sonoro ativo (clique para silenciar)"
+                : "Alerta sonoro silenciado (clique para ativar)"
+            }
+            aria-label="Alternar alerta sonoro"
+            className={`flex h-9 w-9 items-center justify-center rounded-md border transition cursor-pointer ${
+              soundEnabled
+                ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                : "border-black/12 bg-white text-gray-500 hover:bg-gray-50"
+            }`}
           >
             {soundEnabled ? (
-              <>
-                <Volume2 className="h-3.5 w-3.5" />
-                Som ativo
-              </>
+              <Volume2 className="h-4 w-4" />
             ) : (
-              <>
-                <VolumeX className="h-3.5 w-3.5" />
-                Silenciado
-              </>
+              <VolumeX className="h-4 w-4" />
             )}
-          </Button>
+          </button>
 
-          <Button
+          <button
             type="button"
-            variant="outline"
-            size="sm"
             onClick={() => fetchOrders()}
+            title="Atualizar pedidos agora"
+            aria-label="Atualizar pedidos"
+            className="flex h-9 w-9 items-center justify-center rounded-md border border-black/12 bg-white text-gray-700 transition hover:bg-gray-50 cursor-pointer"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Atualizar
-          </Button>
+            <RefreshCw className="h-4 w-4" />
+          </button>
         </div>
       </div>
 
+      {/* Tabs + Discrete Hoje/Todos Switch */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-black/10 bg-white p-1 shadow-xs">
+          {(
+            [
+              { id: "operation", label: "Operação", count: operationCount },
+              {
+                id: "dispatched",
+                label: "Em Rota",
+                count: dispatchedOrders.length,
+              },
+              {
+                id: "pay_later",
+                label: "Comandas Abertas",
+                count: payLaterOrders.length,
+                highlight: payLaterOrders.length > 0,
+              },
+              {
+                id: "concluded",
+                label: "Concluídos",
+                count: concludedOrders.length,
+              },
+            ] as const
+          ).map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  isActive
+                    ? "bg-zinc-900 text-white shadow-xs"
+                    : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                    isActive
+                      ? "bg-white/20 text-white"
+                      : "highlight" in tab && tab.highlight
+                      ? "bg-amber-500 text-white"
+                      : "bg-gray-200 text-gray-700"
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex rounded-md border border-black/10 bg-white p-0.5 text-xs font-medium shadow-xs">
+          <button
+            type="button"
+            onClick={() => setDateScope("today")}
+            className={`rounded px-2.5 py-1 cursor-pointer ${
+              dateScope === "today"
+                ? "bg-zinc-900 text-white"
+                : "text-gray-500 hover:text-gray-800"
+            }`}
+          >
+            Hoje
+          </button>
+          <button
+            type="button"
+            onClick={() => setDateScope("all")}
+            className={`rounded px-2.5 py-1 cursor-pointer ${
+              dateScope === "all"
+                ? "bg-zinc-900 text-white"
+                : "text-gray-500 hover:text-gray-800"
+            }`}
+          >
+            Todos
+          </button>
+        </div>
+      </div>
+
+      {/* Closed Cash Register Notice */}
       {cashRegisterLoaded && !openCashRegister ? (
         <div
           role="alert"
@@ -702,7 +988,7 @@ export function KdsBoard() {
       ) : null}
 
       {activeGpsCouriers.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2 text-xs">
           <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
             <MapPin className="h-3.5 w-3.5" />
             Motoboys em rota (GPS):
@@ -713,7 +999,7 @@ export function KdsBoard() {
               href={buildGoogleMapsCoordsUrl(location.lat, location.lng)}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-white px-2.5 py-1 font-medium text-emerald-900 hover:bg-emerald-100"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 font-medium text-emerald-900 hover:bg-emerald-100"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
               {courier.full_name}
@@ -725,12 +1011,78 @@ export function KdsBoard() {
         </div>
       ) : null}
 
-      {/* Main Content: either A Receber view or 4 Kanban Columns */}
+      {/* Main Views */}
       {loading ? (
         <div className="rounded-xl border border-black/10 bg-white p-10 text-center text-sm text-gray-500">
           Carregando pedidos...
         </div>
-      ) : view === "pay_later" ? (
+      ) : activeTab === "operation" ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {OPERATION_COLUMNS.map((col) => {
+            const colOrders = filteredOrders.filter(
+              (o) => o.status === col.status
+            );
+
+            return (
+              <section
+                key={col.status}
+                className={`flex min-h-[420px] flex-col rounded-xl border border-black/10 border-t-4 ${col.accent} bg-gray-50/70`}
+              >
+                <div className="flex items-center justify-between border-b border-black/[0.06] bg-white px-4 py-3 rounded-t-lg">
+                  <h2 className="text-sm font-bold text-gray-900">
+                    {col.title}
+                  </h2>
+                  <Badge variant="neutral">{colOrders.length}</Badge>
+                </div>
+
+                <div className="flex-1 grid grid-cols-1 gap-3 p-3.5 content-start xl:grid-cols-2">
+                  {colOrders.length === 0 ? (
+                    <p className="col-span-full py-12 text-center text-xs text-gray-400">
+                      Nenhum pedido em {col.title.toLowerCase()}
+                    </p>
+                  ) : (
+                    colOrders.map((order) => (
+                      <KdsOrderCard
+                        key={order.id}
+                        order={order}
+                        couriers={couriers}
+                        locationByCourier={locationByCourier}
+                        isUpdating={updatingOrderId === order.id}
+                        isOverdue={isOrderPendingOverdue(order, nowMs)}
+                        onUpdateOrder={updateOrder}
+                        onOpenDetail={setDetailOrder}
+                        onOpenSettle={setSettleTarget}
+                      />
+                    ))
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : activeTab === "dispatched" ? (
+        dispatchedOrders.length === 0 ? (
+          <div className="rounded-xl border border-black/10 bg-white p-10 text-center text-sm text-gray-500">
+            Nenhum pedido em rota no momento.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {dispatchedOrders.map((order) => (
+              <KdsOrderCard
+                key={order.id}
+                order={order}
+                couriers={couriers}
+                locationByCourier={locationByCourier}
+                isUpdating={updatingOrderId === order.id}
+                isOverdue={false}
+                onUpdateOrder={updateOrder}
+                onOpenDetail={setDetailOrder}
+                onOpenSettle={setSettleTarget}
+              />
+            ))}
+          </div>
+        )
+      ) : activeTab === "pay_later" ? (
         <section className="space-y-4">
           <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2.5">
@@ -742,7 +1094,8 @@ export function KdsBoard() {
                   Comandas Abertas (Consumo no Local)
                 </h2>
                 <p className="text-xs text-amber-800">
-                  {payLaterOrders.length} comanda(s) em aberto aguardando fechamento no caixa.
+                  {payLaterOrders.length} comanda(s) em aberto aguardando
+                  fechamento no caixa.
                 </p>
               </div>
             </div>
@@ -763,362 +1116,47 @@ export function KdsBoard() {
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
               {filteredPayLater.map((order) => (
-                <article
+                <KdsOrderCard
                   key={order.id}
-                  className="flex flex-col justify-between rounded-xl border border-amber-300 bg-white p-4 shadow-xs space-y-3"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-base font-bold text-gray-900">
-                            #{order.display_number}
-                          </span>
-                          <span className="inline-flex items-center rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                            Comanda Aberta
-                          </span>
-                          <Badge variant="neutral">
-                            {getDeliveryModeLabel(order)}
-                          </Badge>
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-gray-500">
-                          {formatMaceioDateTime(order.created_at)} •{" "}
-                          {getOrderStatusLabel(order.status)}
-                        </p>
-                      </div>
-                      <span className="text-base font-bold text-amber-900">
-                        {formatBRL(order.total)}
-                      </span>
-                    </div>
-
-                    <div className="border-t border-gray-100 pt-2 text-xs">
-                      <p className="font-semibold text-gray-900">
-                        {order.customer_name}
-                      </p>
-                      {order.customer_phone ? (
-                        <p className="text-gray-500">{order.customer_phone}</p>
-                      ) : null}
-                      {order.payment_notes ? (
-                        <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
-                          Obs: {order.payment_notes}
-                        </p>
-                      ) : null}
-                    </div>
-
-                    <ul className="space-y-1 rounded-md bg-gray-50 p-2 text-xs text-gray-700">
-                      {order.items.slice(0, 3).map((item) => (
-                        <li key={item.id} className="truncate">
-                          <strong>{item.quantity}x</strong> {item.product_name}
-                        </li>
-                      ))}
-                      {order.items.length > 3 ? (
-                        <li className="text-[11px] text-gray-500">
-                          + {order.items.length - 3} item(ns)...
-                        </li>
-                      ) : null}
-                    </ul>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setSettleTarget(order)}
-                      className="min-h-[38px] flex-1 bg-emerald-700 text-xs font-semibold text-white hover:bg-emerald-800"
-                    >
-                      <DollarSign className="h-3.5 w-3.5" />
-                      Fechar Comanda
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setDetailOrder(order)}
-                      className="min-h-[38px] text-xs"
-                    >
-                      Detalhes
-                    </Button>
-                    <a
-                      href={buildReceiptUrl(order.id, "delivery", true)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Imprimir cupom da comanda"
-                      className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                    >
-                      <Printer className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-                </article>
+                  order={order}
+                  couriers={couriers}
+                  locationByCourier={locationByCourier}
+                  isUpdating={updatingOrderId === order.id}
+                  isOverdue={false}
+                  showFullDate
+                  onUpdateOrder={updateOrder}
+                  onOpenDetail={setDetailOrder}
+                  onOpenSettle={setSettleTarget}
+                />
               ))}
             </div>
           )}
         </section>
+      ) : concludedOrders.length === 0 ? (
+        <div className="rounded-xl border border-black/10 bg-white p-10 text-center text-sm text-gray-500">
+          Nenhum pedido concluído neste período.
+        </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {COLUMNS.map((col) => {
-            const colOrders = filteredOrders.filter(
-              (o) => o.status === col.status
-            );
-
-            return (
-              <section
-                key={col.status}
-                className={`flex min-h-[360px] flex-col rounded-xl border border-black/10 border-t-4 ${col.accent} bg-gray-50/70`}
-              >
-                <div className="flex items-center justify-between border-b border-black/[0.06] bg-white px-3.5 py-2.5 rounded-t-lg">
-                  <h2 className="text-sm font-semibold text-gray-800">
-                    {col.title}
-                  </h2>
-                  <Badge variant="neutral">{colOrders.length}</Badge>
-                </div>
-
-                <div className="flex-1 space-y-3 p-3">
-                  {colOrders.length === 0 ? (
-                    <p className="py-10 text-center text-xs text-gray-400">
-                      Nenhum pedido nesta coluna
-                    </p>
-                  ) : (
-                    colOrders.map((order) => {
-                      const nextStatus = getNextPrimaryStatus(
-                        order.status,
-                        order.delivery_type
-                      );
-                      const isUpdating = updatingOrderId === order.id;
-                      const isPayLater = order.payment_status === "PAY_LATER";
-                      const isOverdue = isOrderPendingOverdue(order, nowMs);
-
-                      return (
-                        <article
-                          key={order.id}
-                          className={`rounded-lg border border-black/10 bg-white p-3 shadow-xs space-y-2.5 ${
-                            isOverdue ? "ring-2 ring-red-400/80" : ""
-                          } ${
-                            order.origin === "IFOOD"
-                              ? "border-l-4 border-l-red-600"
-                              : order.origin === "COUNTER"
-                              ? "border-l-4 border-l-indigo-600"
-                              : ""
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-base font-bold text-gray-900">
-                                  #{order.display_number}
-                                </span>
-                                {order.origin === "IFOOD" ? (
-                                  <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                                    iFood
-                                  </span>
-                                ) : order.origin === "COUNTER" ? (
-                                  <span className="inline-flex items-center rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                                    Balcão
-                                  </span>
-                                ) : (
-                                  <Badge variant="secondary">Próprio</Badge>
-                                )}
-                                {isPayLater ? (
-                                  <span className="inline-flex items-center rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                                    Comanda Aberta
-                                  </span>
-                                ) : null}
-                                {isOverdue ? (
-                                  <span className="inline-flex animate-pulse items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                                    +5 min sem resposta
-                                  </span>
-                                ) : null}
-                                {order.origin === "IFOOD" &&
-                                order.external_id ? (
-                                  <span className="font-mono text-[10px] text-gray-400">
-                                    #{order.external_id.slice(-6)}
-                                  </span>
-                                ) : null}
-                              </div>
-                              <p className="mt-0.5 flex items-center gap-1 text-[11px] text-gray-500">
-                                <Clock className="h-3 w-3" />
-                                {formatMaceioTime(order.created_at)} •{" "}
-                                {getDeliveryModeLabel(order)}
-                              </p>
-                            </div>
-
-                            <span className="text-sm font-bold text-gray-900">
-                              {formatBRL(order.total)}
-                            </span>
-                          </div>
-
-                          <div className="border-t border-gray-100 pt-2 text-xs">
-                            <p className="font-semibold text-gray-800">
-                              {order.customer_name}
-                            </p>
-                            <p className="text-gray-500">
-                              {order.customer_phone || "Sem telefone"}
-                              {order.address_json?.neighborhood_name
-                                ? ` • ${order.address_json.neighborhood_name}`
-                                : ""}
-                            </p>
-                          </div>
-
-                          <ul className="space-y-1 rounded-md bg-gray-50 p-2 text-xs text-gray-700">
-                            {order.items.slice(0, 3).map((item) => (
-                              <li key={item.id} className="truncate">
-                                <strong>{item.quantity}x</strong>{" "}
-                                {item.product_name}
-                              </li>
-                            ))}
-                            {order.items.length > 3 ? (
-                              <li className="text-[11px] text-gray-500">
-                                + {order.items.length - 3} item(ns)...
-                              </li>
-                            ) : null}
-                          </ul>
-
-                          <div className="flex items-center justify-between text-[11px] text-gray-600">
-                            <span>
-                              Pgto:{" "}
-                              <strong>
-                                {getPaymentShortLabel(order.payment_method)}
-                              </strong>
-                              {order.change_for
-                                ? ` (Troco ${formatBRL(order.change_for)})`
-                                : ""}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setDetailOrder(order)}
-                              className="font-semibold text-blue-600 hover:underline cursor-pointer"
-                            >
-                              Detalhes
-                            </button>
-                          </div>
-
-                          {/* Assign Courier for DELIVERY orders */}
-                          {order.delivery_type === "DELIVERY" &&
-                          order.status !== "CONCLUDED" &&
-                          order.status !== "CANCELLED" ? (
-                            <div>
-                              <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-gray-600">
-                                <Bike className="h-3 w-3" />
-                                Motoboy
-                              </label>
-                              <select
-                                value={order.courier_id ?? ""}
-                                disabled={isUpdating}
-                                onChange={(e) =>
-                                  updateOrder(order, {
-                                    courier_id: e.target.value || null,
-                                  })
-                                }
-                                className="h-9 w-full rounded-md border border-black/12 bg-white px-2 text-xs text-gray-800"
-                              >
-                                <option value="">Sem entregador atribuído</option>
-                                {couriers.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.full_name}
-                                  </option>
-                                ))}
-                              </select>
-                              {order.status === "DISPATCHED" &&
-                              order.courier_id &&
-                              locationByCourier.get(order.courier_id) ? (
-                                <a
-                                  href={buildGoogleMapsCoordsUrl(
-                                    locationByCourier.get(order.courier_id)!
-                                      .lat,
-                                    locationByCourier.get(order.courier_id)!.lng
-                                  )}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
-                                >
-                                  <MapPin className="h-3 w-3" />
-                                  Ver localização GPS ao vivo
-                                </a>
-                              ) : null}
-                            </div>
-                          ) : null}
-
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {isPayLater && order.status !== "CANCELLED" ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() => setSettleTarget(order)}
-                                className="min-h-[36px] bg-emerald-700 text-xs text-white hover:bg-emerald-800"
-                              >
-                                <DollarSign className="h-3.5 w-3.5" />
-                                Fechar Comanda
-                              </Button>
-                            ) : null}
-
-                            {nextStatus ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={isUpdating}
-                                onClick={() =>
-                                  updateOrder(order, { status: nextStatus })
-                                }
-                                className="min-h-[36px] flex-1 bg-zinc-900 text-xs text-white hover:bg-zinc-800"
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                {nextStatus === "PREPARING"
-                                  ? "Preparar"
-                                  : nextStatus === "DISPATCHED"
-                                  ? "Despachar"
-                                  : "Concluir"}
-                              </Button>
-                            ) : null}
-
-                            <a
-                              href={buildReceiptUrl(order.id, "kitchen", true)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Reimprimir Comanda da Cozinha 80mm"
-                              className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                            >
-                              <Printer className="h-3.5 w-3.5" />
-                              Cozinha
-                            </a>
-
-                            <a
-                              href={buildReceiptUrl(order.id, "delivery", true)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Reimprimir Cupom Cliente/Motoboy 80mm"
-                              className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                            >
-                              <Printer className="h-3.5 w-3.5" />
-                              Cliente
-                            </a>
-
-                            {order.status !== "CONCLUDED" &&
-                            order.status !== "CANCELLED" ? (
-                              <button
-                                type="button"
-                                disabled={isUpdating}
-                                onClick={() =>
-                                  updateOrder(order, { status: "CANCELLED" })
-                                }
-                                title="Cancelar pedido"
-                                className="inline-flex min-h-[36px] items-center justify-center rounded-md border border-rose-200 px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              >
-                                <XCircle className="h-3.5 w-3.5" />
-                              </button>
-                            ) : null}
-                          </div>
-                        </article>
-                      );
-                    })
-                  )}
-                </div>
-              </section>
-            );
-          })}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {concludedOrders.map((order) => (
+            <KdsOrderCard
+              key={order.id}
+              order={order}
+              couriers={couriers}
+              locationByCourier={locationByCourier}
+              isUpdating={updatingOrderId === order.id}
+              isOverdue={false}
+              showFullDate={dateScope === "all"}
+              onUpdateOrder={updateOrder}
+              onOpenDetail={setDetailOrder}
+              onOpenSettle={setSettleTarget}
+            />
+          ))}
         </div>
       )}
 
       {/* Optional Cancelled Section */}
-      {view !== "pay_later" && cancelledOrders.length > 0 ? (
+      {activeTab !== "pay_later" && cancelledOrders.length > 0 ? (
         <div className="rounded-xl border border-black/10 bg-white p-3">
           <button
             type="button"

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/auth/server-admin";
+import { requireStaffApi } from "@/lib/auth/server-admin";
 import {
   settleOrderPaymentServerSide,
   SupabasePosOrderRepository,
@@ -9,7 +9,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireAdminApi();
+  const auth = await requireStaffApi();
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;

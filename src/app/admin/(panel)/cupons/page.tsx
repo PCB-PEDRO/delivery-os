@@ -1,7 +1,16 @@
+import { redirect } from "next/navigation";
 import { CouponsManager } from "@/components/admin/coupons-manager";
+import { getStaffSession } from "@/lib/auth/server-admin";
 
 export const dynamic = "force-dynamic";
 
-export default function AdminCouponsPage() {
+export default async function AdminCouponsPage() {
+  const session = await getStaffSession();
+  if (!session.allowed) {
+    redirect("/admin/login");
+  }
+  if (session.profile.role !== "ADMIN") {
+    redirect("/admin");
+  }
   return <CouponsManager />;
 }

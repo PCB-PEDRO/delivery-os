@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
-import { getAdminSession } from "@/lib/auth/server-admin";
+import { getStaffSession } from "@/lib/auth/server-admin";
 import { getStorefrontData } from "@/lib/supabase/storefront";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export default async function AdminPanelLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const session = await getAdminSession();
+  const session = await getStaffSession();
   if (!session.allowed) {
     const query =
       session.reason === "CONFIG"
@@ -28,6 +28,7 @@ export default async function AdminPanelLayout({
       <AdminSidebar
         storeName={settings.name}
         adminName={session.profile.full_name}
+        userRole={session.profile.role}
       />
       <main className="min-w-0 flex-1 overflow-x-hidden p-4 sm:p-6">
         {children}

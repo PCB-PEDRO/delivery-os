@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { ThermalReceipt } from "@/components/admin/thermal-receipt";
-import { getAdminSession } from "@/lib/auth/server-admin";
+import { getStaffSession } from "@/lib/auth/server-admin";
 import { parseReceiptType } from "@/lib/domain/receipt";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStorefrontData } from "@/lib/supabase/storefront";
@@ -15,7 +15,7 @@ export default async function OrderThermalReceiptPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ autoprint?: string; type?: string }>;
 }) {
-  const session = await getAdminSession();
+  const session = await getStaffSession();
   if (!session.allowed) {
     redirect("/admin/login");
   }

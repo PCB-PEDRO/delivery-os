@@ -41,6 +41,7 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
   });
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [feedback, setFeedback] = React.useState<string | null>(null);
   const [updatingId, setUpdatingId] = React.useState<string | null>(null);
 
   // GPS + WakeLock state
@@ -82,29 +83,72 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
     fetchOrders();
   }, [fetchOrders]);
 
-  // Realtime subscription filtered to this courier's orders
+  // Authenticated Realtime subscription + 15s fallback + visibilitychange
   React.useEffect(() => {
-    if (!hasPublicSupabaseEnv()) return;
+    let disposed = false;
+    let channel: ReturnType<ReturnType<typeof createClient>["channel"]> | null =
+      null;
 
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`courier-orders-${courierId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "orders",
-          filter: `courier_id=eq.${courierId}`,
-        },
-        () => {
-          fetchOrders();
+    if (hasPublicSupabaseEnv()) {
+      const supabase = createClient();
+
+      const connectRealtime = async () => {
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.access_token) {
+            supabase.realtime.setAuth(session.access_token);
+          }
+        } catch {
+          // Ignore auth fetch error
         }
-      )
-      .subscribe();
+
+        if (disposed) return;
+
+        channel = supabase
+          .channel(`courier-orders-${courierId}`)
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "orders",
+              filter: `courier_id=eq.${courierId}`,
+            },
+            () => {
+              if (!disposed) {
+                void fetchOrders();
+              }
+            }
+          )
+          .subscribe();
+      };
+
+      void connectRealtime();
+    }
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchOrders();
+      }
+    }, 15000);
+
+    const handleVisible = () => {
+      if (document.visibilityState === "visible") {
+        void fetchOrders();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisible);
 
     return () => {
-      supabase.removeChannel(channel);
+      disposed = true;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisible);
+      if (channel && hasPublicSupabaseEnv()) {
+        const supabase = createClient();
+        void supabase.removeChannel(channel);
+      }
     };
   }, [courierId, fetchOrders]);
 
@@ -200,6 +244,7 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
   ) => {
     setUpdatingId(orderId);
     setError(null);
+    setFeedback(null);
     try {
       const res = await fetch(`/api/courier/orders/${orderId}`, {
         method: "PATCH",
@@ -213,6 +258,9 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
       }
       if (nextStatus === "DISPATCHED" && !isGpsActive) {
         startGpsTracking();
+      }
+      if (nextStatus === "CONCLUDED") {
+        setFeedback("Entrega confirmada com sucesso! Ganhos atualizados.");
       }
       await fetchOrders();
     } catch {
@@ -287,6 +335,15 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
           </p>
         ) : null}
       </div>
+
+      {feedback ? (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 p-3 text-xs font-semibold text-emerald-200"
+        >
+          {feedback}
+        </div>
+      ) : null}
 
       {error ? (
         <div
@@ -499,7 +556,7 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
                     type="button"
                     disabled={isUpdating}
                     onClick={() => handleOrderStatus(order.id, "CONCLUDED")}
-                    className="min-h-[54px] w-full rounded-xl bg-emerald-500 text-base font-extrabold text-zinc-950 hover:bg-emerald-400"
+                    className="min-h-[56px] w-full rounded-xl bg-emerald-500 text-base font-extrabold text-zinc-950 shadow-md hover:bg-emerald-400"
                   >
                     <CheckCircle2 className="h-5 w-5" />
                     {isUpdating ? "Confirmando..." : "Confirmar Entrega"}

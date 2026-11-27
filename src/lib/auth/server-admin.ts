@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { checkAdminAccess } from "@/lib/auth/admin-guard";
+import {
+  checkAdminAccess,
+  checkStaffAccess,
+  type AdminAccessResult,
+} from "@/lib/auth/admin-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasAdminSupabaseEnv, hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
@@ -18,7 +22,13 @@ export type AdminSessionCheck =
       error: string;
     };
 
-export async function getAdminSession(): Promise<AdminSessionCheck> {
+async function resolveSessionWithCheck(
+  checker: (
+    userId: string | null | undefined,
+    profile: Profile | null | undefined
+  ) => AdminAccessResult,
+  forbiddenMessage: string
+): Promise<AdminSessionCheck> {
   if (!hasPublicSupabaseEnv() || !hasAdminSupabaseEnv()) {
     return {
       allowed: false,
@@ -56,24 +66,25 @@ export async function getAdminSession(): Promise<AdminSessionCheck> {
         allowed: false,
         status: 403,
         reason: "FORBIDDEN",
-        error: "Não foi possível validar suas permissões de administrador.",
+        error: "Não foi possível validar suas permissões de acesso.",
       };
     }
 
-    const access = checkAdminAccess(user.id, profile as Profile | null);
-    if (!access.allowed || !profile) {
+    const typedProfile = (profile as Profile | null) ?? null;
+    const access = checker(user.id, typedProfile);
+    if (!access.allowed || !typedProfile) {
       return {
         allowed: false,
         status: 403,
         reason: "FORBIDDEN",
-        error: "Acesso restrito a administradores ativos.",
+        error: forbiddenMessage,
       };
     }
 
     return {
       allowed: true,
       user: { id: user.id, email: user.email },
-      profile: profile as Profile,
+      profile: typedProfile,
     };
   } catch {
     return {
@@ -85,11 +96,42 @@ export async function getAdminSession(): Promise<AdminSessionCheck> {
   }
 }
 
+export async function getAdminSession(): Promise<AdminSessionCheck> {
+  return resolveSessionWithCheck(
+    checkAdminAccess,
+    "Acesso restrito a administradores ativos."
+  );
+}
+
+export async function getStaffSession(): Promise<AdminSessionCheck> {
+  return resolveSessionWithCheck(
+    checkStaffAccess,
+    "Acesso restrito a administradores ou atendentes ativos."
+  );
+}
+
 export async function requireAdminApi(): Promise<
   | { ok: true; user: { id: string; email?: string }; profile: Profile }
   | { ok: false; response: NextResponse }
 > {
   const session = await getAdminSession();
+  if (!session.allowed) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: session.error },
+        { status: session.status }
+      ),
+    };
+  }
+  return { ok: true, user: session.user, profile: session.profile };
+}
+
+export async function requireStaffApi(): Promise<
+  | { ok: true; user: { id: string; email?: string }; profile: Profile }
+  | { ok: false; response: NextResponse }
+> {
+  const session = await getStaffSession();
   if (!session.allowed) {
     return {
       ok: false,

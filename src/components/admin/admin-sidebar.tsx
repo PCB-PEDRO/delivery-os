@@ -20,15 +20,36 @@ import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { cn } from "@/lib/utils/cn";
+import type { UserRole } from "@/types/database";
 
 interface AdminSidebarProps {
   storeName: string;
   adminName: string;
+  userRole: UserRole;
 }
 
-const NAV_ITEMS = [
-  { href: "/admin", label: "Pedidos (KDS)", icon: ChefHat, exact: true },
-  { href: "/admin/caixa", label: "Caixa", icon: Wallet },
+interface NavItem {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  exact?: boolean;
+  staffAllowed?: boolean;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    href: "/admin",
+    label: "Pedidos (KDS)",
+    icon: ChefHat,
+    exact: true,
+    staffAllowed: true,
+  },
+  {
+    href: "/admin/caixa",
+    label: "Caixa",
+    icon: Wallet,
+    staffAllowed: true,
+  },
   { href: "/admin/vendas", label: "Vendas", icon: BarChart3 },
   { href: "/admin/cardapio", label: "Cardápio", icon: UtensilsCrossed },
   { href: "/admin/bairros", label: "Bairros & Taxas", icon: MapPin },
@@ -37,10 +58,21 @@ const NAV_ITEMS = [
   { href: "/admin/configuracoes", label: "Personalização", icon: Palette },
 ];
 
-export function AdminSidebar({ storeName, adminName }: AdminSidebarProps) {
+export function AdminSidebar({
+  storeName,
+  adminName,
+  userRole,
+}: AdminSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = React.useState(false);
+
+  const isAttendant = userRole === "ATTENDANT";
+  const visibleItems =
+    userRole === "ADMIN"
+      ? NAV_ITEMS
+      : NAV_ITEMS.filter((item) => item.staffAllowed);
+  const roleLabel = isAttendant ? "Atendente" : "Admin";
 
   const handleLogout = async () => {
     if (hasPublicSupabaseEnv()) {
@@ -55,9 +87,21 @@ export function AdminSidebar({ storeName, adminName }: AdminSidebarProps) {
     <div className="flex h-full flex-col justify-between bg-zinc-950 text-zinc-100">
       <div>
         <div className="border-b border-white/10 px-4 py-4">
-          <p className="text-xs font-medium uppercase tracking-wider text-amber-400">
-            Gestor Admin
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium uppercase tracking-wider text-amber-400">
+              {isAttendant ? "Operação Loja" : "Gestor Admin"}
+            </p>
+            <span
+              className={cn(
+                "rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                isAttendant
+                  ? "bg-sky-500/20 text-sky-300"
+                  : "bg-amber-500/20 text-amber-300"
+              )}
+            >
+              {roleLabel}
+            </span>
+          </div>
           <p className="mt-0.5 truncate text-base font-semibold text-white">
             {storeName}
           </p>
@@ -65,7 +109,7 @@ export function AdminSidebar({ storeName, adminName }: AdminSidebarProps) {
         </div>
 
         <nav className="space-y-1 p-3" aria-label="Menu administrativo">
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const isActive = item.exact
               ? pathname === item.href || pathname === "/admin/pedidos"
@@ -119,8 +163,20 @@ export function AdminSidebar({ storeName, adminName }: AdminSidebarProps) {
       {/* Mobile Top Bar */}
       <div className="sticky top-0 z-30 flex items-center justify-between border-b border-black/10 bg-zinc-950 px-4 py-3 text-white lg:hidden">
         <div>
-          <p className="text-sm font-semibold">{storeName}</p>
-          <p className="text-[11px] text-zinc-400">Painel Administrativo</p>
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-semibold">{storeName}</p>
+            <span
+              className={cn(
+                "rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase",
+                isAttendant
+                  ? "bg-sky-500/20 text-sky-300"
+                  : "bg-amber-500/20 text-amber-300"
+              )}
+            >
+              {roleLabel}
+            </span>
+          </div>
+          <p className="text-[11px] text-zinc-400">{adminName}</p>
         </div>
         <button
           type="button"

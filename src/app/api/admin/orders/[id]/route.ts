@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/auth/server-admin";
+import { requireStaffApi } from "@/lib/auth/server-admin";
 import { updateOrderAdminSchema } from "@/lib/domain/admin-schemas";
 import { canTransitionOrderStatus } from "@/lib/domain/order-status";
 import { syncStatusToIfood } from "@/lib/ifood/sync";
@@ -14,7 +14,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireAdminApi();
+  const auth = await requireStaffApi();
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;

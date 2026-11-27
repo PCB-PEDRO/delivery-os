@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import { isAdminProfile } from "@/lib/auth/admin-guard";
+import {
+  isAttendantAllowedAdminPath,
+  isAttendantProfile,
+  isStaffProfile,
+} from "@/lib/auth/admin-guard";
 import { isCourierProfile } from "@/lib/auth/courier-guard";
 import { getPublicSupabaseEnv } from "@/lib/supabase/config";
 
@@ -67,7 +71,7 @@ export async function middleware(request: NextRequest) {
 
   const hasAccess = isCourierArea
     ? isCourierProfile(profile)
-    : isAdminProfile(profile);
+    : isStaffProfile(profile);
 
   if (isLoginPage) {
     if (hasAccess) {
@@ -80,6 +84,14 @@ export async function middleware(request: NextRequest) {
     const loginUrl = new URL(loginPath, request.url);
     loginUrl.searchParams.set("error", "unauthorized");
     return NextResponse.redirect(loginUrl);
+  }
+
+  if (
+    !isCourierArea &&
+    isAttendantProfile(profile) &&
+    !isAttendantAllowedAdminPath(pathname)
+  ) {
+    return NextResponse.redirect(new URL("/admin", request.url));
   }
 
   return response;

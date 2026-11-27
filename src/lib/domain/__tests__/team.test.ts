@@ -33,6 +33,17 @@ describe("team Zod schemas", () => {
       expect(valid.data.role).toBe("COURIER");
     }
 
+    const validAttendant = createTeamMemberSchema.safeParse({
+      full_name: "Ana Atendente",
+      email: "ana@delis.com.br",
+      password: "secret123",
+      role: "ATTENDANT",
+    });
+    expect(validAttendant.success).toBe(true);
+    if (validAttendant.success) {
+      expect(validAttendant.data.role).toBe("ATTENDANT");
+    }
+
     const shortPw = createTeamMemberSchema.safeParse({
       full_name: "Lucas",
       email: "lucas@delis.com.br",
