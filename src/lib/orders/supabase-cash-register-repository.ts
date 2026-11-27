@@ -22,6 +22,22 @@ export function isMissingCashRegisterTableError(error: unknown): boolean {
   );
 }
 
+export function formatDatabaseError(error: unknown): string {
+  if (!error) return "Erro desconhecido no banco de dados.";
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object") {
+    const code = "code" in error && error.code ? `[${String(error.code)}] ` : "";
+    const message =
+      "message" in error && error.message
+        ? String(error.message)
+        : "Falha ao consultar banco de dados.";
+    const hint =
+      "hint" in error && error.hint ? ` (${String(error.hint)})` : "";
+    return `${code}${message}${hint}`;
+  }
+  return String(error);
+}
+
 function normalizeCashRegister(row: Record<string, unknown>): CashRegister {
   return {
     ...(row as unknown as CashRegister),
@@ -69,8 +85,13 @@ function normalizeOrderRow(row: Record<string, unknown>): Order {
   };
 }
 
+/**
+ * Checks if there is an OPEN cash register in Supabase.
+ * Strictly FAIL-CLOSED: if no row is OPEN or any query/config error happens,
+ * returns { isOpen: false, openCashRegisterId: null }.
+ */
 export async function getOpenCashRegisterStatusServer(): Promise<{
-  enforced: boolean;
+  isOpen: boolean;
   openCashRegisterId: string | null;
 }> {
   try {
@@ -79,26 +100,29 @@ export async function getOpenCashRegisterStatusServer(): Promise<{
       .from("cash_registers")
       .select("id")
       .eq("status", "OPEN")
-      .limit(1)
-      .maybeSingle();
+      .order("opened_at", { ascending: false })
+      .limit(1);
 
     if (error) {
-      if (isMissingCashRegisterTableError(error)) {
-        return { enforced: false, openCashRegisterId: null };
-      }
-      throw error;
+      console.error(
+        "[cash-register] Open status check failed (fail-closed):",
+        error
+      );
+      return { isOpen: false, openCashRegisterId: null };
     }
 
+    const row = Array.isArray(data) ? data[0] : null;
+    const openId = row?.id ? String(row.id) : null;
     return {
-      enforced: true,
-      openCashRegisterId: data?.id ? String(data.id) : null,
+      isOpen: Boolean(openId),
+      openCashRegisterId: openId,
     };
   } catch (err) {
-    if (isMissingCashRegisterTableError(err)) {
-      return { enforced: false, openCashRegisterId: null };
-    }
-    console.warn("[cash-register] Open status check failed:", err);
-    return { enforced: false, openCashRegisterId: null };
+    console.error(
+      "[cash-register] Open status check threw exception (fail-closed):",
+      err
+    );
+    return { isOpen: false, openCashRegisterId: null };
   }
 }
 
@@ -112,12 +136,13 @@ export class SupabaseCashRegisterRepository implements CashRegisterRepository {
       .from("cash_registers")
       .select("*")
       .eq("status", "OPEN")
-      .limit(1)
-      .maybeSingle();
+      .order("opened_at", { ascending: false })
+      .limit(1);
 
     if (error) throw error;
-    if (!data) return null;
-    return normalizeCashRegister(data as Record<string, unknown>);
+    const row = Array.isArray(data) ? data[0] : null;
+    if (!row) return null;
+    return normalizeCashRegister(row as Record<string, unknown>);
   }
 
   async getRegisterById(id: string): Promise<CashRegister | null> {
@@ -125,11 +150,12 @@ export class SupabaseCashRegisterRepository implements CashRegisterRepository {
       .from("cash_registers")
       .select("*")
       .eq("id", id)
-      .maybeSingle();
+      .limit(1);
 
     if (error) throw error;
-    if (!data) return null;
-    return normalizeCashRegister(data as Record<string, unknown>);
+    const row = Array.isArray(data) ? data[0] : null;
+    if (!row) return null;
+    return normalizeCashRegister(row as Record<string, unknown>);
   }
 
   async listRecentClosedRegisters(limit = 15): Promise<CashRegister[]> {
@@ -137,7 +163,8 @@ export class SupabaseCashRegisterRepository implements CashRegisterRepository {
       .from("cash_registers")
       .select("*")
       .eq("status", "CLOSED")
-      .order("closed_at", { ascending: false })
+      .order("closed_at", { ascending: false, nullsFirst: false })
+      .order("opened_at", { ascending: false })
       .limit(limit);
 
     if (error) throw error;
@@ -194,7 +221,16 @@ export class SupabaseCashRegisterRepository implements CashRegisterRepository {
       .eq("cash_register_id", cashRegisterId)
       .order("created_at", { ascending: true });
 
-    if (error) throw error;
+    if (error) {
+      if (isMissingCashRegisterTableError(error)) {
+        console.warn(
+          "[cash-register] orders.cash_register_id missing, returning empty orders:",
+          error
+        );
+        return [];
+      }
+      throw error;
+    }
     return (data ?? []).map((row) =>
       normalizeOrderRow(row as Record<string, unknown>)
     );
@@ -209,7 +245,16 @@ export class SupabaseCashRegisterRepository implements CashRegisterRepository {
       .eq("cash_register_id", cashRegisterId)
       .order("created_at", { ascending: false });
 
-    if (error) throw error;
+    if (error) {
+      if (isMissingCashRegisterTableError(error)) {
+        console.warn(
+          "[cash-register] cash_register_movements query skipped:",
+          error
+        );
+        return [];
+      }
+      throw error;
+    }
     return (data ?? []).map((row) =>
       normalizeMovement(row as Record<string, unknown>)
     );
@@ -250,24 +295,28 @@ export class SupabaseCashRegisterRepository implements CashRegisterRepository {
     return normalizeCashRegister(data as Record<string, unknown>);
   }
 
-  async getProfileNamesMap(ids: (string | null | undefined)[]): Promise<
-    Record<string, string>
-  > {
+  async getProfileNamesMap(
+    ids: (string | null | undefined)[]
+  ): Promise<Record<string, string>> {
     const uniqueIds = Array.from(
       new Set(ids.filter((id): id is string => Boolean(id)))
     );
     if (uniqueIds.length === 0) return {};
 
-    const { data, error } = await this.client
-      .from("profiles")
-      .select("id, full_name")
-      .in("id", uniqueIds);
+    try {
+      const { data, error } = await this.client
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", uniqueIds);
 
-    if (error || !data) return {};
-    const map: Record<string, string> = {};
-    for (const row of data) {
-      map[String(row.id)] = String(row.full_name ?? "Operador");
+      if (error || !data) return {};
+      const map: Record<string, string> = {};
+      for (const row of data) {
+        map[String(row.id)] = String(row.full_name ?? "Operador");
+      }
+      return map;
+    } catch {
+      return {};
     }
-    return map;
   }
 }

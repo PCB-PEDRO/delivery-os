@@ -150,6 +150,7 @@ export function KdsBoard() {
     opened_at: string;
     opening_balance: number;
   } | null>(null);
+  const [cashRegisterLoaded, setCashRegisterLoaded] = React.useState(false);
 
   React.useEffect(() => {
     try {
@@ -248,6 +249,7 @@ export function KdsBoard() {
         setCouriers(body.couriers ?? []);
         setCourierLocations(body.courierLocations ?? []);
         setOpenCashRegister(body.openCashRegister ?? null);
+        setCashRegisterLoaded(true);
       } catch {
         setError("Erro de conexão ao buscar pedidos.");
       } finally {
@@ -266,12 +268,21 @@ export function KdsBoard() {
     fetchOrders();
   }, [fetchOrders]);
 
-  // Keyboard shortcuts: F2 or Ctrl+K / Cmd+K opens POS modal
+  const isCashOpenRef = React.useRef(Boolean(openCashRegister));
+  React.useEffect(() => {
+    isCashOpenRef.current = Boolean(openCashRegister);
+  }, [openCashRegister]);
+
+  // Keyboard shortcuts: F2 or Ctrl+K / Cmd+K opens POS modal (only when cash register is open)
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "F2" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k")) {
         e.preventDefault();
-        setPosOpen(true);
+        if (isCashOpenRef.current) {
+          setPosOpen(true);
+        } else {
+          setError("Abra o caixa antes de lançar pedidos.");
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -545,8 +556,14 @@ export function KdsBoard() {
           <Button
             type="button"
             size="sm"
+            disabled={cashRegisterLoaded && !openCashRegister}
             onClick={() => setPosOpen(true)}
-            className="min-h-[38px] bg-zinc-900 px-3.5 text-xs font-semibold text-white hover:bg-zinc-800"
+            title={
+              cashRegisterLoaded && !openCashRegister
+                ? "Abra o caixa em /admin/caixa antes de lançar pedidos"
+                : "Abrir lançamento rápido (F2 ou Ctrl+K)"
+            }
+            className="min-h-[38px] bg-zinc-900 px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
             Novo Pedido (Balcão)
@@ -652,6 +669,28 @@ export function KdsBoard() {
           </Button>
         </div>
       </div>
+
+      {cashRegisterLoaded && !openCashRegister ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <Lock className="h-4 w-4 shrink-0 text-rose-600" />
+            <span>
+              <strong>Caixa fechado:</strong> a vitrine pública e o PDV/Balcão
+              estão bloqueados para novos pedidos até a abertura do caixa.
+            </span>
+          </div>
+          <Link
+            href="/admin/caixa"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-rose-700 px-3 py-1.5 font-semibold text-white hover:bg-rose-800"
+          >
+            <Unlock className="h-3.5 w-3.5" />
+            Abrir Caixa
+          </Link>
+        </div>
+      ) : null}
 
       {error ? (
         <div
@@ -1272,6 +1311,7 @@ export function KdsBoard() {
       <PosOrderModal
         open={posOpen}
         onOpenChange={setPosOpen}
+        isCashRegisterOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
         onOrderCreated={() => fetchOrders({ silent: true })}
       />
 

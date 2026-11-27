@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { NextResponse } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   calculateCashRegisterSummary,
   classifySalesChannel,
@@ -11,15 +12,53 @@ import {
   resolveDashboardDateRange,
 } from "@/lib/domain/sales-dashboard";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
-import { mockStoreSettings } from "@/lib/mock-data";
+import {
+  mockAddonGroups,
+  mockAddonItems,
+  mockNeighborhoods,
+  mockProducts,
+  mockStoreSettings,
+} from "@/lib/mock-data";
 import { createOrderServerSide } from "@/lib/orders/create-order";
 import { createMockOrderRepository } from "@/lib/orders/mock-order-repository";
+import {
+  createPosOrderServerSide,
+  type PosOrderRepository,
+} from "@/lib/orders/pos-order";
 import type {
   CashRegister,
   CashRegisterMovement,
   Order,
   OrderItem,
+  ProductWithAddons,
 } from "@/types/database";
+
+const mockRequireAdminApi = vi.fn();
+const mockGetOpenRegister = vi.fn();
+const mockListRecentClosed = vi.fn();
+const mockGetProfileNamesMap = vi.fn();
+
+vi.mock("@/lib/auth/server-admin", () => ({
+  requireAdminApi: () => mockRequireAdminApi(),
+}));
+
+vi.mock("@/lib/orders/supabase-cash-register-repository", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/lib/orders/supabase-cash-register-repository")
+    >();
+  return {
+    ...actual,
+    SupabaseCashRegisterRepository: vi.fn().mockImplementation(() => ({
+      getOpenRegister: () => mockGetOpenRegister(),
+      listRecentClosedRegisters: (...args: unknown[]) =>
+        mockListRecentClosed(...args),
+      getProfileNamesMap: (...args: unknown[]) => mockGetProfileNamesMap(...args),
+    })),
+  };
+});
+
+import { GET as getCashRegisterRoute } from "@/app/api/admin/cash-register/route";
 
 function makeOrder(partial: Partial<Order>): Order {
   return {
@@ -313,7 +352,6 @@ describe("storefront open/closed rule tied to cash register", () => {
 
     const repo = createMockOrderRepository({
       openCashRegisterId: null,
-      cashRegisterEnforced: true,
     });
 
     const orderAttempt = await createOrderServerSide(
@@ -339,6 +377,150 @@ describe("storefront open/closed rule tied to cash register", () => {
       expect(orderAttempt.status).toBe(409);
     }
     expect(repo.insertedOrders).toHaveLength(0);
+
+    // Fail-closed: throwing getCashRegisterStatus also blocks storefront order
+    repo.getCashRegisterStatus = async () => {
+      throw new Error("DB offline");
+    };
+    const failClosedOrder = await createOrderServerSide(
+      {
+        customerName: "João Cliente",
+        customerPhone: "(82) 99911-2233",
+        deliveryType: "PICKUP",
+        paymentMethod: "PIX",
+        items: [
+          {
+            productId: "prod-smash-classico",
+            quantity: 1,
+            selectedAddonItemIds: ["add-smash-ponto", "add-pao-brioche"],
+          },
+        ],
+      },
+      repo,
+      nowOpen
+    );
+    expect(failClosedOrder.ok).toBe(false);
+    if (!failClosedOrder.ok) {
+      expect(failClosedOrder.status).toBe(409);
+    }
+  });
+
+  it("blocks POS/Balcão orders with HTTP 409 when cash register is closed or check fails", async () => {
+    const buildPosRepo = (
+      getOpenFn: () => Promise<string | null>
+    ): PosOrderRepository => ({
+      getOpenCashRegisterId: getOpenFn,
+      async getProductsWithAddonsByIds(
+        ids: string[]
+      ): Promise<ProductWithAddons[]> {
+        return mockProducts
+          .filter((p) => ids.includes(p.id))
+          .map((product) => ({
+            ...product,
+            addon_groups: mockAddonGroups
+              .filter((g) => g.product_id === product.id)
+              .map((g) => ({
+                ...g,
+                items: mockAddonItems.filter((i) => i.group_id === g.id),
+              })),
+          }));
+      },
+      async getNeighborhoodById(id: string) {
+        return mockNeighborhoods.find((n) => n.id === id) ?? null;
+      },
+      async insertPosOrder() {
+        throw new Error("Should not insert when cash register is closed");
+      },
+      async getOrderPaymentSnapshot() {
+        return null;
+      },
+      async markOrderPaid() {
+        throw new Error("unused");
+      },
+    });
+
+    const closedPosRes = await createPosOrderServerSide(
+      {
+        deliveryType: "COUNTER",
+        paymentMethod: "PIX",
+        paymentStatus: "PAID",
+        items: [
+          {
+            productId: "prod-smash-classico",
+            quantity: 1,
+            selectedAddonItemIds: ["add-smash-ponto", "add-pao-brioche"],
+          },
+        ],
+      },
+      buildPosRepo(async () => null),
+      nowOpen
+    );
+
+    expect(closedPosRes.ok).toBe(false);
+    if (!closedPosRes.ok) {
+      expect(closedPosRes.status).toBe(409);
+      expect(closedPosRes.error).toBe("Abra o caixa antes de lançar pedidos.");
+    }
+
+    const throwingPosRes = await createPosOrderServerSide(
+      {
+        deliveryType: "COUNTER",
+        paymentMethod: "PIX",
+        paymentStatus: "PAID",
+        items: [
+          {
+            productId: "prod-smash-classico",
+            quantity: 1,
+            selectedAddonItemIds: ["add-smash-ponto", "add-pao-brioche"],
+          },
+        ],
+      },
+      buildPosRepo(async () => {
+        throw new Error("connection timeout");
+      }),
+      nowOpen
+    );
+    expect(throwingPosRes.ok).toBe(false);
+    if (!throwingPosRes.ok) {
+      expect(throwingPosRes.status).toBe(409);
+    }
+  });
+});
+
+describe("GET /api/admin/cash-register", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("returns HTTP 200 with openCashRegister: null and history when no cash register is open", async () => {
+    mockRequireAdminApi.mockResolvedValue({
+      ok: true,
+      user: { id: "admin-1" },
+    });
+    mockGetOpenRegister.mockResolvedValue(null);
+    mockListRecentClosed.mockResolvedValue([]);
+    mockGetProfileNamesMap.mockResolvedValue({});
+
+    const res = await getCashRegisterRoute();
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      openCashRegister: CashRegister | null;
+      openRegister: CashRegister | null;
+      history: CashRegister[];
+    };
+    expect(body.openCashRegister).toBeNull();
+    expect(body.openRegister).toBeNull();
+    expect(body.history).toEqual([]);
+  });
+
+  it("blocks unauthorized access when requireAdminApi denies", async () => {
+    mockRequireAdminApi.mockResolvedValue({
+      ok: false,
+      response: NextResponse.json({ error: "Não autorizado" }, { status: 401 }),
+    });
+
+    const res = await getCashRegisterRoute();
+    expect(res.status).toBe(401);
   });
 });
 

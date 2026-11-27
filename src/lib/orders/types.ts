@@ -65,7 +65,7 @@ export interface PersistOrderInput {
 export interface OrderRepository {
   getStoreSettings(): Promise<StoreSettings | null>;
   getCashRegisterStatus?(): Promise<{
-    enforced: boolean;
+    isOpen: boolean;
     openCashRegisterId: string | null;
   }>;
   getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]>;

@@ -58,6 +58,9 @@ function createMockPosRepository(initial?: {
 
   return {
     insertedOrders,
+    async getOpenCashRegisterId() {
+      return "cash-open-1";
+    },
     async getProductsWithAddonsByIds(
       ids: string[]
     ): Promise<ProductWithAddons[]> {

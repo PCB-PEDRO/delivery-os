@@ -2,11 +2,16 @@ import { NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/auth/server-admin";
 import { calculateCashRegisterSummary } from "@/lib/domain/cash-register";
 import {
+  formatDatabaseError,
   isMissingCashRegisterTableError,
   SupabaseCashRegisterRepository,
 } from "@/lib/orders/supabase-cash-register-repository";
 
 export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+};
 
 export async function GET() {
   const auth = await requireAdminApi();
@@ -21,9 +26,7 @@ export async function GET() {
     ]);
 
     let liveSummary = null;
-    let movements = [] as Awaited<
-      ReturnType<typeof repo.getRegisterMovements>
-    >;
+    let movements: Awaited<ReturnType<typeof repo.getRegisterMovements>> = [];
 
     if (openRegister) {
       const [orders, regMovements] = await Promise.all([
@@ -47,32 +50,42 @@ export async function GET() {
 
     return NextResponse.json(
       {
+        openCashRegister: openRegister,
         openRegister,
         liveSummary,
         movements,
+        history: recentClosed,
         recentClosed,
         operatorNames,
       },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: NO_STORE_HEADERS }
     );
   } catch (err) {
+    console.error("[api/admin/cash-register] GET error:", err);
+
     if (isMissingCashRegisterTableError(err)) {
       return NextResponse.json(
         {
           migrationMissing: true,
+          openCashRegister: null,
           openRegister: null,
           liveSummary: null,
           movements: [],
+          history: [],
           recentClosed: [],
           operatorNames: {},
         },
-        { headers: { "Cache-Control": "no-store" } }
+        { headers: NO_STORE_HEADERS }
       );
     }
-    console.error("[api/admin/cash-register] GET error:", err);
+
+    const detail = formatDatabaseError(err);
     return NextResponse.json(
-      { error: "Erro ao carregar dados do caixa." },
-      { status: 500 }
+      {
+        error: `Erro ao carregar dados do caixa: ${detail}`,
+        detail,
+      },
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

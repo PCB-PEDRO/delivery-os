@@ -91,14 +91,22 @@ export async function createOrderServerSide(
     };
   }
 
-  const cashStatus = repo.getCashRegisterStatus
-    ? await repo.getCashRegisterStatus()
-    : { enforced: false, openCashRegisterId: null };
+  let cashStatus: { isOpen: boolean; openCashRegisterId: string | null } = {
+    isOpen: false,
+    openCashRegisterId: null,
+  };
+  if (repo.getCashRegisterStatus) {
+    try {
+      cashStatus = await repo.getCashRegisterStatus();
+    } catch {
+      cashStatus = { isOpen: false, openCashRegisterId: null };
+    }
+  }
 
   const storeStatus = isStoreCurrentlyOpen(settings, now, {
-    hasOpenCashRegister: cashStatus.enforced
-      ? Boolean(cashStatus.openCashRegisterId)
-      : true,
+    hasOpenCashRegister: Boolean(
+      cashStatus.isOpen && cashStatus.openCashRegisterId
+    ),
   });
   if (!storeStatus.isOpen) {
     return {

@@ -6,6 +6,7 @@ import {
   Check,
   Clock3,
   CreditCard,
+  Lock,
   Minus,
   Plus,
   Printer,
@@ -15,6 +16,7 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +45,7 @@ import type {
 interface PosOrderModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  isCashRegisterOpen?: boolean;
   onOrderCreated: () => Promise<void> | void;
 }
 
@@ -61,6 +64,7 @@ type PosDeliveryMode = "COUNTER" | "TABLE" | "PICKUP" | "DELIVERY";
 export function PosOrderModal({
   open,
   onOpenChange,
+  isCashRegisterOpen = true,
   onOrderCreated,
 }: PosOrderModalProps) {
   const [loadingCatalog, setLoadingCatalog] = React.useState(false);
@@ -477,6 +481,11 @@ export function PosOrderModal({
   }, [canUseOpenTab, payLater]);
 
   const submitOrder = async (printAfter: boolean) => {
+    if (!isCashRegisterOpen) {
+      setError("Abra o caixa antes de lançar pedidos.");
+      return;
+    }
+
     if (cart.length === 0) {
       setError("Adicione ao menos 1 item para lançar o pedido.");
       return;
@@ -1279,10 +1288,29 @@ export function PosOrderModal({
                   </div>
                 </div>
 
+                {!isCashRegisterOpen ? (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Lock className="h-3.5 w-3.5 shrink-0" />
+                      Abra o caixa antes de lançar pedidos.
+                    </span>
+                    <Link
+                      href="/admin/caixa"
+                      onClick={() => onOpenChange(false)}
+                      className="shrink-0 font-bold underline"
+                    >
+                      Abrir Caixa
+                    </Link>
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <Button
                     type="button"
-                    disabled={submitting || cart.length === 0}
+                    disabled={submitting || cart.length === 0 || !isCashRegisterOpen}
                     onClick={() => submitOrder(false)}
                     className="min-h-[42px] bg-zinc-900 text-xs font-semibold text-white hover:bg-zinc-800"
                   >
@@ -1291,7 +1319,7 @@ export function PosOrderModal({
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={submitting || cart.length === 0}
+                    disabled={submitting || cart.length === 0 || !isCashRegisterOpen}
                     onClick={() => submitOrder(true)}
                     className="min-h-[42px] border-zinc-900 text-xs font-semibold text-zinc-900 hover:bg-zinc-100"
                   >

@@ -27,12 +27,15 @@ import type {
 
 interface CashRegisterResponse {
   migrationMissing?: boolean;
+  openCashRegister?: CashRegister | null;
   openRegister: CashRegister | null;
   liveSummary: CashRegisterSummary | null;
   movements: CashRegisterMovement[];
+  history?: CashRegister[];
   recentClosed: CashRegister[];
   operatorNames: Record<string, string>;
   error?: string;
+  detail?: string;
 }
 
 export function CashRegisterManager() {
@@ -64,7 +67,12 @@ export function CashRegisterManager() {
       });
       const body = (await res.json()) as CashRegisterResponse;
       if (!res.ok) {
-        setError(body.error ?? "Erro ao carregar estado do caixa.");
+        setError(
+          body.error ??
+            (body.detail
+              ? `Erro ao carregar estado do caixa: ${body.detail}`
+              : "Erro ao carregar estado do caixa.")
+        );
         return;
       }
       setData(body);
@@ -206,10 +214,10 @@ export function CashRegisterManager() {
     );
   }
 
-  const openReg = data?.openRegister ?? null;
+  const openReg = data?.openCashRegister ?? data?.openRegister ?? null;
   const live = data?.liveSummary ?? null;
   const movements = data?.movements ?? [];
-  const recentClosed = data?.recentClosed ?? [];
+  const recentClosed = data?.history ?? data?.recentClosed ?? [];
   const names = data?.operatorNames ?? {};
 
   return (

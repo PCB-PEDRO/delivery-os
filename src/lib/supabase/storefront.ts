@@ -38,7 +38,8 @@ function getMockFallback(reason: string): StorefrontDataResult {
     products: getProductsWithAddons(),
     neighborhoods: mockNeighborhoods,
     coupons: mockCoupons,
-    hasOpenCashRegister: true,
+    // Fail-closed if Supabase public env is configured (query failed); open only in local env-less dev mode
+    hasOpenCashRegister: !hasPublicSupabaseEnv(),
     dataSource: "mock",
     fallbackReason: reason,
   };
@@ -189,11 +190,12 @@ export const getStorefrontData = cache(
 
       const cashRegisterStatus = hasAdminSupabaseEnv()
         ? await getOpenCashRegisterStatusServer()
-        : { enforced: false, openCashRegisterId: null };
+        : { isOpen: false, openCashRegisterId: null };
 
-      const hasOpenCashRegister = cashRegisterStatus.enforced
-        ? Boolean(cashRegisterStatus.openCashRegisterId)
-        : true;
+      // Strictly FAIL-CLOSED: store is open ONLY if an OPEN cash register is confirmed
+      const hasOpenCashRegister = Boolean(
+        cashRegisterStatus.isOpen && cashRegisterStatus.openCashRegisterId
+      );
 
       return {
         settings,

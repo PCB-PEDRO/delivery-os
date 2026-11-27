@@ -148,6 +148,7 @@ export interface PersistPosOrderInput {
   payment_notes: string | null;
   change_for: number | null;
   courier_fee: number;
+  cash_register_id: string;
   items: PersistedOrderItem[];
 }
 
@@ -159,6 +160,7 @@ export interface OrderPaymentSnapshot {
 }
 
 export interface PosOrderRepository {
+  getOpenCashRegisterId(): Promise<string | null>;
   getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]>;
   getNeighborhoodById(id: string): Promise<Neighborhood | null>;
   insertPosOrder(
@@ -180,6 +182,11 @@ export interface PosOrderRepository {
 export class SupabasePosOrderRepository implements PosOrderRepository {
   private get client() {
     return createAdminClient();
+  }
+
+  async getOpenCashRegisterId(): Promise<string | null> {
+    const status = await getOpenCashRegisterStatusServer();
+    return status.isOpen ? status.openCashRegisterId : null;
   }
 
   async getProductsWithAddonsByIds(
@@ -256,8 +263,6 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
   async insertPosOrder(
     input: PersistPosOrderInput
   ): Promise<{ orderId: string; displayNumber: number }> {
-    const cashStatus = await getOpenCashRegisterStatusServer();
-
     const insertPayload: Record<string, unknown> = {
       origin: input.origin,
       status: input.status,
@@ -280,8 +285,8 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       courier_fee: input.courier_fee,
     };
 
-    if (cashStatus.openCashRegisterId) {
-      insertPayload.cash_register_id = cashStatus.openCashRegisterId;
+    if (input.cash_register_id) {
+      insertPayload.cash_register_id = input.cash_register_id;
     }
 
     const { data: orderData, error: orderError } = await this.client
@@ -379,13 +384,28 @@ export interface CreatePosOrderResponseData {
 
 export type CreatePosOrderResult =
   | { ok: true; status: 201; data: CreatePosOrderResponseData }
-  | { ok: false; status: 400; error: string };
+  | { ok: false; status: 400 | 409; error: string };
 
 export async function createPosOrderServerSide(
   rawBody: unknown,
   repo: PosOrderRepository,
   now: Date = new Date()
 ): Promise<CreatePosOrderResult> {
+  let openCashRegisterId: string | null = null;
+  try {
+    openCashRegisterId = await repo.getOpenCashRegisterId();
+  } catch {
+    openCashRegisterId = null;
+  }
+
+  if (!openCashRegisterId) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Abra o caixa antes de lançar pedidos.",
+    };
+  }
+
   const parsed = createPosOrderSchema.safeParse(rawBody);
   if (!parsed.success) {
     return {
@@ -600,6 +620,7 @@ export async function createPosOrderServerSide(
     payment_notes: paymentNotes,
     change_for: normalizedChangeFor,
     courier_fee: courierFee,
+    cash_register_id: openCashRegisterId,
     items: persistedItems,
   });
 

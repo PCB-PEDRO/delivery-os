@@ -264,6 +264,9 @@ describe("non-blocking customer upsert in order creation flows", () => {
 
   it("does not fail POS order creation if customer upsert throws", async () => {
     const posRepo: PosOrderRepository = {
+      async getOpenCashRegisterId() {
+        return "cash-open-1";
+      },
       async getProductsWithAddonsByIds(
         ids: string[]
       ): Promise<ProductWithAddons[]> {

@@ -7,6 +7,12 @@ import {
 } from "@/lib/orders/supabase-order-repository";
 import { hasAdminSupabaseEnv } from "@/lib/supabase/config";
 
+export const dynamic = "force-dynamic";
+
+const NO_STORE = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+};
+
 export async function POST(request: Request) {
   let rawBody: unknown;
   try {
@@ -69,11 +75,11 @@ export async function POST(request: Request) {
     if (!result.ok) {
       return NextResponse.json(
         { error: result.error },
-        { status: result.status }
+        { status: result.status, headers: NO_STORE }
       );
     }
 
-    return NextResponse.json(result.data, { status: 201 });
+    return NextResponse.json(result.data, { status: 201, headers: NO_STORE });
   } catch (error) {
     if (isDev && isMissingTableError(error)) {
       const mockRepo = createMockOrderRepository();
