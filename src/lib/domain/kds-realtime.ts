@@ -5,6 +5,8 @@ export type RealtimeConnectionState =
   | "SUBSCRIBED"
   | "RECONNECTING";
 
+export const URGENT_PENDING_THRESHOLD_MS = 5 * 60 * 1000;
+
 export function mapSupabaseChannelStatus(
   status: string
 ): RealtimeConnectionState {
@@ -73,4 +75,27 @@ export function detectNewOrders<
     newlyArrivedPending,
     isInitialLoad: false,
   };
+}
+
+export function isOrderPendingOverdue(
+  order: Pick<Order, "status" | "created_at">,
+  nowMs: number = Date.now(),
+  thresholdMs: number = URGENT_PENDING_THRESHOLD_MS
+): boolean {
+  if (order.status !== "PENDING") return false;
+  const createdMs = new Date(order.created_at).getTime();
+  if (Number.isNaN(createdMs)) return false;
+  return nowMs - createdMs >= thresholdMs;
+}
+
+export function findOverduePendingOrders<
+  T extends Pick<Order, "id" | "status" | "created_at">,
+>(
+  orders: T[],
+  nowMs: number = Date.now(),
+  thresholdMs: number = URGENT_PENDING_THRESHOLD_MS
+): T[] {
+  return orders.filter((order) =>
+    isOrderPendingOverdue(order, nowMs, thresholdMs)
+  );
 }

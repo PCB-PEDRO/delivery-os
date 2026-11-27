@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { ThermalReceipt } from "@/components/admin/thermal-receipt";
 import { getAdminSession } from "@/lib/auth/server-admin";
+import { parseReceiptType } from "@/lib/domain/receipt";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStorefrontData } from "@/lib/supabase/storefront";
 import type { Order, OrderItem } from "@/types/database";
@@ -12,7 +13,7 @@ export default async function OrderThermalReceiptPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ autoprint?: string }>;
+  searchParams: Promise<{ autoprint?: string; type?: string }>;
 }) {
   const session = await getAdminSession();
   if (!session.allowed) {
@@ -20,7 +21,8 @@ export default async function OrderThermalReceiptPage({
   }
 
   const { id } = await params;
-  const { autoprint } = await searchParams;
+  const { autoprint, type } = await searchParams;
+  const receiptType = parseReceiptType(type);
   const admin = createAdminClient();
 
   const [orderRes, itemsRes, storefront] = await Promise.all([
@@ -64,6 +66,7 @@ export default async function OrderThermalReceiptPage({
       items={items}
       settings={storefront.settings}
       autoPrint={autoprint === "1"}
+      receiptType={receiptType}
     />
   );
 }

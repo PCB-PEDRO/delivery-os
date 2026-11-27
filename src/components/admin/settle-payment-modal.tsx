@@ -66,14 +66,14 @@ export function SettlePaymentModal({
       open={Boolean(order)}
       onOpenChange={onOpenChange}
       title={
-        order ? `Receber Pedido #${order.display_number}` : "Receber Pagamento"
+        order ? `Fechar Comanda #${order.display_number}` : "Fechar Comanda"
       }
     >
       {order ? (
         <div className="space-y-4 p-5">
           <div className="pr-8">
             <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">
-              Baixa de Comanda / Pagar Depois
+              Fechamento de Comanda (Consumo no Local)
             </p>
             <h3 className="mt-0.5 text-lg font-bold text-gray-900">
               Pedido #{order.display_number} — {order.customer_name}

@@ -24,6 +24,7 @@ import {
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
 import { formatPhoneDisplay } from "@/lib/domain/customers";
+import { buildReceiptUrl } from "@/lib/domain/receipt";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   AddonGroup,
@@ -465,15 +466,25 @@ export function PosOrderModal({
     ? validateAddonSelections(addonModalProduct.addon_groups, addonSelections)
     : null;
 
+  const canUseOpenTab =
+    deliveryType === "TABLE" || deliveryType === "COUNTER";
+  const effectivePayLater = canUseOpenTab && payLater;
+
+  React.useEffect(() => {
+    if (!canUseOpenTab && payLater) {
+      setPayLater(false);
+    }
+  }, [canUseOpenTab, payLater]);
+
   const submitOrder = async (printAfter: boolean) => {
     if (cart.length === 0) {
       setError("Adicione ao menos 1 item para lançar o pedido.");
       return;
     }
 
-    if (payLater && customerName.trim().length < 2) {
+    if (effectivePayLater && customerName.trim().length < 2) {
       setError(
-        "Para 'Pagar Depois (Comanda / Fiado)', informe o nome do cliente."
+        "Para 'Comanda Aberta (Pagar ao final)', informe o nome do cliente."
       );
       return;
     }
@@ -487,11 +498,11 @@ export function PosOrderModal({
     setError(null);
 
     try {
-      const effectivePaymentMethod: OrderPaymentMethod = payLater
+      const effectivePaymentMethod: OrderPaymentMethod = effectivePayLater
         ? "PAY_LATER"
         : paymentMethod;
       const parsedChangeFor =
-        !payLater && paymentMethod === "CASH" && changeForStr.trim()
+        !effectivePayLater && paymentMethod === "CASH" && changeForStr.trim()
           ? Number(changeForStr.replace(",", "."))
           : null;
 
@@ -516,7 +527,7 @@ export function PosOrderModal({
               : undefined,
           manualDiscount: effectiveDiscount,
           paymentMethod: effectivePaymentMethod,
-          paymentStatus: payLater ? "PAY_LATER" : "PAID",
+          paymentStatus: effectivePayLater ? "PAY_LATER" : "PAID",
           changeFor: parsedChangeFor,
           paymentNotes: paymentNotes.trim() || undefined,
           items: cart.map((line) => ({
@@ -544,9 +555,9 @@ export function PosOrderModal({
 
       if (printAfter) {
         window.open(
-          `/admin/pedidos/${body.orderId}/cupom?autoprint=1`,
+          buildReceiptUrl(body.orderId, "kitchen", true),
           "_blank",
-          "noopener,noreferrer"
+          "width=420,height=680"
         );
       }
 
@@ -1019,7 +1030,7 @@ export function PosOrderModal({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="mb-1 block text-xs font-medium text-gray-700">
-                        Cliente {payLater ? "*" : "(opcional)"}
+                        Cliente {effectivePayLater ? "*" : "(opcional)"}
                       </label>
                       <Input
                         value={customerName}
@@ -1038,7 +1049,9 @@ export function PosOrderModal({
                           if (e.key === "Escape") setShowSuggestions(false);
                         }}
                         placeholder={
-                          payLater ? "Nome completo *" : "Buscar por nome..."
+                          effectivePayLater
+                            ? "Nome completo *"
+                            : "Buscar por nome..."
                         }
                         className="h-9 text-xs"
                       />
@@ -1138,41 +1151,47 @@ export function PosOrderModal({
                     />
                   </div>
 
-                  {/* Pay Later Prominent Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setPayLater((prev) => !prev)}
-                    className={`flex w-full items-center justify-between rounded-lg border px-3 py-2.5 text-xs font-semibold transition cursor-pointer ${
-                      payLater
-                        ? "border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-400"
-                        : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Clock3 className="h-4 w-4 text-amber-600" />
-                      Pagar Depois (Comanda / Fiado)
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                        payLater
-                          ? "bg-amber-600 text-white"
-                          : "bg-gray-200 text-gray-600"
+                  {/* Open Tab Toggle (Consumption on-site only: Mesa or Balcão) */}
+                  {canUseOpenTab ? (
+                    <button
+                      type="button"
+                      onClick={() => setPayLater((prev) => !prev)}
+                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2.5 text-xs font-semibold transition cursor-pointer ${
+                        effectivePayLater
+                          ? "border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-400"
+                          : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100"
                       }`}
                     >
-                      {payLater ? "Ativo" : "Não"}
-                    </span>
-                  </button>
+                      <span className="flex items-center gap-2">
+                        <Clock3 className="h-4 w-4 text-amber-600" />
+                        Comanda Aberta (Pagar ao final)
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          effectivePayLater
+                            ? "bg-amber-600 text-white"
+                            : "bg-gray-200 text-gray-600"
+                        }`}
+                      >
+                        {effectivePayLater ? "Ativo" : "Não"}
+                      </span>
+                    </button>
+                  ) : (
+                    <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-[11px] text-gray-500">
+                      Comanda Aberta disponível apenas para consumo no local (Mesa ou Balcão).
+                    </p>
+                  )}
 
-                  {payLater ? (
+                  {effectivePayLater ? (
                     <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-xs">
                       <p className="text-[11px] font-medium text-amber-900">
-                        Este pedido entrará na aba <strong>A Receber</strong> até
-                        a baixa do pagamento. Nome do cliente obrigatório.
+                        Este pedido ficará em <strong>Comandas Abertas</strong>{" "}
+                        até o fechamento no caixa. Nome do cliente obrigatório.
                       </p>
                       <Input
                         value={paymentNotes}
                         onChange={(e) => setPaymentNotes(e.target.value)}
-                        placeholder="Obs. cobrança (ex: Comanda mesa 4, paga sexta)"
+                        placeholder="Obs. da comanda (ex: Mesa 04, fechamento ao sair)"
                         className="h-8 bg-white text-xs"
                       />
                     </div>

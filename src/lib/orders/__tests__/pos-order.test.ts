@@ -127,7 +127,7 @@ function createMockPosRepository(initial?: {
         origin: "COUNTER",
         external_id: null,
         status: current.status,
-        customer_name: "Carlos Fiado",
+        customer_name: "Carlos Comanda",
         customer_phone: "",
         delivery_type: "COUNTER",
         table_number: null,
@@ -286,6 +286,74 @@ describe("createPosOrderServerSide", () => {
       fixedNow
     );
     expect(missingTable.ok).toBe(false);
+
+    const payLaterDelivery = await createPosOrderServerSide(
+      {
+        deliveryType: "DELIVERY",
+        neighborhoodId: "nb-ponta-verde",
+        address: { street: "Rua Teste", number: "123" },
+        customerName: "Cliente Delivery",
+        paymentMethod: "PAY_LATER",
+        paymentStatus: "PAY_LATER",
+        items: [
+          {
+            productId: "prod-smash-classico",
+            quantity: 1,
+            selectedAddonItemIds: ["add-smash-ponto", "add-pao-brioche"],
+          },
+        ],
+      },
+      repo,
+      fixedNow
+    );
+    expect(payLaterDelivery.ok).toBe(false);
+    if (!payLaterDelivery.ok) {
+      expect(payLaterDelivery.status).toBe(400);
+      expect(payLaterDelivery.error).toContain("consumo no local");
+    }
+
+    const payLaterPickup = await createPosOrderServerSide(
+      {
+        deliveryType: "PICKUP",
+        customerName: "Cliente Retirada",
+        paymentMethod: "PAY_LATER",
+        paymentStatus: "PAY_LATER",
+        items: [
+          {
+            productId: "prod-smash-classico",
+            quantity: 1,
+            selectedAddonItemIds: ["add-smash-ponto", "add-pao-brioche"],
+          },
+        ],
+      },
+      repo,
+      fixedNow
+    );
+    expect(payLaterPickup.ok).toBe(false);
+    if (!payLaterPickup.ok) {
+      expect(payLaterPickup.status).toBe(400);
+      expect(payLaterPickup.error).toContain("consumo no local");
+    }
+
+    const payLaterTable = await createPosOrderServerSide(
+      {
+        deliveryType: "TABLE",
+        tableNumber: "09",
+        customerName: "Mesa 9",
+        paymentMethod: "PAY_LATER",
+        paymentStatus: "PAY_LATER",
+        items: [
+          {
+            productId: "prod-smash-classico",
+            quantity: 1,
+            selectedAddonItemIds: ["add-smash-ponto", "add-pao-brioche"],
+          },
+        ],
+      },
+      repo,
+      fixedNow
+    );
+    expect(payLaterTable.ok).toBe(true);
 
     const missingAddon = await createPosOrderServerSide(
       {

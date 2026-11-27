@@ -17,7 +17,10 @@ import {
   XCircle,
 } from "lucide-react";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
-import { playOrderChime } from "@/components/admin/order-sound";
+import {
+  playOrderChime,
+  playUrgentOrderChime,
+} from "@/components/admin/order-sound";
 import { PosOrderModal } from "@/components/admin/pos-order-modal";
 import { SettlePaymentModal } from "@/components/admin/settle-payment-modal";
 import { Badge } from "@/components/ui/badge";
@@ -27,7 +30,9 @@ import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { buildGoogleMapsCoordsUrl } from "@/lib/domain/courier";
 import {
   detectNewOrders,
+  findOverduePendingOrders,
   getRealtimeBadgeMeta,
+  isOrderPendingOverdue,
   mapSupabaseChannelStatus,
   type RealtimeConnectionState,
 } from "@/lib/domain/kds-realtime";
@@ -37,6 +42,10 @@ import {
   getNextPrimaryStatus,
   getOrderStatusLabel,
 } from "@/lib/domain/order-status";
+import {
+  buildReceiptUrl,
+  getAutoPrintReceiptTypeForTransition,
+} from "@/lib/domain/receipt";
 import { createClient } from "@/lib/supabase/client";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { formatBRL } from "@/lib/utils/currency";
@@ -76,9 +85,11 @@ const COLUMNS: {
 function getPaymentShortLabel(method: string): string {
   if (method === "PIX") return "PIX";
   if (method === "CARD_ON_DELIVERY") return "Cartão";
-  if (method === "PAY_LATER") return "Pagar Depois";
+  if (method === "PAY_LATER") return "Comanda Aberta";
   return "Dinheiro";
 }
+
+const AUTO_PRINT_STORAGE_KEY = "delis_kds_auto_print";
 
 function getDeliveryModeLabel(order: OrderWithItems): string {
   if (order.delivery_type === "DELIVERY") return "Delivery";
@@ -129,12 +140,56 @@ export function KdsBoard() {
   const [settleTarget, setSettleTarget] = React.useState<OrderWithItems | null>(
     null
   );
+  const [autoPrintEnabled, setAutoPrintEnabled] = React.useState(true);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(AUTO_PRINT_STORAGE_KEY);
+      if (saved === "false") {
+        setAutoPrintEnabled(false);
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
+
+  const toggleAutoPrint = () => {
+    setAutoPrintEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AUTO_PRINT_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
 
   const seenOrderIdsRef = React.useRef<Set<string> | null>(null);
   const soundEnabledRef = React.useRef(soundEnabled);
+  const ordersRef = React.useRef<OrderWithItems[]>(orders);
   React.useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
+  React.useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
+
+  // Progressive urgent alert monitor every 15s for PENDING orders >= 5 minutes
+  React.useEffect(() => {
+    const interval = setInterval(() => {
+      const currentNow = Date.now();
+      setNowMs(currentNow);
+      if (!soundEnabledRef.current) return;
+      const overdue = findOverduePendingOrders(ordersRef.current, currentNow);
+      if (overdue.length > 0) {
+        playUrgentOrderChime();
+      }
+    }, 15000);
+
+    return () => clearInterval(interval);
+  }, []);
 
   const apiScope = view === "all" ? "all" : "today";
 
@@ -319,13 +374,26 @@ export function KdsBoard() {
   const realtimeBadge = getRealtimeBadgeMeta(realtimeState);
 
   const updateOrder = async (
-    orderId: string,
+    order: Pick<OrderWithItems, "id" | "delivery_type">,
     payload: { status?: OrderStatus; courier_id?: string | null }
   ) => {
-    setUpdatingOrderId(orderId);
+    const autoReceiptType =
+      autoPrintEnabled && payload.status
+        ? getAutoPrintReceiptTypeForTransition(
+            payload.status,
+            order.delivery_type
+          )
+        : null;
+
+    // Open popup synchronously on user gesture to avoid browser popup blocker
+    const printPopup = autoReceiptType
+      ? window.open("", "_blank", "width=420,height=680")
+      : null;
+
+    setUpdatingOrderId(order.id);
     setError(null);
     try {
-      const res = await fetch(`/api/admin/orders/${orderId}`, {
+      const res = await fetch(`/api/admin/orders/${order.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -335,14 +403,23 @@ export function KdsBoard() {
         ifoodSync?: { synced: boolean; skipped: boolean; error?: string } | null;
       };
       if (!res.ok) {
+        printPopup?.close();
         setError(data.error ?? "Não foi possível atualizar o pedido.");
         return;
       }
       if (data.ifoodSync?.error) {
         setError(`Pedido atualizado no KDS. Aviso iFood: ${data.ifoodSync.error}`);
       }
-      await fetchOrders();
+      if (printPopup && autoReceiptType) {
+        printPopup.location.href = buildReceiptUrl(
+          order.id,
+          autoReceiptType,
+          true
+        );
+      }
+      await fetchOrders({ silent: true });
     } catch {
+      printPopup?.close();
       setError("Erro ao atualizar pedido.");
     } finally {
       setUpdatingOrderId(null);
@@ -482,7 +559,7 @@ export function KdsBoard() {
                   : "text-gray-600"
               }`}
             >
-              <span>A Receber</span>
+              <span>Comandas Abertas</span>
               <span
                 className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
                   payLaterOrders.length > 0
@@ -494,6 +571,17 @@ export function KdsBoard() {
               </span>
             </button>
           </div>
+
+          <Button
+            type="button"
+            variant={autoPrintEnabled ? "default" : "outline"}
+            size="sm"
+            onClick={toggleAutoPrint}
+            title="Imprimir automaticamente ao Preparar (Cozinha) e Despachar/Concluir (Cliente)"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            {autoPrintEnabled ? "Auto-impressão: ON" : "Auto-impressão: OFF"}
+          </Button>
 
           <Button
             type="button"
@@ -577,16 +665,16 @@ export function KdsBoard() {
               </div>
               <div>
                 <h2 className="text-sm font-bold text-amber-950">
-                  Comandas e Pedidos a Receber (Pagar Depois)
+                  Comandas Abertas (Consumo no Local)
                 </h2>
                 <p className="text-xs text-amber-800">
-                  {payLaterOrders.length} comanda(s) em aberto de todas as datas.
+                  {payLaterOrders.length} comanda(s) em aberto aguardando fechamento no caixa.
                 </p>
               </div>
             </div>
             <div className="text-left sm:text-right">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">
-                Total a Receber
+                Total em Comandas
               </p>
               <p className="text-xl font-bold text-amber-950">
                 {formatBRL(payLaterTotal)}
@@ -596,7 +684,7 @@ export function KdsBoard() {
 
           {filteredPayLater.length === 0 ? (
             <div className="rounded-xl border border-black/10 bg-white p-10 text-center text-sm text-gray-500">
-              Nenhuma comanda em aberto para receber no momento.
+              Nenhuma comanda aberta no momento.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -613,7 +701,7 @@ export function KdsBoard() {
                             #{order.display_number}
                           </span>
                           <span className="inline-flex items-center rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                            Pagar Depois
+                            Comanda Aberta
                           </span>
                           <Badge variant="neutral">
                             {getDeliveryModeLabel(order)}
@@ -665,7 +753,7 @@ export function KdsBoard() {
                       className="min-h-[38px] flex-1 bg-emerald-700 text-xs font-semibold text-white hover:bg-emerald-800"
                     >
                       <DollarSign className="h-3.5 w-3.5" />
-                      Receber
+                      Fechar Comanda
                     </Button>
                     <Button
                       type="button"
@@ -677,9 +765,10 @@ export function KdsBoard() {
                       Detalhes
                     </Button>
                     <a
-                      href={`/admin/pedidos/${order.id}/cupom?autoprint=1`}
+                      href={buildReceiptUrl(order.id, "delivery", true)}
                       target="_blank"
                       rel="noopener noreferrer"
+                      title="Imprimir cupom da comanda"
                       className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
                     >
                       <Printer className="h-3.5 w-3.5" />
@@ -722,11 +811,14 @@ export function KdsBoard() {
                       );
                       const isUpdating = updatingOrderId === order.id;
                       const isPayLater = order.payment_status === "PAY_LATER";
+                      const isOverdue = isOrderPendingOverdue(order, nowMs);
 
                       return (
                         <article
                           key={order.id}
                           className={`rounded-lg border border-black/10 bg-white p-3 shadow-xs space-y-2.5 ${
+                            isOverdue ? "ring-2 ring-red-400/80" : ""
+                          } ${
                             order.origin === "IFOOD"
                               ? "border-l-4 border-l-red-600"
                               : order.origin === "COUNTER"
@@ -753,7 +845,12 @@ export function KdsBoard() {
                                 )}
                                 {isPayLater ? (
                                   <span className="inline-flex items-center rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                                    Pagar Depois
+                                    Comanda Aberta
+                                  </span>
+                                ) : null}
+                                {isOverdue ? (
+                                  <span className="inline-flex animate-pulse items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                                    +5 min sem resposta
                                   </span>
                                 ) : null}
                                 {order.origin === "IFOOD" &&
@@ -833,7 +930,7 @@ export function KdsBoard() {
                                 value={order.courier_id ?? ""}
                                 disabled={isUpdating}
                                 onChange={(e) =>
-                                  updateOrder(order.id, {
+                                  updateOrder(order, {
                                     courier_id: e.target.value || null,
                                   })
                                 }
@@ -875,7 +972,7 @@ export function KdsBoard() {
                                 className="min-h-[36px] bg-emerald-700 text-xs text-white hover:bg-emerald-800"
                               >
                                 <DollarSign className="h-3.5 w-3.5" />
-                                Receber
+                                Fechar Comanda
                               </Button>
                             ) : null}
 
@@ -885,7 +982,7 @@ export function KdsBoard() {
                                 size="sm"
                                 disabled={isUpdating}
                                 onClick={() =>
-                                  updateOrder(order.id, { status: nextStatus })
+                                  updateOrder(order, { status: nextStatus })
                                 }
                                 className="min-h-[36px] flex-1 bg-zinc-900 text-xs text-white hover:bg-zinc-800"
                               >
@@ -899,14 +996,25 @@ export function KdsBoard() {
                             ) : null}
 
                             <a
-                              href={`/admin/pedidos/${order.id}/cupom?autoprint=1`}
+                              href={buildReceiptUrl(order.id, "kitchen", true)}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title="Imprimir Cupom 80mm"
-                              className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                              title="Reimprimir Comanda da Cozinha 80mm"
+                              className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
                             >
                               <Printer className="h-3.5 w-3.5" />
-                              Cupom
+                              Cozinha
+                            </a>
+
+                            <a
+                              href={buildReceiptUrl(order.id, "delivery", true)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Reimprimir Cupom Cliente/Motoboy 80mm"
+                              className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              Cliente
                             </a>
 
                             {order.status !== "CONCLUDED" &&
@@ -915,7 +1023,7 @@ export function KdsBoard() {
                                 type="button"
                                 disabled={isUpdating}
                                 onClick={() =>
-                                  updateOrder(order.id, { status: "CANCELLED" })
+                                  updateOrder(order, { status: "CANCELLED" })
                                 }
                                 title="Cancelar pedido"
                                 className="inline-flex min-h-[36px] items-center justify-center rounded-md border border-rose-200 px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
@@ -987,7 +1095,7 @@ export function KdsBoard() {
                 </Badge>
                 {detailOrder.payment_status === "PAY_LATER" ? (
                   <span className="inline-flex items-center rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                    Pagar Depois
+                    Comanda Aberta
                   </span>
                 ) : detailOrder.payment_status === "PAID" ? (
                   <Badge variant="success">Pago</Badge>
@@ -1096,19 +1204,30 @@ export function KdsBoard() {
                   className="min-h-[44px] w-full bg-emerald-700 text-sm font-semibold text-white hover:bg-emerald-800"
                 >
                   <DollarSign className="h-4 w-4" />
-                  Registrar Pagamento (Receber)
+                  Fechar Comanda (Registrar Pagamento)
                 </Button>
               ) : null}
 
-              <a
-                href={`/admin/pedidos/${detailOrder.id}/cupom?autoprint=1`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800"
-              >
-                <Printer className="h-4 w-4" />
-                Imprimir Cupom 80mm
-              </a>
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={buildReceiptUrl(detailOrder.id, "kitchen", true)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-zinc-900 bg-white px-3 text-xs font-semibold text-zinc-900 hover:bg-zinc-50"
+                >
+                  <Printer className="h-4 w-4" />
+                  Comanda Cozinha
+                </a>
+                <a
+                  href={buildReceiptUrl(detailOrder.id, "delivery", true)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-zinc-900 px-3 text-xs font-semibold text-white hover:bg-zinc-800"
+                >
+                  <Printer className="h-4 w-4" />
+                  Cupom Cliente/Motoboy
+                </a>
+              </div>
             </div>
           </div>
         ) : null}

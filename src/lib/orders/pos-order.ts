@@ -59,6 +59,18 @@ export const createPosOrderSchema = z
       .min(1, "Adicione ao menos 1 item ao pedido."),
   })
   .superRefine((data, ctx) => {
+    const canUseOpenTab =
+      data.deliveryType === "TABLE" || data.deliveryType === "COUNTER";
+
+    if (data.paymentStatus === "PAY_LATER" && !canUseOpenTab) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["paymentStatus"],
+        message:
+          "Comanda Aberta (Pagar ao final) é permitida apenas para consumo no local (Mesa ou Balcão).",
+      });
+    }
+
     if (
       data.paymentStatus === "PAY_LATER" &&
       (!data.customerName || data.customerName.trim().length < 2)
@@ -66,7 +78,8 @@ export const createPosOrderSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["customerName"],
-        message: "Informe o nome do cliente para pedidos Pagar Depois / Comanda.",
+        message:
+          "Informe o nome do cliente para abrir uma comanda (Pagar ao final).",
       });
     }
 
