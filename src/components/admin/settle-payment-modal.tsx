@@ -52,8 +52,8 @@ export function SettlePaymentModal({
         setError(body.error ?? "Não foi possível dar baixa no pagamento.");
         return;
       }
-      onOpenChange(false);
       await onSettled();
+      onOpenChange(false);
     } catch {
       setError("Erro de conexão ao confirmar pagamento.");
     } finally {

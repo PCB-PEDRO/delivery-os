@@ -5,6 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { roundCurrency } from "@/lib/utils/currency";
 import type { CourierLocation, Order, OrderItem, Profile } from "@/types/database";
 
+export const dynamic = "force-dynamic";
+
 export interface OrderWithItems extends Order {
   items: OrderItem[];
 }
@@ -114,11 +116,18 @@ export async function GET(request: Request) {
     payLaterOrders.reduce((acc, o) => acc + o.total, 0)
   );
 
-  return NextResponse.json({
-    orders: ordersWithItems,
-    payLaterOrders,
-    payLaterTotal,
-    couriers: (couriersRes.data ?? []) as Profile[],
-    courierLocations: (locationsRes.data ?? []) as CourierLocation[],
-  });
+  return NextResponse.json(
+    {
+      orders: ordersWithItems,
+      payLaterOrders,
+      payLaterTotal,
+      couriers: (couriersRes.data ?? []) as Profile[],
+      courierLocations: (locationsRes.data ?? []) as CourierLocation[],
+    },
+    {
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+      },
+    }
+  );
 }

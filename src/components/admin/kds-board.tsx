@@ -26,6 +26,12 @@ import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { buildGoogleMapsCoordsUrl } from "@/lib/domain/courier";
 import {
+  detectNewOrders,
+  getRealtimeBadgeMeta,
+  mapSupabaseChannelStatus,
+  type RealtimeConnectionState,
+} from "@/lib/domain/kds-realtime";
+import {
   formatMaceioDateTime,
   formatMaceioTime,
   getNextPrimaryStatus,
@@ -109,7 +115,8 @@ export function KdsBoard() {
   const [search, setSearch] = React.useState("");
   const [showCancelled, setShowCancelled] = React.useState(false);
   const [soundEnabled, setSoundEnabled] = React.useState(true);
-  const [realtimeConnected, setRealtimeConnected] = React.useState(false);
+  const [realtimeState, setRealtimeState] =
+    React.useState<RealtimeConnectionState>("CONNECTING");
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = React.useState<string | null>(
@@ -123,40 +130,70 @@ export function KdsBoard() {
     null
   );
 
+  const seenOrderIdsRef = React.useRef<Set<string> | null>(null);
+  const soundEnabledRef = React.useRef(soundEnabled);
+  React.useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
   const apiScope = view === "all" ? "all" : "today";
 
-  const fetchOrders = React.useCallback(async () => {
-    try {
-      setError(null);
-      const res = await fetch(`/api/admin/orders?scope=${apiScope}`, {
-        cache: "no-store",
-      });
-      const body = (await res.json()) as {
-        orders?: OrderWithItems[];
-        payLaterOrders?: OrderWithItems[];
-        payLaterTotal?: number;
-        couriers?: Profile[];
-        courierLocations?: CourierLocation[];
-        error?: string;
-      };
-      if (!res.ok) {
-        setError(body.error ?? "Erro ao carregar pedidos.");
-        return;
+  const fetchOrders = React.useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setLoading(true);
       }
-      setOrders(body.orders ?? []);
-      setPayLaterOrders(body.payLaterOrders ?? []);
-      setPayLaterTotal(Number(body.payLaterTotal ?? 0));
-      setCouriers(body.couriers ?? []);
-      setCourierLocations(body.courierLocations ?? []);
-    } catch {
-      setError("Erro de conexão ao buscar pedidos.");
-    } finally {
-      setLoading(false);
-    }
-  }, [apiScope]);
+      try {
+        setError(null);
+        const res = await fetch(
+          `/api/admin/orders?scope=${apiScope}&_t=${Date.now()}`,
+          {
+            cache: "no-store",
+          }
+        );
+        const body = (await res.json()) as {
+          orders?: OrderWithItems[];
+          payLaterOrders?: OrderWithItems[];
+          payLaterTotal?: number;
+          couriers?: Profile[];
+          courierLocations?: CourierLocation[];
+          error?: string;
+        };
+        if (!res.ok) {
+          setError(body.error ?? "Erro ao carregar pedidos.");
+          return;
+        }
+        const nextOrders = body.orders ?? [];
+        const { nextSeenIds, newlyArrivedPending } = detectNewOrders(
+          seenOrderIdsRef.current,
+          nextOrders
+        );
+        seenOrderIdsRef.current = nextSeenIds;
+
+        if (newlyArrivedPending.length > 0 && soundEnabledRef.current) {
+          playOrderChime();
+        }
+
+        setOrders(nextOrders);
+        setPayLaterOrders(body.payLaterOrders ?? []);
+        setPayLaterTotal(Number(body.payLaterTotal ?? 0));
+        setCouriers(body.couriers ?? []);
+        setCourierLocations(body.courierLocations ?? []);
+      } catch {
+        setError("Erro de conexão ao buscar pedidos.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [apiScope]
+  );
+
+  const fetchOrdersRef = React.useRef(fetchOrders);
+  React.useEffect(() => {
+    fetchOrdersRef.current = fetchOrders;
+  }, [fetchOrders]);
 
   React.useEffect(() => {
-    setLoading(true);
     fetchOrders();
   }, [fetchOrders]);
 
@@ -172,49 +209,114 @@ export function KdsBoard() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Supabase Realtime subscription on orders table
+  // Authenticated Supabase Realtime subscription + 10s safety polling + visibilitychange/focus
   React.useEffect(() => {
-    if (!hasPublicSupabaseEnv()) return;
+    let disposed = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let channel: ReturnType<ReturnType<typeof createClient>["channel"]> | null =
+      null;
+    let authUnsubscribe: (() => void) | null = null;
 
-    const supabase = createClient();
-    const channel = supabase
-      .channel("admin-orders-kds")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "orders" },
-        () => {
-          fetchOrders();
+    const scheduleSilentRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (!disposed) {
+          void fetchOrdersRef.current({ silent: true });
         }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "courier_locations" },
-        () => {
-          fetchOrders();
+      }, 200);
+    };
+
+    if (hasPublicSupabaseEnv()) {
+      const supabase = createClient();
+
+      const setupRealtime = async () => {
+        try {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.access_token) {
+            supabase.realtime.setAuth(session.access_token);
+          }
+        } catch {
+          // Proceed with channel setup even if session lookup throws transiently
         }
-      )
-      .subscribe((status) => {
-        setRealtimeConnected(status === "SUBSCRIBED");
-      });
+
+        if (disposed) return;
+
+        const {
+          data: { subscription },
+        } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+          if (nextSession?.access_token) {
+            supabase.realtime.setAuth(nextSession.access_token);
+          }
+        });
+        authUnsubscribe = () => subscription.unsubscribe();
+
+        channel = supabase
+          .channel("admin-orders-kds")
+          .on(
+            "postgres_changes",
+            { event: "INSERT", schema: "public", table: "orders" },
+            scheduleSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "UPDATE", schema: "public", table: "orders" },
+            scheduleSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "DELETE", schema: "public", table: "orders" },
+            scheduleSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "courier_locations" },
+            scheduleSilentRefresh
+          )
+          .subscribe((status) => {
+            if (!disposed) {
+              setRealtimeState(mapSupabaseChannelStatus(status));
+            }
+          });
+      };
+
+      void setupRealtime();
+    } else {
+      setRealtimeState("RECONNECTING");
+    }
+
+    const pollingInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchOrdersRef.current({ silent: true });
+      }
+    }, 10000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void fetchOrdersRef.current({ silent: true });
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
 
     return () => {
-      supabase.removeChannel(channel);
+      disposed = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(pollingInterval);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      authUnsubscribe?.();
+      if (channel && hasPublicSupabaseEnv()) {
+        const supabase = createClient();
+        void supabase.removeChannel(channel);
+      }
     };
-  }, [fetchOrders]);
+  }, []);
 
   const pendingCount = orders.filter((o) => o.status === "PENDING").length;
-
-  // Periodic sound alert while there are PENDING orders
-  React.useEffect(() => {
-    if (!soundEnabled || pendingCount === 0) return;
-
-    playOrderChime();
-    const interval = setInterval(() => {
-      playOrderChime();
-    }, 6500);
-
-    return () => clearInterval(interval);
-  }, [soundEnabled, pendingCount]);
+  const realtimeBadge = getRealtimeBadgeMeta(realtimeState);
 
   const updateOrder = async (
     orderId: string,
@@ -298,14 +400,26 @@ export function KdsBoard() {
             <h1 className="text-xl font-semibold text-gray-900">
               Gestor de Pedidos (KDS)
             </h1>
-            <Badge variant={realtimeConnected ? "success" : "neutral"}>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                realtimeBadge.tone === "live"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : realtimeBadge.tone === "reconnecting"
+                  ? "border-amber-300 bg-amber-50 text-amber-800"
+                  : "border-gray-200 bg-gray-100 text-gray-600"
+              }`}
+            >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  realtimeConnected ? "bg-emerald-500" : "bg-gray-400"
+                  realtimeBadge.tone === "live"
+                    ? "bg-emerald-500"
+                    : realtimeBadge.tone === "reconnecting"
+                    ? "animate-pulse bg-amber-500"
+                    : "bg-gray-400"
                 }`}
               />
-              {realtimeConnected ? "Ao vivo" : "Sincronizando"}
-            </Badge>
+              {realtimeBadge.label}
+            </span>
             {pendingCount > 0 ? (
               <Badge variant="danger">{pendingCount} pendente(s)</Badge>
             ) : null}
@@ -1004,7 +1118,7 @@ export function KdsBoard() {
       <PosOrderModal
         open={posOpen}
         onOpenChange={setPosOpen}
-        onOrderCreated={fetchOrders}
+        onOrderCreated={() => fetchOrders({ silent: true })}
       />
 
       {/* Settle Payment Modal */}
@@ -1013,7 +1127,7 @@ export function KdsBoard() {
         onOpenChange={(open) => {
           if (!open) setSettleTarget(null);
         }}
-        onSettled={fetchOrders}
+        onSettled={() => fetchOrders({ silent: true })}
       />
     </div>
   );

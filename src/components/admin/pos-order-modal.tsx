@@ -540,6 +540,8 @@ export function PosOrderModal({
         return;
       }
 
+      await onOrderCreated();
+
       if (printAfter) {
         window.open(
           `/admin/pedidos/${body.orderId}/cupom?autoprint=1`,
@@ -550,7 +552,6 @@ export function PosOrderModal({
 
       resetForm();
       onOpenChange(false);
-      await onOrderCreated();
     } catch {
       setError("Erro de conexão ao lançar pedido de balcão.");
     } finally {
