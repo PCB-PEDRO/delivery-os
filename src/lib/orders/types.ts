@@ -1,0 +1,84 @@
+import type {
+  AddressData,
+  Coupon,
+  DeliveryType,
+  Neighborhood,
+  PaymentMethod,
+  ProductWithAddons,
+  SelectedAddon,
+  StoreSettings,
+} from "@/types/database";
+
+export interface OrderItemInput {
+  productId: string;
+  quantity: number;
+  selectedAddonItemIds: string[];
+  notes?: string;
+}
+
+export interface CreateOrderAddressInput {
+  street: string;
+  number: string;
+  complement?: string;
+  reference?: string;
+}
+
+export interface CreateOrderRequestPayload {
+  customerName: string;
+  customerPhone: string;
+  deliveryType: DeliveryType;
+  neighborhoodId?: string;
+  address?: CreateOrderAddressInput;
+  couponCode?: string;
+  paymentMethod: PaymentMethod;
+  changeFor?: number | null;
+  items: OrderItemInput[];
+}
+
+export interface PersistedOrderItem {
+  product_name: string;
+  quantity: number;
+  unit_price: number;
+  addons_json: SelectedAddon[];
+  notes: string | null;
+}
+
+export interface PersistOrderInput {
+  customer_name: string;
+  customer_phone: string;
+  delivery_type: DeliveryType;
+  address_json: AddressData | null;
+  neighborhood_id: string | null;
+  coupon_code: string | null;
+  discount_amount: number;
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  payment_method: PaymentMethod;
+  change_for: number | null;
+  courier_fee: number;
+  items: PersistedOrderItem[];
+}
+
+export interface OrderRepository {
+  getStoreSettings(): Promise<StoreSettings | null>;
+  getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]>;
+  getNeighborhoodById(id: string): Promise<Neighborhood | null>;
+  getCouponByCode(code: string): Promise<Coupon | null>;
+  insertOrder(
+    input: PersistOrderInput
+  ): Promise<{ orderId: string; displayNumber: number }>;
+  incrementCouponUses(couponId: string): Promise<void>;
+}
+
+export interface CreateOrderResponseData {
+  orderId: string;
+  displayNumber: number;
+  subtotal: number;
+  discountAmount: number;
+  deliveryFee: number;
+  total: number;
+  whatsappMessage: string;
+  whatsappUrl: string;
+  mockFallback?: boolean;
+}

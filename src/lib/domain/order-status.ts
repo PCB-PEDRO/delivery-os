@@ -1,0 +1,110 @@
+import type { OrderDeliveryType, OrderStatus } from "@/types/database";
+
+export function getAllowedNextStatuses(
+  current: OrderStatus,
+  deliveryType: OrderDeliveryType = "DELIVERY"
+): OrderStatus[] {
+  switch (current) {
+    case "PENDING":
+      return ["PREPARING", "CANCELLED"];
+    case "PREPARING":
+      return deliveryType === "DELIVERY"
+        ? ["DISPATCHED", "CANCELLED"]
+        : ["CONCLUDED", "CANCELLED"];
+    case "DISPATCHED":
+      return ["CONCLUDED", "CANCELLED"];
+    case "CONCLUDED":
+    case "CANCELLED":
+      return [];
+  }
+}
+
+export function canTransitionOrderStatus(
+  from: OrderStatus,
+  to: OrderStatus,
+  deliveryType: OrderDeliveryType = "DELIVERY"
+): boolean {
+  if (from === to) return true;
+  return getAllowedNextStatuses(from, deliveryType).includes(to);
+}
+
+export function getNextPrimaryStatus(
+  current: OrderStatus,
+  deliveryType: OrderDeliveryType = "DELIVERY"
+): OrderStatus | null {
+  switch (current) {
+    case "PENDING":
+      return "PREPARING";
+    case "PREPARING":
+      return deliveryType === "DELIVERY" ? "DISPATCHED" : "CONCLUDED";
+    case "DISPATCHED":
+      return "CONCLUDED";
+    case "CONCLUDED":
+    case "CANCELLED":
+      return null;
+  }
+}
+
+export function getOrderStatusLabel(status: OrderStatus): string {
+  switch (status) {
+    case "PENDING":
+      return "Novo";
+    case "PREPARING":
+      return "Em Preparo";
+    case "DISPATCHED":
+      return "Saiu p/ Entrega";
+    case "CONCLUDED":
+      return "Concluído";
+    case "CANCELLED":
+      return "Cancelado";
+  }
+}
+
+export function getMaceioTodayRange(now: Date = new Date()): {
+  startIso: string;
+  endIso: string;
+  dateLabel: string;
+} {
+  // America/Maceio is permanently UTC-3 (no DST)
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Maceio",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const datePart = formatter.format(now); // YYYY-MM-DD
+  const start = new Date(`${datePart}T00:00:00.000-03:00`);
+  const end = new Date(`${datePart}T23:59:59.999-03:00`);
+
+  const [y, m, d] = datePart.split("-");
+  return {
+    startIso: start.toISOString(),
+    endIso: end.toISOString(),
+    dateLabel: `${d}/${m}/${y}`,
+  };
+}
+
+export function formatMaceioDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Maceio",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+export function formatMaceioTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Maceio",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}

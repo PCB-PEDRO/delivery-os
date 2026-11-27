@@ -1,0 +1,234 @@
+export type UserRole = "ADMIN" | "COURIER";
+
+export interface Profile {
+  id: string;
+  full_name: string;
+  phone: string;
+  role: UserRole;
+  active: boolean;
+}
+
+export interface PromoBanner {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge?: string;
+  highlight?: string;
+}
+
+export interface ThemeConfig {
+  primary_color: string;
+  primary_contrast_color?: string;
+  secondary_color: string;
+  background_color: string;
+  text_color: string;
+  header_style: "light" | "dark";
+  layout_mode: "list" | "grid";
+  show_featured: boolean;
+  show_promo_banners: boolean;
+  promo_banners: PromoBanner[];
+}
+
+export interface OpeningHourSlot {
+  day: 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Domingo ... 6 = Sábado
+  enabled: boolean;
+  open: string; // HH:mm
+  close: string; // HH:mm
+}
+
+export type PaymentMethod = "PIX" | "CARD_ON_DELIVERY" | "CASH";
+export type DeliveryType = "DELIVERY" | "PICKUP" | "DINE_IN";
+
+export interface FeaturesConfig {
+  enable_delivery: boolean;
+  enable_pickup: boolean;
+  enable_dine_in: boolean;
+  enable_coupons: boolean;
+  payment_methods: PaymentMethod[];
+  card_brands: string[];
+  pix_key: string;
+  receipt_footer_text: string;
+  closed_message: string;
+  footer_message: string;
+}
+
+export type ManualOverride = "AUTO" | "FORCE_OPEN" | "FORCE_CLOSED";
+
+export interface StoreSettings {
+  id: string;
+  name: string;
+  description: string;
+  logo_url: string;
+  banner_url: string;
+  favicon_url: string;
+  whatsapp: string;
+  instagram_url: string;
+  address_text: string;
+  is_open: boolean;
+  manual_override?: ManualOverride;
+  opening_hours_json: OpeningHourSlot[];
+  min_order_value: number;
+  free_delivery_min_value: number | null;
+  auto_accept_ifood: boolean;
+  theme_json: ThemeConfig;
+  features_json: FeaturesConfig;
+}
+
+export type CouponDiscountType = "PERCENTAGE" | "FIXED";
+
+export interface Coupon {
+  id: string;
+  code: string;
+  discount_type: CouponDiscountType;
+  discount_value: number;
+  min_order_value: number;
+  max_uses: number | null;
+  current_uses: number;
+  expires_at: string | null;
+  active: boolean;
+}
+
+export interface Neighborhood {
+  id: string;
+  name: string;
+  delivery_fee: number;
+  courier_fee: number;
+  estimated_minutes: number;
+  active: boolean;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  sort_order: number;
+  active: boolean;
+}
+
+export type FractionalPricingRule = "HIGHEST" | "AVERAGE";
+
+export interface Product {
+  id: string;
+  category_id: string;
+  name: string;
+  description: string;
+  base_price: number;
+  image_url: string;
+  is_featured: boolean;
+  allow_fractional: boolean;
+  fractional_pricing_rule: FractionalPricingRule | null;
+  available: boolean;
+}
+
+export interface AddonGroup {
+  id: string;
+  product_id: string;
+  name: string;
+  min_select: number;
+  max_select: number;
+  sort_order: number;
+}
+
+export interface AddonItem {
+  id: string;
+  group_id: string;
+  name: string;
+  price: number;
+  available: boolean;
+}
+
+export type OrderOrigin = "OWN_MENU" | "IFOOD" | "COUNTER";
+export type OrderDeliveryType = DeliveryType | "COUNTER" | "TABLE";
+export type OrderPaymentMethod = PaymentMethod | "PAY_LATER";
+export type OrderPaymentStatus = "PAID" | "PENDING" | "PAY_LATER";
+
+export type OrderStatus =
+  | "PENDING"
+  | "PREPARING"
+  | "DISPATCHED"
+  | "CONCLUDED"
+  | "CANCELLED";
+
+export interface AddressData {
+  street: string;
+  number: string;
+  complement?: string;
+  reference?: string;
+  neighborhood_name: string;
+}
+
+export interface Order {
+  id: string;
+  display_number: number;
+  origin: OrderOrigin;
+  external_id: string | null;
+  status: OrderStatus;
+  customer_name: string;
+  customer_phone: string;
+  delivery_type: OrderDeliveryType;
+  table_number?: string | null;
+  address_json: AddressData | null;
+  neighborhood_id: string | null;
+  coupon_code: string | null;
+  discount_amount: number;
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  payment_method: OrderPaymentMethod;
+  payment_status?: OrderPaymentStatus;
+  paid_at?: string | null;
+  payment_notes?: string | null;
+  change_for: number | null;
+  courier_id: string | null;
+  courier_fee: number | null;
+  created_at: string;
+  delivered_at: string | null;
+}
+
+export interface OrderItem {
+  id: string;
+  order_id: string;
+  product_name: string;
+  quantity: number;
+  unit_price: number;
+  addons_json: SelectedAddon[];
+  notes: string | null;
+}
+
+export interface CourierLocation {
+  courier_id: string;
+  lat: number;
+  lng: number;
+  updated_at: string;
+}
+
+// Composite UI & Cart contracts
+
+export interface AddonGroupWithItems extends AddonGroup {
+  items: AddonItem[];
+}
+
+export interface ProductWithAddons extends Product {
+  addon_groups: AddonGroupWithItems[];
+}
+
+export interface SelectedAddon {
+  group_id: string;
+  group_name: string;
+  item_id: string;
+  item_name: string;
+  price: number;
+  quantity: number;
+}
+
+export interface CartItem {
+  cartItemId: string;
+  product_id: string;
+  product_name: string;
+  product_image: string;
+  base_price: number;
+  quantity: number;
+  selected_addons: SelectedAddon[];
+  unit_price: number;
+  total_price: number;
+  notes: string;
+}

@@ -1,0 +1,129 @@
+import { NextResponse } from "next/server";
+import { requireAdminApi } from "@/lib/auth/server-admin";
+import { updateOrderAdminSchema } from "@/lib/domain/admin-schemas";
+import { canTransitionOrderStatus } from "@/lib/domain/order-status";
+import { syncStatusToIfood } from "@/lib/ifood/sync";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type {
+  DeliveryType,
+  OrderDeliveryType,
+  OrderStatus,
+} from "@/types/database";
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
+
+  const { id } = await context.params;
+
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
+  }
+
+  const parsed = updateOrderAdminSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },
+      { status: 400 }
+    );
+  }
+
+  const admin = createAdminClient();
+  const { data: currentOrder, error: fetchError } = await admin
+    .from("orders")
+    .select(
+      "id, status, delivery_type, courier_id, delivered_at, origin, external_id"
+    )
+    .eq("id", id)
+    .maybeSingle();
+
+  if (fetchError || !currentOrder) {
+    return NextResponse.json(
+      { error: "Pedido não encontrado." },
+      { status: 404 }
+    );
+  }
+
+  const updatePayload: Record<string, unknown> = {};
+
+  if (parsed.data.status !== undefined) {
+    const valid = canTransitionOrderStatus(
+      currentOrder.status as OrderStatus,
+      parsed.data.status,
+      currentOrder.delivery_type as OrderDeliveryType
+    );
+
+    if (!valid) {
+      return NextResponse.json(
+        {
+          error: `Transição de status inválida (${currentOrder.status} -> ${parsed.data.status}).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    updatePayload.status = parsed.data.status;
+    if (parsed.data.status === "CONCLUDED" && !currentOrder.delivered_at) {
+      updatePayload.delivered_at = new Date().toISOString();
+    }
+  }
+
+  if (parsed.data.courier_id !== undefined) {
+    if (parsed.data.courier_id !== null) {
+      const { data: courier } = await admin
+        .from("profiles")
+        .select("id, role, active")
+        .eq("id", parsed.data.courier_id)
+        .maybeSingle();
+
+      if (!courier || courier.role !== "COURIER" || !courier.active) {
+        return NextResponse.json(
+          { error: "Entregador inválido ou inativo." },
+          { status: 400 }
+        );
+      }
+    }
+    updatePayload.courier_id = parsed.data.courier_id;
+  }
+
+  if (Object.keys(updatePayload).length === 0) {
+    return NextResponse.json(
+      { error: "Nenhuma alteração informada." },
+      { status: 400 }
+    );
+  }
+
+  const { data: updated, error: updateError } = await admin
+    .from("orders")
+    .update(updatePayload)
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (updateError) {
+    return NextResponse.json(
+      { error: "Erro ao atualizar pedido." },
+      { status: 500 }
+    );
+  }
+
+  let ifoodSync = null;
+  if (parsed.data.status !== undefined) {
+    ifoodSync = await syncStatusToIfood(
+      {
+        origin: String(updated.origin ?? currentOrder.origin),
+        external_id: updated.external_id ?? currentOrder.external_id ?? null,
+        delivery_type: updated.delivery_type as DeliveryType,
+      },
+      parsed.data.status
+    );
+  }
+
+  return NextResponse.json({ order: updated, ifoodSync });
+}

@@ -1,0 +1,107 @@
+import { NextResponse } from "next/server";
+import { parseAdminJson } from "@/lib/auth/admin-crud";
+import { requireAdminApi } from "@/lib/auth/server-admin";
+import { storeSettingsUpdateSchema } from "@/lib/domain/admin-schemas";
+import { getIfoodConfigStatus } from "@/lib/ifood/config";
+import { mockStoreSettings } from "@/lib/mock-data";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export async function GET() {
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
+
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("store_settings")
+    .select("*")
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    return NextResponse.json(
+      { error: "Erro ao carregar configurações da loja." },
+      { status: 500 }
+    );
+  }
+
+  const ifoodConfig = getIfoodConfigStatus();
+
+  if (!data) {
+    return NextResponse.json({ settings: mockStoreSettings, ifoodConfig });
+  }
+
+  return NextResponse.json({
+    ifoodConfig,
+    settings: {
+      ...mockStoreSettings,
+      ...data,
+      min_order_value: Number(data.min_order_value ?? 0),
+      free_delivery_min_value:
+        data.free_delivery_min_value !== null &&
+        data.free_delivery_min_value !== undefined
+          ? Number(data.free_delivery_min_value)
+          : null,
+    },
+  });
+}
+
+export async function PUT(request: Request) {
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
+
+  const json = await parseAdminJson(request);
+  if (!json.ok) return json.response;
+
+  const parsed = storeSettingsUpdateSchema.safeParse(json.data);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Configurações inválidas." },
+      { status: 400 }
+    );
+  }
+
+  const admin = createAdminClient();
+  const { data: existing } = await admin
+    .from("store_settings")
+    .select("id")
+    .limit(1)
+    .maybeSingle();
+
+  const payload = {
+    ...parsed.data,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (existing?.id) {
+    const { data, error } = await admin
+      .from("store_settings")
+      .update(payload)
+      .eq("id", existing.id)
+      .select("*")
+      .single();
+
+    if (error) {
+      return NextResponse.json(
+        { error: "Erro ao salvar configurações." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ settings: data });
+  }
+
+  const { data, error } = await admin
+    .from("store_settings")
+    .insert(payload)
+    .select("*")
+    .single();
+
+  if (error) {
+    return NextResponse.json(
+      { error: "Erro ao criar configurações." },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({ settings: data });
+}

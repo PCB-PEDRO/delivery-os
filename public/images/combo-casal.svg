@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <rect width="400" height="300" fill="#FEF2F2" />
+  <circle cx="200" cy="150" r="118" fill="#FCA5A5" fill-opacity="0.35" />
+  <!-- Burger 1 -->
+  <g transform="translate(46 110)">
+    <path d="M14 102 C14 122, 134 122, 134 102 L130 92 L18 92 Z" fill="#D97706" />
+    <rect x="10" y="72" width="128" height="20" rx="9" fill="#451A03" />
+    <path d="M16 72 L132 72 L116 84 L84 74 L54 84 L28 74 Z" fill="#FBBF24" />
+    <path d="M14 68 C14 22, 134 22, 134 68 Z" fill="#F59E0B" />
+  </g>
+  <!-- Burger 2 -->
+  <g transform="translate(132 130)">
+    <path d="M14 102 C14 122, 134 122, 134 102 L130 92 L18 92 Z" fill="#D97706" />
+    <rect x="10" y="72" width="128" height="20" rx="9" fill="#451A03" />
+    <path d="M16 72 L132 72 L116 84 L84 74 L54 84 L28 74 Z" fill="#FBBF24" />
+    <path d="M14 68 C14 22, 134 22, 134 68 Z" fill="#F59E0B" />
+  </g>
+  <!-- Large Fries -->
+  <g transform="translate(268 74)">
+    <rect x="12" y="10" width="14" height="68" rx="4" fill="#FACC15" transform="rotate(-10 12 10)" />
+    <rect x="30" y="2" width="14" height="76" rx="4" fill="#FBBF24" />
+    <rect x="50" y="8" width="14" height="72" rx="4" fill="#FACC15" transform="rotate(8 50 8)" />
+    <path d="M8 62 L78 62 L68 142 L18 142 Z" fill="#D92332" />
+  </g>
+</svg>

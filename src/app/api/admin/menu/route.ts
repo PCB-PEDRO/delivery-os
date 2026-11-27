@@ -1,0 +1,50 @@
+import { NextResponse } from "next/server";
+import { requireAdminApi } from "@/lib/auth/server-admin";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export async function GET() {
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
+
+  const admin = createAdminClient();
+
+  const [catRes, prodRes, grpRes, itemRes] = await Promise.all([
+    admin.from("categories").select("*").order("sort_order", { ascending: true }),
+    admin.from("products").select("*").order("name", { ascending: true }),
+    admin
+      .from("addon_groups")
+      .select("*")
+      .order("sort_order", { ascending: true }),
+    admin.from("addon_items").select("*").order("name", { ascending: true }),
+  ]);
+
+  const firstError =
+    catRes.error ?? prodRes.error ?? grpRes.error ?? itemRes.error;
+  if (firstError) {
+    return NextResponse.json(
+      { error: "Erro ao carregar cardápio." },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({
+    categories: (catRes.data ?? []).map((c) => ({
+      ...c,
+      sort_order: Number(c.sort_order),
+    })),
+    products: (prodRes.data ?? []).map((p) => ({
+      ...p,
+      base_price: Number(p.base_price),
+    })),
+    addonGroups: (grpRes.data ?? []).map((g) => ({
+      ...g,
+      min_select: Number(g.min_select),
+      max_select: Number(g.max_select),
+      sort_order: Number(g.sort_order),
+    })),
+    addonItems: (itemRes.data ?? []).map((i) => ({
+      ...i,
+      price: Number(i.price),
+    })),
+  });
+}

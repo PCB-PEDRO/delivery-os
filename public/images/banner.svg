@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1A0B0E" />
+      <stop offset="55%" stop-color="#3B0D14" />
+      <stop offset="100%" stop-color="#D92332" />
+    </linearGradient>
+    <radialGradient id="glow" cx="0.78" cy="0.48" r="0.45">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="480" fill="url(#bg)" />
+  <rect width="1200" height="480" fill="url(#glow)" />
+  <circle cx="930" cy="240" r="170" fill="#F59E0B" fill-opacity="0.12" />
+  <circle cx="930" cy="240" r="130" fill="#D92332" fill-opacity="0.22" />
+  <!-- Stylized gourmet burger illustration on right -->
+  <g transform="translate(790 105)">
+    <ellipse cx="140" cy="235" rx="115" ry="18" fill="#090506" fill-opacity="0.45" />
+    <!-- Bottom bun -->
+    <path d="M40 190 C40 220, 240 220, 240 190 L235 174 L45 174 Z" fill="#D97706" />
+    <!-- Patty 2 -->
+    <rect x="34" y="150" width="212" height="26" rx="12" fill="#451A03" />
+    <!-- Melted cheddar -->
+    <path d="M42 150 L238 150 L226 168 L190 156 L154 172 L114 156 L78 170 L50 154 Z" fill="#FBBF24" />
+    <!-- Patty 1 -->
+    <rect x="36" y="124" width="208" height="26" rx="12" fill="#5C2406" />
+    <!-- Lettuce -->
+    <path d="M32 124 Q54 106 76 122 T120 120 T164 122 T208 120 T248 124 Q230 136 208 130 T164 132 T120 130 T76 132 T32 124 Z" fill="#22C55E" />
+    <!-- Tomato -->
+    <rect x="52" y="108" width="176" height="12" rx="6" fill="#EF4444" />
+    <!-- Top bun -->
+    <path d="M44 108 C44 40, 236 40, 236 108 Z" fill="#F59E0B" />
+    <path d="M62 84 C75 56, 205 56, 218 84" stroke="#FDE68A" stroke-width="5" stroke-linecap="round" stroke-opacity="0.55" />
+    <!-- Sesame seeds -->
+    <ellipse cx="95" cy="74" rx="5" ry="2.5" transform="rotate(-15 95 74)" fill="#FEF3C7" />
+    <ellipse cx="140" cy="64" rx="5" ry="2.5" fill="#FEF3C7" />
+    <ellipse cx="182" cy="76" rx="5" ry="2.5" transform="rotate(18 182 76)" fill="#FEF3C7" />
+    <ellipse cx="118" cy="88" rx="4.5" ry="2" transform="rotate(10 118 88)" fill="#FEF3C7" />
+    <ellipse cx="164" cy="90" rx="4.5" ry="2" transform="rotate(-12 164 90)" fill="#FEF3C7" />
+  </g>
+  <!-- Subtle flames / sparks -->
+  <circle cx="160" cy="110" r="3" fill="#FDE68A" fill-opacity="0.6" />
+  <circle cx="240" cy="340" r="4" fill="#F59E0B" fill-opacity="0.45" />
+  <circle cx="640" cy="95" r="3" fill="#FDE68A" fill-opacity="0.5" />
+  <circle cx="700" cy="360" r="5" fill="#F59E0B" fill-opacity="0.4" />
+</svg>

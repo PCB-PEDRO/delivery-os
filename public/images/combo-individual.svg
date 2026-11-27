@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <rect width="400" height="300" fill="#FFFBEB" />
+  <circle cx="200" cy="150" r="115" fill="#FDE68A" fill-opacity="0.5" />
+  <!-- Fries cup -->
+  <g transform="translate(230 68)">
+    <rect x="14" y="10" width="14" height="65" rx="4" fill="#FACC15" transform="rotate(-8 14 10)" />
+    <rect x="30" y="2" width="14" height="72" rx="4" fill="#FBBF24" />
+    <rect x="48" y="8" width="14" height="68" rx="4" fill="#FACC15" transform="rotate(6 48 8)" />
+    <path d="M8 58 L72 58 L64 132 L16 132 Z" fill="#D92332" />
+  </g>
+  <!-- Drink cup -->
+  <g transform="translate(278 122)">
+    <path d="M22 -24 L30 16" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" />
+    <path d="M4 16 L56 16 L48 92 L12 92 Z" fill="#18181B" />
+    <rect x="0" y="10" width="60" height="10" rx="4" fill="#E4E4E7" />
+  </g>
+  <!-- Burger -->
+  <g transform="translate(60 105)">
+    <path d="M16 112 C16 134, 156 134, 156 112 L152 100 L20 100 Z" fill="#D97706" />
+    <rect x="12" y="78" width="148" height="22" rx="10" fill="#451A03" />
+    <path d="M18 78 L154 78 L138 92 L106 80 L76 92 L40 80 Z" fill="#FBBF24" />
+    <path d="M16 74 C16 24, 156 24, 156 74 Z" fill="#F59E0B" />
+  </g>
+</svg>

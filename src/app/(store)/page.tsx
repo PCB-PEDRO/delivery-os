@@ -1,0 +1,28 @@
+import { StorefrontClient } from "@/components/store/storefront-client";
+import { getStorefrontData } from "@/lib/supabase/storefront";
+
+export const dynamic = "force-dynamic";
+
+export default async function StorePage() {
+  const {
+    settings,
+    categories,
+    products,
+    neighborhoods,
+    coupons,
+    dataSource,
+    fallbackReason,
+  } = await getStorefrontData();
+
+  return (
+    <StorefrontClient
+      settings={settings}
+      categories={categories}
+      products={products}
+      neighborhoods={neighborhoods}
+      coupons={coupons}
+      dataSource={dataSource}
+      fallbackReason={fallbackReason}
+    />
+  );
+}

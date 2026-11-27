@@ -1,0 +1,124 @@
+import { NextResponse } from "next/server";
+import { requireAdminApi } from "@/lib/auth/server-admin";
+import { getMaceioTodayRange } from "@/lib/domain/order-status";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { roundCurrency } from "@/lib/utils/currency";
+import type { CourierLocation, Order, OrderItem, Profile } from "@/types/database";
+
+export interface OrderWithItems extends Order {
+  items: OrderItem[];
+}
+
+function normalizeOrder(order: Order, items: OrderItem[]): OrderWithItems {
+  return {
+    ...order,
+    display_number: Number(order.display_number),
+    discount_amount: Number(order.discount_amount ?? 0),
+    subtotal: Number(order.subtotal),
+    delivery_fee: Number(order.delivery_fee ?? 0),
+    total: Number(order.total),
+    table_number: order.table_number ?? null,
+    payment_status: order.payment_status ?? "PENDING",
+    paid_at: order.paid_at ?? null,
+    payment_notes: order.payment_notes ?? null,
+    change_for:
+      order.change_for !== null && order.change_for !== undefined
+        ? Number(order.change_for)
+        : null,
+    courier_fee:
+      order.courier_fee !== null && order.courier_fee !== undefined
+        ? Number(order.courier_fee)
+        : null,
+    items: items.filter((it) => it.order_id === order.id),
+  };
+}
+
+export async function GET(request: Request) {
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
+
+  const { searchParams } = new URL(request.url);
+  const scope = searchParams.get("scope") === "all" ? "all" : "today";
+
+  const admin = createAdminClient();
+
+  let ordersQuery = admin
+    .from("orders")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  if (scope === "today") {
+    const { startIso, endIso } = getMaceioTodayRange();
+    ordersQuery = ordersQuery.gte("created_at", startIso).lte("created_at", endIso);
+  }
+
+  const payLaterQuery = admin
+    .from("orders")
+    .select("*")
+    .eq("payment_status", "PAY_LATER")
+    .neq("status", "CANCELLED")
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  const [ordersRes, payLaterRes, couriersRes, locationsRes] = await Promise.all([
+    ordersQuery,
+    payLaterQuery,
+    admin
+      .from("profiles")
+      .select("id, full_name, phone, role, active")
+      .eq("role", "COURIER")
+      .eq("active", true)
+      .order("full_name", { ascending: true }),
+    admin.from("courier_locations").select("*"),
+  ]);
+
+  if (ordersRes.error) {
+    return NextResponse.json(
+      { error: "Falha ao carregar pedidos." },
+      { status: 500 }
+    );
+  }
+
+  const orders = (ordersRes.data ?? []) as Order[];
+  // Resilient fallback if migration 0003 has not been applied yet on DB
+  const payLaterRaw = payLaterRes.error
+    ? []
+    : ((payLaterRes.data ?? []) as Order[]);
+
+  const allOrderIds = Array.from(
+    new Set([...orders.map((o) => o.id), ...payLaterRaw.map((o) => o.id)])
+  );
+
+  let items: OrderItem[] = [];
+  if (allOrderIds.length > 0) {
+    const { data: itemsData, error: itemsError } = await admin
+      .from("order_items")
+      .select("*")
+      .in("order_id", allOrderIds);
+    if (!itemsError && itemsData) {
+      items = itemsData.map((it) => ({
+        ...it,
+        quantity: Number(it.quantity),
+        unit_price: Number(it.unit_price),
+        addons_json: Array.isArray(it.addons_json) ? it.addons_json : [],
+      }));
+    }
+  }
+
+  const ordersWithItems = orders.map((order) => normalizeOrder(order, items));
+  const payLaterOrders = payLaterRaw.map((order) =>
+    normalizeOrder(order, items)
+  );
+  const payLaterTotal = roundCurrency(
+    payLaterOrders.reduce((acc, o) => acc + o.total, 0)
+  );
+
+  return NextResponse.json({
+    orders: ordersWithItems,
+    payLaterOrders,
+    payLaterTotal,
+    couriers: (couriersRes.data ?? []) as Profile[],
+    courierLocations: (locationsRes.data ?? []) as CourierLocation[],
+  });
+}

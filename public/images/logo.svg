@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <rect width="256" height="256" rx="56" fill="#D92332" />
+  <rect x="12" y="12" width="232" height="232" rx="46" stroke="#F59E0B" stroke-width="4" stroke-opacity="0.7" />
+  <g transform="translate(48 54)">
+    <path d="M20 62 C20 14, 140 14, 140 62 Z" fill="#F59E0B" />
+    <ellipse cx="52" cy="40" rx="4.5" ry="2.5" fill="#FEF3C7" />
+    <ellipse cx="80" cy="33" rx="4.5" ry="2.5" fill="#FEF3C7" />
+    <ellipse cx="108" cy="41" rx="4.5" ry="2.5" fill="#FEF3C7" />
+    <path d="M12 72 Q34 58 56 72 T100 72 T148 72" stroke="#4ADE80" stroke-width="9" stroke-linecap="round" />
+    <rect x="14" y="80" width="132" height="20" rx="10" fill="#451A03" />
+    <path d="M22 80 L138 80 L122 95 L98 84 L74 96 L50 84 L32 94 Z" fill="#FBBF24" />
+    <path d="M18 106 C18 128, 142 128, 142 106 Z" fill="#D97706" />
+  </g>
+  <text x="128" y="218" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-weight="900" font-size="26" letter-spacing="2">DELIS</text>
+</svg>

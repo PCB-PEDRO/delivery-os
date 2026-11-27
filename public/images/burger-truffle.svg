@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <rect width="400" height="300" fill="#F5F3FF" />
+  <circle cx="200" cy="150" r="110" fill="#DDD6FE" fill-opacity="0.5" />
+  <ellipse cx="200" cy="238" rx="115" ry="16" fill="#000000" fill-opacity="0.14" />
+  <g transform="translate(95 62)">
+    <path d="M25 148 C25 174, 185 174, 185 148 L180 134 L30 134 Z" fill="#92400E" />
+    <rect x="20" y="108" width="170" height="26" rx="12" fill="#3B1D0A" />
+    <!-- Creamy truffle cheese -->
+    <path d="M26 108 L184 108 L168 124 L132 114 L104 126 L70 112 L40 124 Z" fill="#FEF3C7" />
+    <!-- Mushrooms -->
+    <circle cx="58" cy="100" r="9" fill="#78716C" />
+    <circle cx="95" cy="98" r="10" fill="#57534E" />
+    <circle cx="132" cy="100" r="9" fill="#78716C" />
+    <circle cx="158" cy="101" r="8" fill="#57534E" />
+    <!-- Brioche dark glaze top bun -->
+    <path d="M28 96 C28 30, 182 30, 182 96 Z" fill="#D97706" />
+    <path d="M52 68 C74 44, 136 44, 158 68" stroke="#FDE68A" stroke-width="5" stroke-linecap="round" stroke-opacity="0.6" />
+  </g>
+</svg>

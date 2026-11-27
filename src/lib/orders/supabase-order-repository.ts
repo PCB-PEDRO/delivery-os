@@ -1,0 +1,223 @@
+import { mockStoreSettings } from "@/lib/mock-data";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { OrderRepository, PersistOrderInput } from "@/lib/orders/types";
+import type {
+  AddonGroup,
+  AddonItem,
+  Coupon,
+  Neighborhood,
+  Product,
+  ProductWithAddons,
+  StoreSettings,
+} from "@/types/database";
+
+export function isMissingTableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = "code" in error ? String(error.code) : "";
+  const message = "message" in error ? String(error.message) : "";
+  return (
+    code === "PGRST205" ||
+    code === "42P01" ||
+    message.includes("Could not find the table") ||
+    message.includes("does not exist")
+  );
+}
+
+export class SupabaseOrderRepository implements OrderRepository {
+  private get client() {
+    return createAdminClient();
+  }
+
+  async getStoreSettings(): Promise<StoreSettings | null> {
+    const { data, error } = await this.client
+      .from("store_settings")
+      .select("*")
+      .limit(1)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return null;
+
+    return {
+      ...mockStoreSettings,
+      ...data,
+      min_order_value: Number(data.min_order_value ?? 0),
+      free_delivery_min_value:
+        data.free_delivery_min_value !== null &&
+        data.free_delivery_min_value !== undefined
+          ? Number(data.free_delivery_min_value)
+          : null,
+      opening_hours_json: Array.isArray(data.opening_hours_json)
+        ? data.opening_hours_json
+        : mockStoreSettings.opening_hours_json,
+      theme_json: {
+        ...mockStoreSettings.theme_json,
+        ...(data.theme_json ?? {}),
+      },
+      features_json: {
+        ...mockStoreSettings.features_json,
+        ...(data.features_json ?? {}),
+      },
+    };
+  }
+
+  async getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]> {
+    if (ids.length === 0) return [];
+
+    const { data: productsData, error: prodError } = await this.client
+      .from("products")
+      .select("*")
+      .in("id", ids);
+
+    if (prodError) throw prodError;
+    const products = (productsData ?? []) as Product[];
+    if (products.length === 0) return [];
+
+    const { data: groupsData, error: grpError } = await this.client
+      .from("addon_groups")
+      .select("*")
+      .in("product_id", ids)
+      .order("sort_order", { ascending: true });
+
+    if (grpError) throw grpError;
+    const groups = (groupsData ?? []) as AddonGroup[];
+    const groupIds = groups.map((g) => g.id);
+
+    let items: AddonItem[] = [];
+    if (groupIds.length > 0) {
+      const { data: itemsData, error: itemError } = await this.client
+        .from("addon_items")
+        .select("*")
+        .in("group_id", groupIds);
+      if (itemError) throw itemError;
+      items = (itemsData ?? []).map((item) => ({
+        ...item,
+        price: Number(item.price),
+      }));
+    }
+
+    return products.map((product) => ({
+      ...product,
+      base_price: Number(product.base_price),
+      addon_groups: groups
+        .filter((g) => g.product_id === product.id)
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((g) => ({
+          ...g,
+          min_select: Number(g.min_select),
+          max_select: Number(g.max_select),
+          sort_order: Number(g.sort_order),
+          items: items.filter((item) => item.group_id === g.id),
+        })),
+    }));
+  }
+
+  async getNeighborhoodById(id: string): Promise<Neighborhood | null> {
+    const { data, error } = await this.client
+      .from("neighborhoods")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return null;
+
+    return {
+      ...data,
+      delivery_fee: Number(data.delivery_fee),
+      courier_fee: Number(data.courier_fee),
+      estimated_minutes: Number(data.estimated_minutes),
+    };
+  }
+
+  async getCouponByCode(code: string): Promise<Coupon | null> {
+    const normalized = code.trim().toUpperCase();
+    const { data, error } = await this.client
+      .from("coupons")
+      .select("*")
+      .ilike("code", normalized)
+      .limit(1)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return null;
+
+    return {
+      ...data,
+      discount_value: Number(data.discount_value),
+      min_order_value: Number(data.min_order_value),
+      max_uses:
+        data.max_uses !== null && data.max_uses !== undefined
+          ? Number(data.max_uses)
+          : null,
+      current_uses: Number(data.current_uses ?? 0),
+    };
+  }
+
+  async insertOrder(
+    input: PersistOrderInput
+  ): Promise<{ orderId: string; displayNumber: number }> {
+    const { data: orderData, error: orderError } = await this.client
+      .from("orders")
+      .insert({
+        origin: "OWN_MENU",
+        status: "PENDING",
+        customer_name: input.customer_name,
+        customer_phone: input.customer_phone,
+        delivery_type: input.delivery_type,
+        address_json: input.address_json,
+        neighborhood_id: input.neighborhood_id,
+        coupon_code: input.coupon_code,
+        discount_amount: input.discount_amount,
+        subtotal: input.subtotal,
+        delivery_fee: input.delivery_fee,
+        total: input.total,
+        payment_method: input.payment_method,
+        change_for: input.change_for,
+        courier_fee: input.courier_fee,
+      })
+      .select("id, display_number")
+      .single();
+
+    if (orderError || !orderData) {
+      throw orderError ?? new Error("Erro ao criar pedido no banco.");
+    }
+
+    const orderItemsRows = input.items.map((item) => ({
+      order_id: orderData.id,
+      product_name: item.product_name,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+      addons_json: item.addons_json,
+      notes: item.notes,
+    }));
+
+    const { error: itemsError } = await this.client
+      .from("order_items")
+      .insert(orderItemsRows);
+
+    if (itemsError) {
+      await this.client.from("orders").delete().eq("id", orderData.id);
+      throw itemsError;
+    }
+
+    return {
+      orderId: String(orderData.id),
+      displayNumber: Number(orderData.display_number),
+    };
+  }
+
+  async incrementCouponUses(couponId: string): Promise<void> {
+    const { data } = await this.client
+      .from("coupons")
+      .select("current_uses")
+      .eq("id", couponId)
+      .maybeSingle();
+
+    const nextUses = Number(data?.current_uses ?? 0) + 1;
+    await this.client
+      .from("coupons")
+      .update({ current_uses: nextUses })
+      .eq("id", couponId);
+  }
+}
