@@ -8,6 +8,8 @@ import type { Profile } from "@/types/database";
 export interface TeamMemberRecord extends Profile {
   email: string;
   created_at?: string;
+  dispatchedOrdersCount?: number;
+  activeOrderNumbers?: number[];
 }
 
 export async function GET() {
@@ -16,13 +18,18 @@ export async function GET() {
 
   const admin = createAdminClient();
 
-  const [profilesRes, usersRes] = await Promise.all([
+  const [profilesRes, usersRes, dispatchedOrdersRes] = await Promise.all([
     admin
       .from("profiles")
       .select("id, full_name, phone, role, active, created_at")
       .order("role", { ascending: true })
       .order("full_name", { ascending: true }),
     admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+    admin
+      .from("orders")
+      .select("courier_id, display_number")
+      .eq("status", "DISPATCHED")
+      .eq("delivery_type", "DELIVERY"),
   ]);
 
   if (profilesRes.error) {
@@ -41,15 +48,32 @@ export async function GET() {
     }
   }
 
-  const members: TeamMemberRecord[] = (profilesRes.data ?? []).map((p) => ({
-    id: String(p.id),
-    full_name: String(p.full_name),
-    phone: p.phone ? String(p.phone) : "",
-    role: p.role as Profile["role"],
-    active: Boolean(p.active),
-    created_at: p.created_at ? String(p.created_at) : undefined,
-    email: emailById.get(String(p.id)) ?? "",
-  }));
+  const activeOrdersByCourier = new Map<string, number[]>();
+  if (!dispatchedOrdersRes.error && dispatchedOrdersRes.data) {
+    for (const row of dispatchedOrdersRes.data) {
+      if (!row.courier_id) continue;
+      const cid = String(row.courier_id);
+      const list = activeOrdersByCourier.get(cid) ?? [];
+      list.push(Number(row.display_number));
+      activeOrdersByCourier.set(cid, list);
+    }
+  }
+
+  const members: TeamMemberRecord[] = (profilesRes.data ?? []).map((p) => {
+    const id = String(p.id);
+    const activeOrderNumbers = activeOrdersByCourier.get(id) ?? [];
+    return {
+      id,
+      full_name: String(p.full_name),
+      phone: p.phone ? String(p.phone) : "",
+      role: p.role as Profile["role"],
+      active: Boolean(p.active),
+      created_at: p.created_at ? String(p.created_at) : undefined,
+      email: emailById.get(id) ?? "",
+      dispatchedOrdersCount: activeOrderNumbers.length,
+      activeOrderNumbers,
+    };
+  });
 
   return NextResponse.json({
     members,

@@ -22,6 +22,7 @@ import {
 import Link from "next/link";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
 import { AddOrderItemsModal } from "@/components/admin/add-order-items-modal";
+import { CourierLiveMapModal } from "@/components/admin/courier-live-map-modal";
 import {
   playOrderChime,
   playUrgentOrderChime,
@@ -32,7 +33,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
-import { buildGoogleMapsCoordsUrl } from "@/lib/domain/courier";
 import {
   detectNewOrders,
   findOverduePendingOrders,
@@ -124,6 +124,7 @@ interface KdsOrderCardProps {
   onOpenDetail: (order: OrderWithItems) => void;
   onOpenSettle: (order: OrderWithItems) => void;
   onOpenAddItems: (order: OrderWithItems) => void;
+  onOpenLiveMap: (orderId: string) => void;
 }
 
 function KdsOrderCard({
@@ -138,6 +139,7 @@ function KdsOrderCard({
   onOpenDetail,
   onOpenSettle,
   onOpenAddItems,
+  onOpenLiveMap,
 }: KdsOrderCardProps) {
   const nextStatus = getNextPrimaryStatus(order.status, order.delivery_type);
   const isPayLater = order.payment_status === "PAY_LATER";
@@ -289,21 +291,19 @@ function KdsOrderCard({
                 </option>
               ))}
             </select>
-            {order.status === "DISPATCHED" &&
-            order.courier_id &&
-            locationByCourier.get(order.courier_id) ? (
-              <a
-                href={buildGoogleMapsCoordsUrl(
-                  locationByCourier.get(order.courier_id)!.lat,
-                  locationByCourier.get(order.courier_id)!.lng
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+            {order.delivery_type === "DELIVERY" &&
+            order.status === "DISPATCHED" ? (
+              <button
+                type="button"
+                onClick={() => onOpenLiveMap(order.id)}
+                className="mt-1.5 inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
               >
-                <MapPin className="h-3 w-3" />
-                Ver localização GPS ao vivo
-              </a>
+                <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                Localização
+                {order.courier_id && locationByCourier.get(order.courier_id) ? (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                ) : null}
+              </button>
             ) : null}
           </div>
         ) : null}
@@ -437,6 +437,9 @@ export function KdsBoard() {
   );
   const [addItemsTarget, setAddItemsTarget] =
     React.useState<OrderWithItems | null>(null);
+  const [liveMapOrderId, setLiveMapOrderId] = React.useState<string | null>(
+    null
+  );
   const [autoPrintEnabled, setAutoPrintEnabled] = React.useState(true);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const [openCashRegister, setOpenCashRegister] = React.useState<{
@@ -805,24 +808,31 @@ export function KdsBoard() {
     const currNow = Date.now();
     return couriers
       .map((c) => {
+        const activeOrder = orders.find(
+          (o) =>
+            o.status === "DISPATCHED" &&
+            o.delivery_type === "DELIVERY" &&
+            o.courier_id === c.id
+        );
+        if (!activeOrder) return null;
         const loc = locationByCourier.get(c.id);
         if (!loc) return null;
         const ageMin = Math.round(
           (currNow - new Date(loc.updated_at).getTime()) / 60000
         );
         if (ageMin > 30) return null;
-        return { courier: c, location: loc, ageMin };
+        return { courier: c, orderId: activeOrder.id, ageMin };
       })
       .filter(
         (
           entry
         ): entry is {
           courier: Profile;
-          location: CourierLocation;
+          orderId: string;
           ageMin: number;
         } => entry !== null
       );
-  }, [couriers, locationByCourier]);
+  }, [couriers, orders, locationByCourier]);
 
   return (
     <div className="space-y-4">
@@ -1090,20 +1100,19 @@ export function KdsBoard() {
             <MapPin className="h-3.5 w-3.5" />
             Motoboys em rota (GPS):
           </span>
-          {activeGpsCouriers.map(({ courier, location, ageMin }) => (
-            <a
+          {activeGpsCouriers.map(({ courier, orderId, ageMin }) => (
+            <button
               key={courier.id}
-              href={buildGoogleMapsCoordsUrl(location.lat, location.lng)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 font-medium text-emerald-900 hover:bg-emerald-100"
+              type="button"
+              onClick={() => setLiveMapOrderId(orderId)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 font-medium text-emerald-900 hover:bg-emerald-100 cursor-pointer"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
               {courier.full_name}
               <span className="text-[10px] text-emerald-700">
                 ({ageMin <= 0 ? "agora" : `${ageMin}m`}) • Ver mapa
               </span>
-            </a>
+            </button>
           ))}
         </div>
       ) : null}
@@ -1153,6 +1162,7 @@ export function KdsBoard() {
                         onOpenDetail={setDetailOrder}
                         onOpenSettle={setSettleTarget}
                         onOpenAddItems={setAddItemsTarget}
+                        onOpenLiveMap={setLiveMapOrderId}
                       />
                     ))
                   )}
@@ -1181,6 +1191,7 @@ export function KdsBoard() {
                 onOpenDetail={setDetailOrder}
                 onOpenSettle={setSettleTarget}
                 onOpenAddItems={setAddItemsTarget}
+                onOpenLiveMap={setLiveMapOrderId}
               />
             ))}
           </div>
@@ -1232,6 +1243,7 @@ export function KdsBoard() {
                   onOpenDetail={setDetailOrder}
                   onOpenSettle={setSettleTarget}
                   onOpenAddItems={setAddItemsTarget}
+                  onOpenLiveMap={setLiveMapOrderId}
                 />
               ))}
             </div>
@@ -1257,6 +1269,7 @@ export function KdsBoard() {
               onOpenDetail={setDetailOrder}
               onOpenSettle={setSettleTarget}
               onOpenAddItems={setAddItemsTarget}
+              onOpenLiveMap={setLiveMapOrderId}
             />
           ))}
         </div>
@@ -1498,6 +1511,15 @@ export function KdsBoard() {
           if (!open) setSettleTarget(null);
         }}
         onSettled={() => fetchOrders({ silent: true })}
+      />
+
+      {/* Live Courier Map Modal */}
+      <CourierLiveMapModal
+        open={Boolean(liveMapOrderId)}
+        onOpenChange={(open) => {
+          if (!open) setLiveMapOrderId(null);
+        }}
+        orderId={liveMapOrderId}
       />
     </div>
   );

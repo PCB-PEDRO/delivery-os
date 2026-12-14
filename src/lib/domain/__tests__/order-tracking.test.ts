@@ -10,6 +10,7 @@ import {
 
 const mockRequireCourierApi = vi.fn();
 const mockRequireStaffApi = vi.fn();
+const mockRequireAdminApi = vi.fn();
 const mockAdminFrom = vi.fn();
 const mockGetAdminEnv = vi.fn(() => ({
   url: "https://example.supabase.co",
@@ -22,7 +23,7 @@ vi.mock("@/lib/auth/server-courier", () => ({
 
 vi.mock("@/lib/auth/server-admin", () => ({
   requireStaffApi: () => mockRequireStaffApi(),
-  requireAdminApi: () => mockRequireStaffApi(),
+  requireAdminApi: () => mockRequireAdminApi(),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -51,6 +52,8 @@ vi.mock("@/lib/orders/inventory-service", () => ({
   safeRestoreInventoryForCanceledOrder: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { GET as getAdminCourierLocationRoute } from "@/app/api/admin/couriers/[id]/location/route";
+import { GET as getAdminOrderLocationRoute } from "@/app/api/admin/orders/[id]/location/route";
 import { PATCH as patchAdminOrderRoute } from "@/app/api/admin/orders/[id]/route";
 import { POST as postCourierLocationRoute } from "@/app/api/courier/location/route";
 import { PATCH as patchCourierOrderRoute } from "@/app/api/courier/orders/[id]/route";
@@ -652,5 +655,265 @@ describe("POST /api/courier/location and live location privacy cleanup", () => {
     );
     expect(adminCancelRes.status).toBe(200);
     expect(deleteEqMock).toHaveBeenCalledWith("order_id", "ord-2");
+  });
+});
+
+describe("GET /api/admin/orders/[id]/location and GET /api/admin/couriers/[id]/location", () => {
+  const orderUuid = "550e8400-e29b-41d4-a716-446655440100";
+  const courierUuid = "550e8400-e29b-41d4-a716-446655440200";
+  const trackUuid = "550e8400-e29b-41d4-a716-446655440300";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("rejects unauthenticated (401) and malformed UUID (400) on order location endpoint", async () => {
+    mockRequireStaffApi.mockResolvedValue({
+      ok: false,
+      response: NextResponse.json({ error: "Não autenticado" }, { status: 401 }),
+    });
+
+    const unauthRes = await getAdminOrderLocationRoute(
+      new Request(`http://localhost:3000/api/admin/orders/${orderUuid}/location`),
+      { params: Promise.resolve({ id: orderUuid }) }
+    );
+    expect(unauthRes.status).toBe(401);
+
+    mockRequireStaffApi.mockResolvedValue({
+      ok: true,
+      user: { id: "staff-1" },
+      profile: { role: "ATTENDANT" },
+    });
+
+    const badIdRes = await getAdminOrderLocationRoute(
+      new Request("http://localhost:3000/api/admin/orders/invalid-id/location"),
+      { params: Promise.resolve({ id: "invalid-id" }) }
+    );
+    expect(badIdRes.status).toBe(400);
+  });
+
+  it("allows ADMIN and ATTENDANT on GET /api/admin/orders/[id]/location and clears location when CONCLUDED/CANCELLED", async () => {
+    const setupOrderLocationDb = (status: string) => {
+      mockAdminFrom.mockImplementation((table: string) => {
+        if (table === "orders") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: orderUuid,
+                    display_number: 2055,
+                    status,
+                    delivery_type: "DELIVERY",
+                    courier_id: courierUuid,
+                    tracking_token: trackUuid,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { id: courierUuid, full_name: "Marcos Motoboy" },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "order_live_locations") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    lat: -9.6611,
+                    lng: -35.7222,
+                    accuracy: 15,
+                    heading: 45,
+                    updated_at: "2026-12-14T21:00:00.000Z",
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      });
+    };
+
+    // ATTENDANT with DISPATCHED -> 200 with coordinates
+    mockRequireStaffApi.mockResolvedValue({
+      ok: true,
+      user: { id: "att-1" },
+      profile: { role: "ATTENDANT" },
+    });
+    setupOrderLocationDb("DISPATCHED");
+
+    const attendantRes = await getAdminOrderLocationRoute(
+      new Request(`http://localhost:3000/api/admin/orders/${orderUuid}/location`),
+      { params: Promise.resolve({ id: orderUuid }) }
+    );
+    expect(attendantRes.status).toBe(200);
+    const attendantBody = await attendantRes.json();
+    expect(attendantBody.orderNumber).toBe(2055);
+    expect(attendantBody.courier).toEqual({
+      id: courierUuid,
+      name: "Marcos Motoboy",
+    });
+    expect(attendantBody.location).toEqual({
+      lat: -9.6611,
+      lng: -35.7222,
+      accuracy: 15,
+      heading: 45,
+      updatedAt: "2026-12-14T21:00:00.000Z",
+    });
+
+    // ADMIN with CONCLUDED & CANCELLED -> 200 with location: null
+    mockRequireStaffApi.mockResolvedValue({
+      ok: true,
+      user: { id: "adm-1" },
+      profile: { role: "ADMIN" },
+    });
+
+    for (const status of ["CONCLUDED", "CANCELLED"] as const) {
+      setupOrderLocationDb(status);
+      const res = await getAdminOrderLocationRoute(
+        new Request(
+          `http://localhost:3000/api/admin/orders/${orderUuid}/location`
+        ),
+        { params: Promise.resolve({ id: orderUuid }) }
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.status).toBe(status);
+      expect(body.location).toBeNull();
+    }
+  });
+
+  it("blocks ATTENDANT with 403 on GET /api/admin/couriers/[id]/location and returns active location for ADMIN", async () => {
+    // ATTENDANT -> requireAdminApi denies with 403
+    mockRequireAdminApi.mockResolvedValue({
+      ok: false,
+      response: NextResponse.json(
+        { error: "Acesso restrito a administradores ativos." },
+        { status: 403 }
+      ),
+    });
+
+    const forbiddenRes = await getAdminCourierLocationRoute(
+      new Request(
+        `http://localhost:3000/api/admin/couriers/${courierUuid}/location`
+      ),
+      { params: Promise.resolve({ id: courierUuid }) }
+    );
+    expect(forbiddenRes.status).toBe(403);
+
+    // ADMIN -> 200 with active orders and most recent location
+    mockRequireAdminApi.mockResolvedValue({
+      ok: true,
+      user: { id: "adm-1" },
+      profile: { role: "ADMIN" },
+    });
+
+    mockAdminFrom.mockImplementation((table: string) => {
+      if (table === "profiles") {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: courierUuid,
+                  full_name: "Marcos Motoboy",
+                  role: "COURIER",
+                  active: true,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "orders") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                eq: () => ({
+                  order: async () => ({
+                    data: [
+                      {
+                        id: orderUuid,
+                        display_number: 2055,
+                        status: "DISPATCHED",
+                        tracking_token: trackUuid,
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "order_live_locations") {
+        return {
+          select: () => ({
+            in: () => ({
+              order: () => ({
+                limit: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      lat: -9.6633,
+                      lng: -35.7299,
+                      accuracy: 12,
+                      heading: 180,
+                      updated_at: "2026-12-14T21:05:00.000Z",
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      return {};
+    });
+
+    const okRes = await getAdminCourierLocationRoute(
+      new Request(
+        `http://localhost:3000/api/admin/couriers/${courierUuid}/location`
+      ),
+      { params: Promise.resolve({ id: courierUuid }) }
+    );
+    expect(okRes.status).toBe(200);
+    const body = await okRes.json();
+    expect(body.courier).toEqual({
+      id: courierUuid,
+      name: "Marcos Motoboy",
+    });
+    expect(body.activeOrders).toEqual([
+      {
+        orderId: orderUuid,
+        orderNumber: 2055,
+        status: "DISPATCHED",
+        trackingToken: trackUuid,
+      },
+    ]);
+    expect(body.location).toEqual({
+      lat: -9.6633,
+      lng: -35.7299,
+      accuracy: 12,
+      heading: 180,
+      updatedAt: "2026-12-14T21:05:00.000Z",
+    });
   });
 });

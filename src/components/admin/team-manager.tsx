@@ -1,8 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { Bike, Edit2, Headset, KeyRound, Plus, ShieldCheck } from "lucide-react";
+import {
+  Bike,
+  Edit2,
+  Headset,
+  KeyRound,
+  MapPin,
+  Plus,
+  ShieldCheck,
+} from "lucide-react";
 import type { TeamMemberRecord } from "@/app/api/admin/team/route";
+import { CourierLiveMapModal } from "@/components/admin/courier-live-map-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,10 +19,26 @@ import { Label } from "@/components/ui/label";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import type { UserRole } from "@/types/database";
 
-export function TeamManager() {
+interface TeamManagerProps {
+  initialRoleFilter?: "ALL" | UserRole;
+  title?: string;
+  subtitle?: string;
+}
+
+export function TeamManager({
+  initialRoleFilter = "ALL",
+  title = "Gestão de Equipe",
+  subtitle = "Cadastre administradores, atendentes e entregadores (motoboys) e gerencie acessos e senhas.",
+}: TeamManagerProps) {
   const [members, setMembers] = React.useState<TeamMemberRecord[]>([]);
   const [currentAdminId, setCurrentAdminId] = React.useState<string>("");
-  const [roleFilter, setRoleFilter] = React.useState<"ALL" | UserRole>("ALL");
+  const [roleFilter, setRoleFilter] = React.useState<"ALL" | UserRole>(
+    initialRoleFilter
+  );
+  const [liveMapCourier, setLiveMapCourier] = React.useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
@@ -163,13 +188,8 @@ export function TeamManager() {
     <div className="space-y-4">
       <div className="flex flex-col gap-3 rounded-xl border border-black/10 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-gray-900">
-            Gestão de Equipe
-          </h1>
-          <p className="text-xs text-gray-500">
-            Cadastre administradores, atendentes e entregadores (motoboys) e
-            gerencie acessos e senhas.
-          </p>
+          <h1 className="text-xl font-semibold text-gray-900">{title}</h1>
+          <p className="text-xs text-gray-500">{subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -287,7 +307,31 @@ export function TeamManager() {
                       </Badge>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {member.role === "COURIER" ? (
+                          (member.dispatchedOrdersCount ?? 0) > 0 ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setLiveMapCourier({
+                                  id: member.id,
+                                  name: member.full_name,
+                                })
+                              }
+                              className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                              Ver ao vivo ({member.dispatchedOrdersCount})
+                            </Button>
+                          ) : (
+                            <span className="rounded-md bg-gray-100 px-2 py-1 text-[11px] font-medium text-gray-500">
+                              Fora de rota
+                            </span>
+                          )
+                        ) : null}
+
                         <Button
                           type="button"
                           variant="outline"
@@ -510,6 +554,15 @@ export function TeamManager() {
           </form>
         ) : null}
       </BottomSheetModal>
+      {/* Live Courier Map Modal */}
+      <CourierLiveMapModal
+        open={Boolean(liveMapCourier)}
+        onOpenChange={(open) => {
+          if (!open) setLiveMapCourier(null);
+        }}
+        courierId={liveMapCourier?.id ?? null}
+        initialLabel={liveMapCourier?.name}
+      />
     </div>
   );
 }
