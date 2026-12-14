@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireStaffApi } from "@/lib/auth/server-admin";
+import { applyLinkedProductAvailability } from "@/lib/domain/inventory";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function GET() {
@@ -27,24 +28,35 @@ export async function GET() {
     );
   }
 
+  const products = (prodRes.data ?? []).map((p) => ({
+    ...p,
+    base_price: Number(p.base_price),
+  }));
+  const productAvailabilityMap = new Map<string, boolean>(
+    products.map((p) => [String(p.id), Boolean(p.available)])
+  );
+  const rawAddonItems = (itemRes.data ?? []).map((i) => ({
+    ...i,
+    price: Number(i.price),
+    linked_product_id: i.linked_product_id ? String(i.linked_product_id) : null,
+  }));
+  const addonItems = applyLinkedProductAvailability(
+    rawAddonItems,
+    productAvailabilityMap
+  );
+
   return NextResponse.json({
     categories: (catRes.data ?? []).map((c) => ({
       ...c,
       sort_order: Number(c.sort_order),
     })),
-    products: (prodRes.data ?? []).map((p) => ({
-      ...p,
-      base_price: Number(p.base_price),
-    })),
+    products,
     addonGroups: (grpRes.data ?? []).map((g) => ({
       ...g,
       min_select: Number(g.min_select),
       max_select: Number(g.max_select),
       sort_order: Number(g.sort_order),
     })),
-    addonItems: (itemRes.data ?? []).map((i) => ({
-      ...i,
-      price: Number(i.price),
-    })),
+    addonItems,
   });
 }

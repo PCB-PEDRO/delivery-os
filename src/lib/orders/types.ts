@@ -37,6 +37,7 @@ export interface CreateOrderRequestPayload {
 }
 
 export interface PersistedOrderItem {
+  product_id?: string | null;
   product_name: string;
   quantity: number;
   unit_price: number;
@@ -73,7 +74,27 @@ export interface OrderRepository {
   getCouponByCode(code: string): Promise<Coupon | null>;
   insertOrder(
     input: PersistOrderInput
-  ): Promise<{ orderId: string; displayNumber: number }>;
+  ): Promise<{
+    orderId: string;
+    displayNumber: number;
+    insertedItems?: Array<{
+      id: string;
+      product_id?: string | null;
+      product_name: string;
+      quantity: number;
+      addons_json: SelectedAddon[];
+    }>;
+  }>;
+  deductInventory?(input: {
+    orderId: string;
+    items: Array<{
+      id: string;
+      product_id?: string | null;
+      product_name: string;
+      quantity: number;
+      addons_json: SelectedAddon[];
+    }>;
+  }): Promise<void>;
   incrementCouponUses(couponId: string): Promise<void>;
   upsertCustomer?(input: CustomerUpsertInput): Promise<void>;
 }

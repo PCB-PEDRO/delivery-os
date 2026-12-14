@@ -6,9 +6,13 @@ import {
 } from "@/lib/ifood/mapper";
 import type { IfoodOrderDetails, IfoodSyncResult } from "@/lib/ifood/types";
 import { mockStoreSettings } from "@/lib/mock-data";
+import {
+  safeDeductInventoryForOrderItems,
+  safeRestoreInventoryForCanceledOrder,
+} from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { DeliveryType, OrderStatus } from "@/types/database";
+import type { DeliveryType, OrderStatus, SelectedAddon } from "@/types/database";
 
 export interface IfoodSyncRepository {
   getAutoAcceptFlag(): Promise<boolean>;
@@ -97,22 +101,70 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
     }
 
     if (mapped.items.length > 0) {
-      const { error: itemsError } = await this.admin
+      const { data: allProducts } = await this.admin
+        .from("products")
+        .select("id, name");
+      const productIdByName = new Map(
+        (allProducts ?? []).map((p) => [
+          String(p.name).trim().toLowerCase(),
+          String(p.id),
+        ])
+      );
+
+      let itemsRes = await this.admin
         .from("order_items")
         .insert(
           mapped.items.map((item) => ({
             order_id: orderData.id,
+            product_id:
+              productIdByName.get(item.product_name.trim().toLowerCase()) ??
+              null,
             product_name: item.product_name,
             quantity: item.quantity,
             unit_price: item.unit_price,
             addons_json: item.addons_json,
             notes: item.notes,
           }))
-        );
+        )
+        .select("id, product_name, quantity, addons_json");
 
-      if (itemsError) {
+      if (itemsRes.error && itemsRes.error.code === "42703") {
+        itemsRes = await this.admin
+          .from("order_items")
+          .insert(
+            mapped.items.map((item) => ({
+              order_id: orderData.id,
+              product_name: item.product_name,
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+              addons_json: item.addons_json,
+              notes: item.notes,
+            }))
+          )
+          .select("id, product_name, quantity, addons_json");
+      }
+
+      if (itemsRes.error) {
         await this.admin.from("orders").delete().eq("id", orderData.id);
-        throw itemsError;
+        throw itemsRes.error;
+      }
+
+      if (itemsRes.data && itemsRes.data.length > 0) {
+        await safeDeductInventoryForOrderItems({
+          orderId: String(orderData.id),
+          items: itemsRes.data.map((row) => ({
+            id: String(row.id),
+            product_id:
+              productIdByName.get(
+                String(row.product_name).trim().toLowerCase()
+              ) ?? null,
+            product_name: String(row.product_name),
+            quantity: Number(row.quantity),
+            addons_json: Array.isArray(row.addons_json)
+              ? (row.addons_json as SelectedAddon[])
+              : [],
+          })),
+        });
       }
     }
 
@@ -130,10 +182,16 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
     if (status === "CONCLUDED") {
       update.delivered_at = new Date().toISOString();
     }
-    await this.admin
+    const { data: updatedOrder } = await this.admin
       .from("orders")
       .update(update)
-      .eq("external_id", externalId);
+      .eq("external_id", externalId)
+      .select("id")
+      .maybeSingle();
+
+    if (status === "CANCELLED" && updatedOrder?.id) {
+      await safeRestoreInventoryForCanceledOrder(String(updatedOrder.id));
+    }
   }
 }
 

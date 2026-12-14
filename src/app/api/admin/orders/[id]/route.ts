@@ -3,6 +3,7 @@ import { requireStaffApi } from "@/lib/auth/server-admin";
 import { updateOrderAdminSchema } from "@/lib/domain/admin-schemas";
 import { canTransitionOrderStatus } from "@/lib/domain/order-status";
 import { syncStatusToIfood } from "@/lib/ifood/sync";
+import { safeRestoreInventoryForCanceledOrder } from "@/lib/orders/inventory-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type {
   DeliveryType,
@@ -69,7 +70,7 @@ export async function PATCH(
     }
 
     updatePayload.status = parsed.data.status;
-    if (parsed.data.status === "CONCLUDED" && !currentOrder.delivered_at) {
+    if (parsed.data.status === "CONCLUDED") {
       updatePayload.delivered_at = new Date().toISOString();
     }
   }
@@ -111,6 +112,13 @@ export async function PATCH(
       { error: "Erro ao atualizar pedido." },
       { status: 500 }
     );
+  }
+
+  if (
+    parsed.data.status === "CANCELLED" &&
+    currentOrder.status !== "CANCELLED"
+  ) {
+    await safeRestoreInventoryForCanceledOrder(id, auth.user.id);
   }
 
   let ifoodSync = null;

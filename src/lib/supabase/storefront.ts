@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { applyLinkedProductAvailability } from "@/lib/domain/inventory";
 import {
   getProductsWithAddons,
   mockCategories,
@@ -152,11 +153,30 @@ export const getStorefrontData = cache(
         })
       );
 
-      const addonItems: AddonItem[] = (addonItemsRes.data ?? []).map(
+      const availableProductMap = new Map(
+        ((productsRes.data ?? []) as Product[]).map((p) => [
+          p.id,
+          Boolean(p.available),
+        ])
+      );
+
+      const rawAddonItems: AddonItem[] = (addonItemsRes.data ?? []).map(
         (item) => ({
           ...item,
           price: Number(item.price),
+          linked_product_id: item.linked_product_id
+            ? String(item.linked_product_id)
+            : null,
         })
+      );
+
+      const addonItems: AddonItem[] = applyLinkedProductAvailability(
+        rawAddonItems,
+        availableProductMap
+      ).filter(
+        (item) =>
+          !item.linked_product_id ||
+          availableProductMap.get(item.linked_product_id) === true
       );
 
       const products: ProductWithAddons[] = (

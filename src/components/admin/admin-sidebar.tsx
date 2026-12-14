@@ -8,7 +8,9 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Package,
   Palette,
+  Smartphone,
   Tag,
   Users,
   UtensilsCrossed,
@@ -57,6 +59,7 @@ const NAV_ITEMS: NavItem[] = [
     icon: UtensilsCrossed,
     staffAllowed: true,
   },
+  { href: "/admin/estoque", label: "Estoque", icon: Package },
   { href: "/admin/bairros", label: "Bairros & Taxas", icon: MapPin },
   {
     href: "/admin/cupons",
@@ -146,6 +149,15 @@ export function AdminSidebar({
       </div>
 
       <div className="space-y-2 border-t border-white/10 p-3">
+        <Link
+          href="/garcom"
+          onClick={() => setMobileOpen(false)}
+          className="flex min-h-[40px] w-full items-center justify-between rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
+        >
+          <span>Modo Garçom</span>
+          <Smartphone className="h-3.5 w-3.5" />
+        </Link>
+
         <a
           href="/"
           target="_blank"

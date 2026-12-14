@@ -6,12 +6,18 @@ import {
 } from "@/lib/domain/addons";
 import { validateChangeFor } from "@/lib/domain/checkout";
 import type { CustomerUpsertInput } from "@/lib/domain/customers";
+import {
+  applyLinkedProductAvailability,
+  type OrderItemForInventory,
+} from "@/lib/domain/inventory";
+import { isOrderOpenForItemAppend } from "@/lib/domain/order-status";
+import { safeDeductInventoryForOrderItems } from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
+import type { PersistedOrderItem } from "@/lib/orders/types";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { roundCurrency } from "@/lib/utils/currency";
 import { sanitizePhoneDigits } from "@/lib/utils/whatsapp";
-import type { PersistedOrderItem } from "@/lib/orders/types";
 import type {
   AddressData,
   AddonGroup,
@@ -19,6 +25,7 @@ import type {
   Neighborhood,
   Order,
   OrderDeliveryType,
+  OrderItem,
   OrderPaymentMethod,
   OrderPaymentStatus,
   OrderStatus,
@@ -35,10 +42,15 @@ export const posOrderItemSchema = z.object({
   notes: z.string().trim().max(300).optional(),
 });
 
+export type PosOrderItemInput = z.infer<typeof posOrderItemSchema>;
+
 export const createPosOrderSchema = z
   .object({
-    deliveryType: z.enum(["COUNTER", "TABLE", "PICKUP", "DELIVERY"]),
-    tableNumber: z.string().trim().max(30).optional(),
+    deliveryType: z.enum(["COUNTER", "PICKUP", "DELIVERY"], {
+      errorMap: () => ({
+        message: "Modalidade inválida. Utilize Balcão, Retirada ou Delivery.",
+      }),
+    }),
     customerName: z.string().trim().max(120).optional(),
     customerPhone: z.string().trim().max(30).optional(),
     neighborhoodId: z.string().trim().optional(),
@@ -60,15 +72,14 @@ export const createPosOrderSchema = z
       .min(1, "Adicione ao menos 1 item ao pedido."),
   })
   .superRefine((data, ctx) => {
-    const canUseOpenTab =
-      data.deliveryType === "TABLE" || data.deliveryType === "COUNTER";
+    const canUseOpenTab = data.deliveryType === "COUNTER";
 
     if (data.paymentStatus === "PAY_LATER" && !canUseOpenTab) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["paymentStatus"],
         message:
-          "Comanda Aberta (Pagar ao final) é permitida apenas para consumo no local (Mesa ou Balcão).",
+          "Comanda Aberta (Pagar ao final) é permitida apenas para consumo no local (Balcão).",
       });
     }
 
@@ -81,17 +92,6 @@ export const createPosOrderSchema = z
         path: ["customerName"],
         message:
           "Informe o nome do cliente para abrir uma comanda (Pagar ao final).",
-      });
-    }
-
-    if (
-      data.deliveryType === "TABLE" &&
-      (!data.tableNumber || data.tableNumber.trim().length < 1)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["tableNumber"],
-        message: "Informe o número da mesa.",
       });
     }
 
@@ -123,6 +123,12 @@ export const createPosOrderSchema = z
     }
   });
 
+export const appendOrderItemsSchema = z.object({
+  items: z
+    .array(posOrderItemSchema)
+    .min(1, "Selecione ao menos 1 item para adicionar."),
+});
+
 export const settleOrderPaymentSchema = z.object({
   paymentMethod: z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]),
   paymentNotes: z.string().trim().max(300).optional(),
@@ -149,6 +155,7 @@ export interface PersistPosOrderInput {
   change_for: number | null;
   courier_fee: number;
   cash_register_id: string;
+  created_by?: string | null;
   items: PersistedOrderItem[];
 }
 
@@ -159,13 +166,37 @@ export interface OrderPaymentSnapshot {
   payment_notes: string | null;
 }
 
+export interface OrderAppendSnapshot {
+  id: string;
+  display_number: number;
+  status: OrderStatus;
+  payment_status: OrderPaymentStatus;
+  subtotal: number;
+  discount_amount: number;
+  delivery_fee: number;
+  total: number;
+}
+
+export interface AppendOrderItemsPersistenceResult {
+  order: Order;
+  addedItems: OrderItem[];
+  addedItemIds: string[];
+}
+
 export interface PosOrderRepository {
   getOpenCashRegisterId(): Promise<string | null>;
   getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]>;
   getNeighborhoodById(id: string): Promise<Neighborhood | null>;
-  insertPosOrder(
-    input: PersistPosOrderInput
-  ): Promise<{ orderId: string; displayNumber: number }>;
+  insertPosOrder(input: PersistPosOrderInput): Promise<{
+    orderId: string;
+    displayNumber: number;
+    insertedItems?: OrderItemForInventory[];
+  }>;
+  deductInventory?(input: {
+    orderId: string;
+    items: OrderItemForInventory[];
+    createdBy?: string | null;
+  }): Promise<void>;
   getOrderPaymentSnapshot(orderId: string): Promise<OrderPaymentSnapshot | null>;
   markOrderPaid(
     orderId: string,
@@ -176,6 +207,16 @@ export interface PosOrderRepository {
       payment_notes: string | null;
     }
   ): Promise<Order>;
+  getOrderAppendSnapshot?(orderId: string): Promise<OrderAppendSnapshot | null>;
+  appendItemsToOrder?(
+    orderId: string,
+    input: {
+      items: PersistedOrderItem[];
+      nextSubtotal: number;
+      nextTotal: number;
+      nextStatus: "PREPARING";
+    }
+  ): Promise<AppendOrderItemsPersistenceResult>;
   upsertCustomer?(input: CustomerUpsertInput): Promise<void>;
 }
 
@@ -220,10 +261,34 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
         .select("*")
         .in("group_id", groupIds);
       if (itemError) throw itemError;
-      items = (itemsData ?? []).map((item) => ({
+      const rawItems = (itemsData ?? []).map((item) => ({
         ...item,
         price: Number(item.price),
-      }));
+      })) as AddonItem[];
+
+      const linkedIds = Array.from(
+        new Set(
+          rawItems
+            .map((it) => it.linked_product_id)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      if (linkedIds.length > 0) {
+        const { data: linkedProds, error: linkedError } = await this.client
+          .from("products")
+          .select("id, available")
+          .in("id", linkedIds);
+        if (!linkedError && linkedProds) {
+          const availMap = new Map(
+            linkedProds.map((p) => [p.id as string, Boolean(p.available)])
+          );
+          items = applyLinkedProductAvailability(rawItems, availMap);
+        } else {
+          items = rawItems;
+        }
+      } else {
+        items = rawItems;
+      }
     }
 
     return products.map((product) => ({
@@ -260,9 +325,22 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
     };
   }
 
-  async insertPosOrder(
-    input: PersistPosOrderInput
-  ): Promise<{ orderId: string; displayNumber: number }> {
+  private isMissingProductIdColumnError(error: unknown): boolean {
+    if (!error || typeof error !== "object") return false;
+    const code = "code" in error ? String(error.code ?? "") : "";
+    const message = "message" in error ? String(error.message ?? "") : "";
+    return (
+      code === "42703" ||
+      (message.toLowerCase().includes("product_id") &&
+        message.toLowerCase().includes("column"))
+    );
+  }
+
+  async insertPosOrder(input: PersistPosOrderInput): Promise<{
+    orderId: string;
+    displayNumber: number;
+    insertedItems?: OrderItemForInventory[];
+  }> {
     const insertPayload: Record<string, unknown> = {
       origin: input.origin,
       status: input.status,
@@ -289,6 +367,10 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       insertPayload.cash_register_id = input.cash_register_id;
     }
 
+    if (input.created_by) {
+      insertPayload.created_by = input.created_by;
+    }
+
     const { data: orderData, error: orderError } = await this.client
       .from("orders")
       .insert(insertPayload)
@@ -299,8 +381,9 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       throw orderError ?? new Error("Erro ao gravar pedido de balcão.");
     }
 
-    const orderItemsRows = input.items.map((item) => ({
+    const orderItemsRowsWithProduct = input.items.map((item) => ({
       order_id: orderData.id,
+      product_id: item.product_id ?? null,
       product_name: item.product_name,
       quantity: item.quantity,
       unit_price: item.unit_price,
@@ -308,19 +391,68 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       notes: item.notes,
     }));
 
-    const { error: itemsError } = await this.client
+    let insertedRowsData: Array<Record<string, unknown>> | null = null;
+    const { data: itemsWithProductData, error: itemsError } = await this.client
       .from("order_items")
-      .insert(orderItemsRows);
+      .insert(orderItemsRowsWithProduct)
+      .select("id, product_id, product_name, quantity, addons_json");
 
-    if (itemsError) {
+    if (itemsError && this.isMissingProductIdColumnError(itemsError)) {
+      const fallbackRows = input.items.map((item) => ({
+        order_id: orderData.id,
+        product_name: item.product_name,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        addons_json: item.addons_json,
+        notes: item.notes,
+      }));
+      const { data: fallbackData, error: fallbackError } = await this.client
+        .from("order_items")
+        .insert(fallbackRows)
+        .select("id, product_name, quantity, addons_json");
+
+      if (fallbackError) {
+        await this.client.from("orders").delete().eq("id", orderData.id);
+        throw fallbackError;
+      }
+      insertedRowsData = (fallbackData ?? []) as Array<Record<string, unknown>>;
+    } else if (itemsError) {
       await this.client.from("orders").delete().eq("id", orderData.id);
       throw itemsError;
+    } else {
+      insertedRowsData = (itemsWithProductData ?? []) as Array<
+        Record<string, unknown>
+      >;
     }
+
+    const insertedItems: OrderItemForInventory[] = insertedRowsData.map(
+      (row, idx) => ({
+        id: String(row.id),
+        product_id:
+          (row.product_id as string | null | undefined) ??
+          input.items[idx]?.product_id ??
+          null,
+        product_name: String(row.product_name),
+        quantity: Number(row.quantity),
+        addons_json: Array.isArray(row.addons_json)
+          ? (row.addons_json as SelectedAddon[])
+          : [],
+      })
+    );
 
     return {
       orderId: String(orderData.id),
       displayNumber: Number(orderData.display_number),
+      insertedItems,
     };
+  }
+
+  async deductInventory(input: {
+    orderId: string;
+    items: OrderItemForInventory[];
+    createdBy?: string | null;
+  }): Promise<void> {
+    await safeDeductInventoryForOrderItems(input);
   }
 
   async getOrderPaymentSnapshot(
@@ -366,60 +498,141 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
     return data as Order;
   }
 
+  async getOrderAppendSnapshot(
+    orderId: string
+  ): Promise<OrderAppendSnapshot | null> {
+    const { data, error } = await this.client
+      .from("orders")
+      .select(
+        "id, display_number, status, payment_status, subtotal, discount_amount, delivery_fee, total"
+      )
+      .eq("id", orderId)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return null;
+
+    return {
+      id: String(data.id),
+      display_number: Number(data.display_number),
+      status: data.status as OrderStatus,
+      payment_status: (data.payment_status ?? "PENDING") as OrderPaymentStatus,
+      subtotal: Number(data.subtotal ?? 0),
+      discount_amount: Number(data.discount_amount ?? 0),
+      delivery_fee: Number(data.delivery_fee ?? 0),
+      total: Number(data.total ?? 0),
+    };
+  }
+
+  async appendItemsToOrder(
+    orderId: string,
+    input: {
+      items: PersistedOrderItem[];
+      nextSubtotal: number;
+      nextTotal: number;
+      nextStatus: "PREPARING";
+    }
+  ): Promise<AppendOrderItemsPersistenceResult> {
+    const nowIso = new Date().toISOString();
+    const rowsWithProduct = input.items.map((item) => ({
+      order_id: orderId,
+      product_id: item.product_id ?? null,
+      product_name: item.product_name,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+      addons_json: item.addons_json,
+      notes: item.notes,
+      added_at: nowIso,
+    }));
+
+    let insertedRows: Array<Record<string, unknown>> | null = null;
+    const { data: primaryInserted, error: insertError } = await this.client
+      .from("order_items")
+      .insert(rowsWithProduct)
+      .select("*");
+
+    if (insertError && this.isMissingProductIdColumnError(insertError)) {
+      const fallbackRows = input.items.map((item) => ({
+        order_id: orderId,
+        product_name: item.product_name,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        addons_json: item.addons_json,
+        notes: item.notes,
+        added_at: nowIso,
+      }));
+      const { data: fallbackInserted, error: fallbackError } = await this.client
+        .from("order_items")
+        .insert(fallbackRows)
+        .select("*");
+      if (fallbackError || !fallbackInserted) {
+        throw fallbackError ?? new Error("Erro ao inserir novos itens no pedido.");
+      }
+      insertedRows = fallbackInserted as Array<Record<string, unknown>>;
+    } else if (insertError || !primaryInserted) {
+      throw insertError ?? new Error("Erro ao inserir novos itens no pedido.");
+    } else {
+      insertedRows = primaryInserted as Array<Record<string, unknown>>;
+    }
+
+    const addedItems: OrderItem[] = insertedRows.map((row) => ({
+      ...(row as unknown as OrderItem),
+      quantity: Number(row.quantity),
+      unit_price: Number(row.unit_price),
+      addons_json: Array.isArray(row.addons_json)
+        ? (row.addons_json as SelectedAddon[])
+        : [],
+    }));
+    const addedItemIds = addedItems.map((it) => it.id);
+
+    const { data: updatedOrder, error: updateError } = await this.client
+      .from("orders")
+      .update({
+        subtotal: input.nextSubtotal,
+        total: input.nextTotal,
+        status: input.nextStatus,
+      })
+      .eq("id", orderId)
+      .select("*")
+      .single();
+
+    if (updateError || !updatedOrder) {
+      try {
+        await this.client.from("order_items").delete().in("id", addedItemIds);
+      } catch {
+        // Ignore rollback failure
+      }
+      throw updateError ?? new Error("Erro ao atualizar totais do pedido.");
+    }
+
+    return {
+      order: {
+        ...(updatedOrder as Order),
+        display_number: Number(updatedOrder.display_number),
+        discount_amount: Number(updatedOrder.discount_amount ?? 0),
+        subtotal: Number(updatedOrder.subtotal),
+        delivery_fee: Number(updatedOrder.delivery_fee ?? 0),
+        total: Number(updatedOrder.total),
+      },
+      addedItems,
+      addedItemIds,
+    };
+  }
+
   async upsertCustomer(input: CustomerUpsertInput): Promise<void> {
     await safeUpsertCustomerFromOrder(input);
   }
 }
 
-export interface CreatePosOrderResponseData {
-  orderId: string;
-  displayNumber: number;
-  subtotal: number;
-  discountAmount: number;
-  deliveryFee: number;
-  total: number;
-  paymentStatus: OrderPaymentStatus;
-  paymentMethod: OrderPaymentMethod;
-}
-
-export type CreatePosOrderResult =
-  | { ok: true; status: 201; data: CreatePosOrderResponseData }
-  | { ok: false; status: 400 | 409; error: string };
-
-export async function createPosOrderServerSide(
-  rawBody: unknown,
-  repo: PosOrderRepository,
-  now: Date = new Date()
-): Promise<CreatePosOrderResult> {
-  let openCashRegisterId: string | null = null;
-  try {
-    openCashRegisterId = await repo.getOpenCashRegisterId();
-  } catch {
-    openCashRegisterId = null;
-  }
-
-  if (!openCashRegisterId) {
-    return {
-      ok: false,
-      status: 409,
-      error: "Abra o caixa antes de lançar pedidos.",
-    };
-  }
-
-  const parsed = createPosOrderSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      status: 400,
-      error: parsed.error.issues[0]?.message ?? "Dados do pedido inválidos.",
-    };
-  }
-
-  const payload = parsed.data;
-
-  // Authoritative product & addon lookup from database (never trust client prices)
+async function resolveValidatedOrderItems(
+  items: PosOrderItemInput[],
+  repo: Pick<PosOrderRepository, "getProductsWithAddonsByIds">
+): Promise<
+  | { ok: true; persistedItems: PersistedOrderItem[]; subtotal: number }
+  | { ok: false; status: 400; error: string }
+> {
   const uniqueProductIds = Array.from(
-    new Set(payload.items.map((item) => item.productId))
+    new Set(items.map((item) => item.productId))
   );
   const dbProducts = await repo.getProductsWithAddonsByIds(uniqueProductIds);
   const productMap = new Map(dbProducts.map((p) => [p.id, p]));
@@ -427,7 +640,7 @@ export async function createPosOrderServerSide(
   const persistedItems: PersistedOrderItem[] = [];
   let subtotalAccumulator = 0;
 
-  for (const reqItem of payload.items) {
+  for (const reqItem of items) {
     const dbProduct = productMap.get(reqItem.productId);
     if (!dbProduct || !dbProduct.available) {
       return {
@@ -512,6 +725,7 @@ export async function createPosOrderServerSide(
     const trimmedNotes = reqItem.notes?.trim() ?? "";
 
     persistedItems.push({
+      product_id: dbProduct.id,
       product_name: dbProduct.name,
       quantity: reqItem.quantity,
       unit_price: unitPrice,
@@ -520,7 +734,67 @@ export async function createPosOrderServerSide(
     });
   }
 
-  const subtotal = roundCurrency(subtotalAccumulator);
+  return {
+    ok: true,
+    persistedItems,
+    subtotal: roundCurrency(subtotalAccumulator),
+  };
+}
+
+export interface CreatePosOrderResponseData {
+  orderId: string;
+  displayNumber: number;
+  subtotal: number;
+  discountAmount: number;
+  deliveryFee: number;
+  total: number;
+  paymentStatus: OrderPaymentStatus;
+  paymentMethod: OrderPaymentMethod;
+}
+
+export type CreatePosOrderResult =
+  | { ok: true; status: 201; data: CreatePosOrderResponseData }
+  | { ok: false; status: 400 | 409; error: string };
+
+export async function createPosOrderServerSide(
+  rawBody: unknown,
+  repo: PosOrderRepository,
+  now: Date = new Date(),
+  options?: { createdBy?: string | null }
+): Promise<CreatePosOrderResult> {
+  let openCashRegisterId: string | null = null;
+  try {
+    openCashRegisterId = await repo.getOpenCashRegisterId();
+  } catch {
+    openCashRegisterId = null;
+  }
+
+  if (!openCashRegisterId) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Abra o caixa antes de lançar pedidos.",
+    };
+  }
+
+  const parsed = createPosOrderSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      status: 400,
+      error: parsed.error.issues[0]?.message ?? "Dados do pedido inválidos.",
+    };
+  }
+
+  const payload = parsed.data;
+
+  // Authoritative product & addon lookup from database (never trust client prices)
+  const resolvedItems = await resolveValidatedOrderItems(payload.items, repo);
+  if (!resolvedItems.ok) {
+    return resolvedItems;
+  }
+
+  const subtotal = resolvedItems.subtotal;
   const discountAmount = roundCurrency(
     Math.min(Math.max(0, payload.manualDiscount), subtotal)
   );
@@ -569,9 +843,9 @@ export async function createPosOrderServerSide(
 
   const normalizedChangeFor =
     payload.paymentStatus === "PAID" &&
-    effectivePaymentMethod === "CASH" &&
-    payload.changeFor !== null &&
-    payload.changeFor !== undefined
+      effectivePaymentMethod === "CASH" &&
+      payload.changeFor !== null &&
+      payload.changeFor !== undefined
       ? roundCurrency(payload.changeFor)
       : null;
 
@@ -586,13 +860,7 @@ export async function createPosOrderServerSide(
     }
   }
 
-  const tableNumber =
-    payload.deliveryType === "TABLE" ? payload.tableNumber?.trim() || null : null;
-
-  const resolvedCustomerName =
-    payload.customerName?.trim() ||
-    (tableNumber ? `Mesa ${tableNumber}` : "Balcão");
-
+  const resolvedCustomerName = payload.customerName?.trim() || "Balcão";
   const resolvedCustomerPhone = payload.customerPhone
     ? sanitizePhoneDigits(payload.customerPhone)
     : "";
@@ -600,13 +868,13 @@ export async function createPosOrderServerSide(
   const paidAt = payload.paymentStatus === "PAID" ? now.toISOString() : null;
   const paymentNotes = payload.paymentNotes?.trim() || null;
 
-  const { orderId, displayNumber } = await repo.insertPosOrder({
+  const { orderId, displayNumber, insertedItems } = await repo.insertPosOrder({
     origin: "COUNTER",
     status: "PREPARING",
     customer_name: resolvedCustomerName,
     customer_phone: resolvedCustomerPhone,
     delivery_type: payload.deliveryType,
-    table_number: tableNumber,
+    table_number: null,
     address_json: addressJson,
     neighborhood_id: selectedNeighborhood?.id ?? null,
     coupon_code: discountAmount > 0 ? "MANUAL" : null,
@@ -621,8 +889,24 @@ export async function createPosOrderServerSide(
     change_for: normalizedChangeFor,
     courier_fee: courierFee,
     cash_register_id: openCashRegisterId,
-    items: persistedItems,
+    created_by: options?.createdBy ?? null,
+    items: resolvedItems.persistedItems,
   });
+
+  if (repo.deductInventory && insertedItems && insertedItems.length > 0) {
+    try {
+      await repo.deductInventory({
+        orderId,
+        items: insertedItems,
+        createdBy: options?.createdBy ?? null,
+      });
+    } catch (err) {
+      console.warn(
+        "[createPosOrderServerSide] Non-blocking inventory deduction failed:",
+        err
+      );
+    }
+  }
 
   if (repo.upsertCustomer && resolvedCustomerPhone.length >= 8) {
     try {
@@ -654,6 +938,124 @@ export async function createPosOrderServerSide(
       total,
       paymentStatus: payload.paymentStatus,
       paymentMethod: effectivePaymentMethod,
+    },
+  };
+}
+
+export type AppendOrderItemsResult =
+  | {
+    ok: true;
+    status: 201;
+    data: AppendOrderItemsPersistenceResult & { addedSubtotal: number };
+  }
+  | { ok: false; status: 400 | 404 | 409; error: string };
+
+export async function appendOrderItemsServerSide(
+  orderId: string,
+  rawBody: unknown,
+  repo: PosOrderRepository
+): Promise<AppendOrderItemsResult> {
+  let openCashRegisterId: string | null = null;
+  try {
+    openCashRegisterId = await repo.getOpenCashRegisterId();
+  } catch {
+    openCashRegisterId = null;
+  }
+
+  if (!openCashRegisterId) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Abra o caixa antes de adicionar itens ao pedido.",
+    };
+  }
+
+  const parsed = appendOrderItemsSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      status: 400,
+      error: parsed.error.issues[0]?.message ?? "Itens inválidos.",
+    };
+  }
+
+  if (!repo.getOrderAppendSnapshot || !repo.appendItemsToOrder) {
+    throw new Error("Repositório não suporta acréscimo de itens.");
+  }
+
+  const snapshot = await repo.getOrderAppendSnapshot(orderId);
+  if (!snapshot) {
+    return {
+      ok: false,
+      status: 404,
+      error: "Pedido não encontrado.",
+    };
+  }
+
+  if (!isOrderOpenForItemAppend(snapshot)) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        snapshot.status === "CANCELLED"
+          ? "Não é possível adicionar itens a um pedido cancelado."
+          : "Este pedido já foi finalizado e pago.",
+    };
+  }
+
+  const resolvedItems = await resolveValidatedOrderItems(
+    parsed.data.items,
+    repo
+  );
+  if (!resolvedItems.ok) {
+    return resolvedItems;
+  }
+
+  const nextSubtotal = roundCurrency(snapshot.subtotal + resolvedItems.subtotal);
+  const nextTotal = roundCurrency(
+    Math.max(0, nextSubtotal - snapshot.discount_amount) + snapshot.delivery_fee
+  );
+
+  const persisted = await repo.appendItemsToOrder(orderId, {
+    items: resolvedItems.persistedItems,
+    nextSubtotal,
+    nextTotal,
+    nextStatus: "PREPARING",
+  });
+
+  if (repo.deductInventory && persisted.addedItems.length > 0) {
+    try {
+      const itemsForInventory: OrderItemForInventory[] = persisted.addedItems.map(
+        (item, idx) => ({
+          id: item.id,
+          product_id:
+            item.product_id ??
+            resolvedItems.persistedItems[idx]?.product_id ??
+            null,
+          product_name: item.product_name,
+          quantity: item.quantity,
+          addons_json: item.addons_json,
+        })
+      );
+      await repo.deductInventory({
+        orderId,
+        items: itemsForInventory,
+        createdBy: null,
+      });
+    } catch (err) {
+      console.warn(
+        "[appendOrderItemsServerSide] Non-blocking inventory deduction failed:",
+        err
+      );
+    }
+  }
+
+  return {
+    ok: true,
+    status: 201,
+    data: {
+      ...persisted,
+      addedSubtotal: resolvedItems.subtotal,
     },
   };
 }

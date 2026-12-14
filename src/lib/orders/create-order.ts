@@ -236,6 +236,7 @@ export async function createOrderServerSide(
     const trimmedNotes = reqItem.notes?.trim() ?? "";
 
     persistedItems.push({
+      product_id: dbProduct.id,
       product_name: dbProduct.name,
       quantity: reqItem.quantity,
       unit_price: unitPrice,
@@ -377,7 +378,7 @@ export async function createOrderServerSide(
       ? roundCurrency(selectedNeighborhood.courier_fee)
       : 0;
 
-  const { orderId, displayNumber } = await repo.insertOrder({
+  const { orderId, displayNumber, insertedItems } = await repo.insertOrder({
     customer_name: payload.customerName,
     customer_phone: sanitizePhoneDigits(payload.customerPhone),
     delivery_type: payload.deliveryType,
@@ -394,6 +395,17 @@ export async function createOrderServerSide(
     cash_register_id: cashStatus.openCashRegisterId,
     items: persistedItems,
   });
+
+  if (repo.deductInventory && insertedItems && insertedItems.length > 0) {
+    try {
+      await repo.deductInventory({
+        orderId,
+        items: insertedItems,
+      });
+    } catch (err) {
+      console.warn("[createOrderServerSide] Non-blocking inventory deduction failed:", err);
+    }
+  }
 
   if (appliedCoupon) {
     await repo.incrementCouponUses(appliedCoupon.id);

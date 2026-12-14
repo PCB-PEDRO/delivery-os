@@ -61,6 +61,11 @@ export const addonItemSchema = z.object({
   name: z.string().trim().min(1, "Nome obrigatório.").max(100),
   price: z.number().min(0, "Preço não pode ser negativo."),
   available: z.boolean().default(true),
+  linked_product_id: z
+    .string()
+    .uuid("Produto vinculado inválido.")
+    .nullable()
+    .optional(),
 });
 
 export const neighborhoodSchema = z.object({
@@ -186,7 +191,14 @@ export const storeSettingsUpdateSchema = z
 
 export const updateOrderAdminSchema = z.object({
   status: z
-    .enum(["PENDING", "PREPARING", "DISPATCHED", "CONCLUDED", "CANCELLED"])
+    .enum([
+      "PENDING",
+      "PREPARING",
+      "READY",
+      "DISPATCHED",
+      "CONCLUDED",
+      "CANCELLED",
+    ])
     .optional(),
   courier_id: z.string().uuid().nullable().optional(),
 });

@@ -7,9 +7,11 @@ import {
   Layers,
   Loader2,
   Plus,
+  QrCode,
   Trash2,
   Upload,
 } from "lucide-react";
+import { MenuQrModal } from "@/components/admin/menu-qr-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,12 +66,13 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [uploadingImage, setUploadingImage] = React.useState(false);
 
   // Addon manager modal state
+  const [qrModalOpen, setQrModalOpen] = React.useState(false);
   const [addonProduct, setAddonProduct] = React.useState<Product | null>(null);
   const [newGroupName, setNewGroupName] = React.useState("");
   const [newGroupMin, setNewGroupMin] = React.useState("0");
   const [newGroupMax, setNewGroupMax] = React.useState("1");
   const [newItemDrafts, setNewItemDrafts] = React.useState<
-    Record<string, { name: string; price: string }>
+    Record<string, { name: string; price: string; linkedProductId: string }>
   >({});
 
   const loadMenu = React.useCallback(async () => {
@@ -332,6 +335,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         name: draft.name.trim(),
         price: Number((draft.price || "0").replace(",", ".")) || 0,
         available: true,
+        linked_product_id: draft.linkedProductId || null,
       }),
     });
     if (!res.ok) {
@@ -341,8 +345,26 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     }
     setNewItemDrafts((prev) => ({
       ...prev,
-      [groupId]: { name: "", price: "0" },
+      [groupId]: { name: "", price: "0", linkedProductId: "" },
     }));
+    await loadMenu();
+  };
+
+  const updateAddonItemLinkedProduct = async (
+    itemId: string,
+    linkedProductId: string | null
+  ) => {
+    setError(null);
+    const res = await fetch(`/api/admin/addon-items/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ linked_product_id: linkedProductId || null }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(body.error ?? "Erro ao vincular produto ao adicional.");
+      return;
+    }
     await loadMenu();
   };
 
@@ -386,23 +408,34 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
           </p>
         </div>
 
-        {!isAttendant ? (
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={openNewCategory}>
-              <Plus className="h-4 w-4" />
-              Nova Categoria
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={openNewProduct}
-              disabled={categories.length === 0}
-            >
-              <Plus className="h-4 w-4" />
-              Novo Produto
-            </Button>
-          </div>
-        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setQrModalOpen(true)}
+          >
+            <QrCode className="h-4 w-4" />
+            QR Code do Cardápio
+          </Button>
+          {!isAttendant ? (
+            <>
+              <Button type="button" variant="outline" size="sm" onClick={openNewCategory}>
+                <Plus className="h-4 w-4" />
+                Nova Categoria
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={openNewProduct}
+                disabled={categories.length === 0}
+              >
+                <Plus className="h-4 w-4" />
+                Novo Produto
+              </Button>
+            </>
+          ) : null}
+        </div>
       </div>
 
       {error ? (
@@ -840,6 +873,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                   const draft = newItemDrafts[group.id] ?? {
                     name: "",
                     price: "0",
+                    linkedProductId: "",
                   };
 
                   return (
@@ -868,74 +902,140 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                       </div>
 
                       <div className="divide-y divide-gray-100">
-                        {items.map((item) => (
-                          <div
-                            key={item.id}
-                            className="flex items-center justify-between py-1.5 text-xs"
-                          >
-                            <span
-                              className={
-                                item.available
-                                  ? "text-gray-800"
-                                  : "text-gray-400 line-through"
-                              }
+                        {items.map((item) => {
+                          const linkedProduct = item.linked_product_id
+                            ? products.find((p) => p.id === item.linked_product_id)
+                            : null;
+
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex flex-col gap-1.5 py-2 text-xs"
                             >
-                              {item.name} ({formatBRL(item.price)})
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => toggleAddonItemAvailable(item)}
-                                className="text-[11px] font-medium text-blue-600 cursor-pointer"
-                              >
-                                {item.available ? "Pausar" : "Ativar"}
-                              </button>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span
+                                    className={
+                                      item.available
+                                        ? "text-gray-800"
+                                        : "text-gray-400 line-through"
+                                    }
+                                  >
+                                    {item.name} ({formatBRL(item.price)})
+                                  </span>
+                                  {linkedProduct ? (
+                                    <span className="ml-1.5 inline-flex items-center rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
+                                      Vínculo: {linkedProduct.name}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleAddonItemAvailable(item)}
+                                    className="text-[11px] font-medium text-blue-600 cursor-pointer"
+                                  >
+                                    {item.available ? "Pausar" : "Ativar"}
+                                  </button>
+                                  {!isAttendant ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteAddonItem(item.id)}
+                                      className="text-rose-500 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </div>
                               {!isAttendant ? (
-                                <button
-                                  type="button"
-                                  onClick={() => deleteAddonItem(item.id)}
-                                  className="text-rose-500 cursor-pointer"
+                                <select
+                                  aria-label={`Vincular ${item.name} a produto do cardápio`}
+                                  value={item.linked_product_id ?? ""}
+                                  onChange={(e) =>
+                                    updateAddonItemLinkedProduct(
+                                      item.id,
+                                      e.target.value || null
+                                    )
+                                  }
+                                  className="h-7 w-full rounded border border-black/10 bg-gray-50 px-2 text-[11px] text-gray-600"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                  <option value="">
+                                    Sem vínculo com produto (pausa independente)
+                                  </option>
+                                  {products
+                                    .filter((p) => p.id !== addonProduct.id)
+                                    .map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        Vincular a: {p.name}
+                                      </option>
+                                    ))}
+                                </select>
                               ) : null}
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
-                      <div className="flex gap-1.5 pt-1">
-                        <Input
-                          placeholder="Nova opção"
-                          value={draft.name}
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex gap-1.5">
+                          <Input
+                            placeholder="Nova opção"
+                            value={draft.name}
+                            onChange={(e) =>
+                              setNewItemDrafts((prev) => ({
+                                ...prev,
+                                [group.id]: { ...draft, name: e.target.value },
+                              }))
+                            }
+                            className="min-h-[36px] text-xs"
+                          />
+                          <Input
+                            type="number"
+                            step="0.01"
+                            placeholder="R$"
+                            value={draft.price}
+                            onChange={(e) =>
+                              setNewItemDrafts((prev) => ({
+                                ...prev,
+                                [group.id]: { ...draft, price: e.target.value },
+                              }))
+                            }
+                            className="min-h-[36px] w-24 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => createAddonItem(group.id)}
+                          >
+                            +
+                          </Button>
+                        </div>
+                        <select
+                          aria-label="Vincular nova opção a produto do cardápio"
+                          value={draft.linkedProductId}
                           onChange={(e) =>
                             setNewItemDrafts((prev) => ({
                               ...prev,
-                              [group.id]: { ...draft, name: e.target.value },
+                              [group.id]: {
+                                ...draft,
+                                linkedProductId: e.target.value,
+                              },
                             }))
                           }
-                          className="min-h-[36px] text-xs"
-                        />
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="R$"
-                          value={draft.price}
-                          onChange={(e) =>
-                            setNewItemDrafts((prev) => ({
-                              ...prev,
-                              [group.id]: { ...draft, price: e.target.value },
-                            }))
-                          }
-                          className="min-h-[36px] w-24 text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => createAddonItem(group.id)}
+                          className="h-8 w-full rounded-md border border-black/15 bg-white px-2 text-[11px] text-gray-700"
                         >
-                          +
-                        </Button>
+                          <option value="">
+                            Vincular a produto do cardápio (opcional — pausa automática e estoque)
+                          </option>
+                          {products
+                            .filter((p) => p.id !== addonProduct.id)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                        </select>
                       </div>
                     </div>
                   );
@@ -944,6 +1044,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
           </div>
         ) : null}
       </BottomSheetModal>
+      <MenuQrModal open={qrModalOpen} onOpenChange={setQrModalOpen} />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   isStaffProfile,
   parseAttendantAvailabilityPatch,
 } from "@/lib/auth/admin-guard";
+import { generateQrMatrix, renderQrSvgString } from "@/lib/utils/qrcode";
 import type { Profile } from "@/types/database";
 
 let mockAuthUser: { id: string; email?: string } | null = null;
@@ -133,6 +134,7 @@ describe("ATTENDANT role guards and route rules", () => {
     expect(isAttendantAllowedAdminPath("/admin/caixa")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/cardapio")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/cupons")).toBe(true);
+    expect(isAttendantAllowedAdminPath("/garcom")).toBe(true);
     expect(isAttendantAllowedAdminPath("/admin/caixa/reg-123/cupom")).toBe(
       true
     );
@@ -342,7 +344,12 @@ describe("API handler enforcement for ATTENDANT vs ADMIN", () => {
       { params: Promise.resolve({ id: "item-1" }) }
     );
     expect(rejectAddonPrice.status).toBe(403);
-    expect(mockDbUpdates).toHaveLength(2);
+    expect(mockDbUpdates).toHaveLength(3);
+    expect(mockDbUpdates.map((u) => u.table)).toEqual([
+      "products",
+      "addon_items",
+      "addon_items",
+    ]);
   });
 
   it("allows ATTENDANT to create addon groups and addon items, but returns 403 on DELETE and admin-only routes", async () => {
@@ -494,5 +501,40 @@ describe("API handler enforcement for ATTENDANT vs ADMIN", () => {
 
     const { GET: getTeam } = await import("@/app/api/admin/team/route");
     expect((await getTeam()).status).toBe(403);
+  });
+
+  it("enforces requireStaffApi() on POST /api/admin/orders/[id]/items (blocks COURIER 403) and generates valid QR Code matrices", async () => {
+    mockProfile = {
+      id: "00000000-0000-4000-8000-000000000888",
+      full_name: "Motoboy Teste",
+      phone: "82999990001",
+      role: "COURIER",
+      active: true,
+    };
+
+    const { POST: appendItemsRoute } = await import(
+      "@/app/api/admin/orders/[id]/items/route"
+    );
+    const courierRes = await appendItemsRoute(
+      new Request("http://localhost:3000/api/admin/orders/ord-1/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: [] }),
+      }),
+      { params: Promise.resolve({ id: "ord-1" }) }
+    );
+    expect(courierRes.status).toBe(403);
+
+    const qrMatrix = generateQrMatrix("https://delis.com.br/cardapio");
+    expect(qrMatrix.length).toBeGreaterThanOrEqual(21);
+    expect(qrMatrix[0].length).toBe(qrMatrix.length);
+    // Top-left 7x7 finder pattern outer ring is dark, inner 5x5 border has light modules
+    expect(qrMatrix[0][0]).toBe(true);
+    expect(qrMatrix[1][1]).toBe(false);
+    expect(qrMatrix[3][3]).toBe(true);
+
+    const svg = renderQrSvgString("https://delis.com.br/cardapio");
+    expect(svg.startsWith("<svg ")).toBe(true);
+    expect(svg.includes("</svg>")).toBe(true);
   });
 });

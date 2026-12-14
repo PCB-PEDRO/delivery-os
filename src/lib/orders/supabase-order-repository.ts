@@ -1,9 +1,14 @@
 import type { CustomerUpsertInput } from "@/lib/domain/customers";
+import {
+  applyLinkedProductAvailability,
+  type OrderItemForInventory,
+} from "@/lib/domain/inventory";
 import { mockStoreSettings } from "@/lib/mock-data";
+import { safeDeductInventoryForOrderItems } from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
-import { createAdminClient } from "@/lib/supabase/admin";
 import type { OrderRepository, PersistOrderInput } from "@/lib/orders/types";
+import { createAdminClient } from "@/lib/supabase/admin";
 import type {
   AddonGroup,
   AddonItem,
@@ -11,6 +16,7 @@ import type {
   Neighborhood,
   Product,
   ProductWithAddons,
+  SelectedAddon,
   StoreSettings,
 } from "@/types/database";
 
@@ -100,7 +106,30 @@ export class SupabaseOrderRepository implements OrderRepository {
       items = (itemsData ?? []).map((item) => ({
         ...item,
         price: Number(item.price),
+        linked_product_id: item.linked_product_id
+          ? String(item.linked_product_id)
+          : null,
       }));
+
+      const linkedIds = Array.from(
+        new Set(
+          items
+            .map((it) => it.linked_product_id)
+            .filter((lid): lid is string => Boolean(lid))
+        )
+      );
+      if (linkedIds.length > 0) {
+        const { data: linkedProds } = await this.client
+          .from("products")
+          .select("id, available")
+          .in("id", linkedIds);
+        if (linkedProds) {
+          const availMap = new Map(
+            linkedProds.map((lp) => [String(lp.id), Boolean(lp.available)])
+          );
+          items = applyLinkedProductAvailability(items, availMap);
+        }
+      }
     }
 
     return products.map((product) => ({
@@ -161,9 +190,11 @@ export class SupabaseOrderRepository implements OrderRepository {
     };
   }
 
-  async insertOrder(
-    input: PersistOrderInput
-  ): Promise<{ orderId: string; displayNumber: number }> {
+  async insertOrder(input: PersistOrderInput): Promise<{
+    orderId: string;
+    displayNumber: number;
+    insertedItems: OrderItemForInventory[];
+  }> {
     const insertPayload: Record<string, unknown> = {
       origin: "OWN_MENU",
       status: "PENDING",
@@ -196,8 +227,9 @@ export class SupabaseOrderRepository implements OrderRepository {
       throw orderError ?? new Error("Erro ao criar pedido no banco.");
     }
 
-    const orderItemsRows = input.items.map((item) => ({
+    const withProductIdRows = input.items.map((item) => ({
       order_id: orderData.id,
+      product_id: item.product_id ?? null,
       product_name: item.product_name,
       quantity: item.quantity,
       unit_price: item.unit_price,
@@ -205,19 +237,56 @@ export class SupabaseOrderRepository implements OrderRepository {
       notes: item.notes,
     }));
 
-    const { error: itemsError } = await this.client
+    let itemsRes = await this.client
       .from("order_items")
-      .insert(orderItemsRows);
+      .insert(withProductIdRows)
+      .select("id, product_name, quantity, addons_json");
 
-    if (itemsError) {
-      await this.client.from("orders").delete().eq("id", orderData.id);
-      throw itemsError;
+    if (itemsRes.error && itemsRes.error.code === "42703") {
+      // Fallback before migration 0009 adds order_items.product_id
+      const legacyRows = input.items.map((item) => ({
+        order_id: orderData.id,
+        product_name: item.product_name,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        addons_json: item.addons_json,
+        notes: item.notes,
+      }));
+      itemsRes = await this.client
+        .from("order_items")
+        .insert(legacyRows)
+        .select("id, product_name, quantity, addons_json");
     }
+
+    if (itemsRes.error) {
+      await this.client.from("orders").delete().eq("id", orderData.id);
+      throw itemsRes.error;
+    }
+
+    const insertedItems: OrderItemForInventory[] = (itemsRes.data ?? []).map(
+      (row, idx) => ({
+        id: String(row.id),
+        product_id: input.items[idx]?.product_id ?? null,
+        product_name: String(row.product_name),
+        quantity: Number(row.quantity),
+        addons_json: Array.isArray(row.addons_json)
+          ? (row.addons_json as SelectedAddon[])
+          : [],
+      })
+    );
 
     return {
       orderId: String(orderData.id),
       displayNumber: Number(orderData.display_number),
+      insertedItems,
     };
+  }
+
+  async deductInventory(input: {
+    orderId: string;
+    items: OrderItemForInventory[];
+  }): Promise<void> {
+    await safeDeductInventoryForOrderItems(input);
   }
 
   async incrementCouponUses(couponId: string): Promise<void> {

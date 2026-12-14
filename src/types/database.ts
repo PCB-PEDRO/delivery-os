@@ -134,6 +134,7 @@ export interface AddonItem {
   name: string;
   price: number;
   available: boolean;
+  linked_product_id?: string | null;
 }
 
 export type OrderOrigin = "OWN_MENU" | "IFOOD" | "COUNTER";
@@ -144,6 +145,7 @@ export type OrderPaymentStatus = "PAID" | "PENDING" | "PAY_LATER";
 export type OrderStatus =
   | "PENDING"
   | "PREPARING"
+  | "READY"
   | "DISPATCHED"
   | "CONCLUDED"
   | "CANCELLED";
@@ -181,6 +183,7 @@ export interface Order {
   courier_id: string | null;
   courier_fee: number | null;
   cash_register_id?: string | null;
+  created_by?: string | null;
   created_at: string;
   delivered_at: string | null;
 }
@@ -188,11 +191,60 @@ export interface Order {
 export interface OrderItem {
   id: string;
   order_id: string;
+  product_id?: string | null;
   product_name: string;
   quantity: number;
   unit_price: number;
   addons_json: SelectedAddon[];
   notes: string | null;
+  added_at?: string;
+}
+
+export type InventoryUnitType = "UNIT" | "WEIGHT_PORTION";
+export type InventoryMovementType =
+  | "RESTOCK"
+  | "SALE"
+  | "CANCEL_RESTORE"
+  | "ADJUSTMENT"
+  | "WASTE";
+export type InventoryStatus = "OUT_OF_STOCK" | "LOW" | "OK";
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  unit_type: InventoryUnitType;
+  current_quantity: number;
+  portion_weight_grams: number | null;
+  min_quantity: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InventoryMovement {
+  id: string;
+  inventory_item_id: string;
+  type: InventoryMovementType;
+  quantity_delta: number;
+  order_id: string | null;
+  order_item_id: string | null;
+  reason: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface ProductInventoryRecipe {
+  id: string;
+  product_id: string;
+  inventory_item_id: string;
+  quantity_consumed: number;
+}
+
+export interface AddonInventoryRecipe {
+  id: string;
+  addon_item_id: string;
+  inventory_item_id: string;
+  quantity_consumed: number;
 }
 
 export interface CourierLocation {
