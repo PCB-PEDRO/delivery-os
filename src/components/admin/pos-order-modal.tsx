@@ -47,6 +47,7 @@ interface PosOrderModalProps {
   onOpenChange: (open: boolean) => void;
   isCashRegisterOpen?: boolean;
   onOrderCreated: () => Promise<void> | void;
+  onOrderPrinted?: (orderId: string) => void;
 }
 
 interface PosCartLine {
@@ -59,13 +60,14 @@ interface PosCartLine {
   notes: string;
 }
 
-type PosDeliveryMode = "COUNTER" | "TABLE" | "PICKUP" | "DELIVERY";
+type PosDeliveryMode = "COUNTER" | "PICKUP" | "DELIVERY";
 
 export function PosOrderModal({
   open,
   onOpenChange,
   isCashRegisterOpen = true,
   onOrderCreated,
+  onOrderPrinted,
 }: PosOrderModalProps) {
   const [loadingCatalog, setLoadingCatalog] = React.useState(false);
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
@@ -88,7 +90,6 @@ export function PosOrderModal({
   // Order metadata & payment state
   const [deliveryType, setDeliveryType] =
     React.useState<PosDeliveryMode>("COUNTER");
-  const [tableNumber, setTableNumber] = React.useState("");
   const [customerName, setCustomerName] = React.useState("");
   const [customerPhone, setCustomerPhone] = React.useState("");
   const [neighborhoodId, setNeighborhoodId] = React.useState("");
@@ -277,7 +278,6 @@ export function PosOrderModal({
     setCart([]);
     setAddonModalProduct(null);
     setDeliveryType("COUNTER");
-    setTableNumber("");
     setCustomerName("");
     setCustomerPhone("");
     setCustomerQuery("");
@@ -470,8 +470,7 @@ export function PosOrderModal({
     ? validateAddonSelections(addonModalProduct.addon_groups, addonSelections)
     : null;
 
-  const canUseOpenTab =
-    deliveryType === "TABLE" || deliveryType === "COUNTER";
+  const canUseOpenTab = deliveryType === "COUNTER";
   const effectivePayLater = canUseOpenTab && payLater;
 
   React.useEffect(() => {
@@ -498,11 +497,6 @@ export function PosOrderModal({
       return;
     }
 
-    if (deliveryType === "TABLE" && !tableNumber.trim()) {
-      setError("Informe o número da mesa.");
-      return;
-    }
-
     setSubmitting(true);
     setError(null);
 
@@ -520,7 +514,6 @@ export function PosOrderModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           deliveryType,
-          tableNumber: deliveryType === "TABLE" ? tableNumber.trim() : undefined,
           customerName: customerName.trim() || undefined,
           customerPhone: customerPhone.trim() || undefined,
           neighborhoodId:
@@ -560,15 +553,15 @@ export function PosOrderModal({
         return;
       }
 
-      await onOrderCreated();
-
       if (printAfter) {
+        onOrderPrinted?.(body.orderId);
         window.open(
           buildReceiptUrl(body.orderId, "kitchen", true),
           "_blank",
           "width=420,height=680"
         );
       }
+      await onOrderCreated();
 
       resetForm();
       onOpenChange(false);
@@ -690,11 +683,18 @@ export function PosOrderModal({
                             <p className="line-clamp-2 text-xs font-semibold text-gray-900">
                               {product.name}
                             </p>
-                            {hasAddons ? (
-                              <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-                                + Adicionais
-                              </span>
-                            ) : null}
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {hasAddons ? (
+                                <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                                  + Adicionais
+                                </span>
+                              ) : null}
+                              {product.in_stock === false ? (
+                                <span className="inline-block rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                                  Esgotado (0)
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
                           <div className="mt-2.5 flex items-center justify-between">
                             <span className="text-sm font-bold text-zinc-900">
@@ -792,7 +792,12 @@ export function PosOrderModal({
                                         <Check className="h-3 w-3" />
                                       ) : null}
                                     </span>
-                                    {item.name}
+                                    <span>{item.name}</span>
+                                    {item.in_stock === false ? (
+                                      <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                                        Esgotado (0)
+                                      </span>
+                                    ) : null}
                                   </span>
                                   <span>
                                     {item.price > 0
@@ -944,11 +949,10 @@ export function PosOrderModal({
                   <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-gray-700">
                     Modalidade
                   </label>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
                         { id: "COUNTER", label: "Balcão" },
-                        { id: "TABLE", label: "Mesa" },
                         { id: "PICKUP", label: "Retirada" },
                         { id: "DELIVERY", label: "Delivery" },
                       ] as const
@@ -967,20 +971,6 @@ export function PosOrderModal({
                       </button>
                     ))}
                   </div>
-
-                  {deliveryType === "TABLE" ? (
-                    <div className="mt-2.5">
-                      <label className="mb-1 block text-xs font-medium text-gray-700">
-                        Número / Identificação da Mesa *
-                      </label>
-                      <Input
-                        value={tableNumber}
-                        onChange={(e) => setTableNumber(e.target.value)}
-                        placeholder="Ex: 04, Varanda 2"
-                        className="h-9 text-xs"
-                      />
-                    </div>
-                  ) : null}
 
                   {deliveryType === "DELIVERY" ? (
                     <div className="mt-2.5 space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-2.5">
@@ -1187,7 +1177,7 @@ export function PosOrderModal({
                     </button>
                   ) : (
                     <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-[11px] text-gray-500">
-                      Comanda Aberta disponível apenas para consumo no local (Mesa ou Balcão).
+                      Comanda Aberta disponível apenas para consumo no local (Balcão).
                     </p>
                   )}
 

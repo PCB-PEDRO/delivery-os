@@ -1524,6 +1524,27 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                                       Vínculo: {linkedProduct.name}
                                     </span>
                                   ) : null}
+                                  {!isAttendant ? (
+                                    item.in_stock === false ? (
+                                      <span className="ml-1.5 inline-flex items-center rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                                        Esgotado — oculto no menu
+                                        {item.stock_source_label
+                                          ? ` (${item.stock_source_label})`
+                                          : ""}
+                                      </span>
+                                    ) : item.has_stock_tracking ? (
+                                      <span className="ml-1.5 inline-flex items-center rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                        Estoque: {item.available_units ?? 0} un
+                                        {item.stock_source_label
+                                          ? ` (${item.stock_source_label})`
+                                          : ""}
+                                      </span>
+                                    ) : (
+                                      <span className="ml-1.5 inline-flex items-center rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-500">
+                                        Sem vínculo de estoque
+                                      </span>
+                                    )
+                                  ) : null}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2">
                                   <button

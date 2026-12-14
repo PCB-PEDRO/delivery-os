@@ -1,10 +1,12 @@
 import { z } from "zod";
 import type {
+  AddonGroup,
   AddonInventoryRecipe,
   AddonItem,
   InventoryItem,
   InventoryStatus,
   InventoryUnitType,
+  Product,
   ProductInventoryRecipe,
   SelectedAddon,
 } from "@/types/database";
@@ -354,4 +356,408 @@ export function resolveOrderInventoryDeductions(params: {
   }
 
   return Array.from(aggregated.values());
+}
+
+export interface StockEvaluation {
+  inStock: boolean;
+  hasStockTracking: boolean;
+  availableUnits: number | null;
+  isVisibleToCustomer: boolean;
+  stockSourceLabel: string | null;
+  unavailableReason: "PAUSED" | "OUT_OF_STOCK" | "REQUIRED_GROUP_EMPTY" | null;
+}
+
+type RecipeLine = {
+  inventory_item_id: string;
+  quantity_consumed: number;
+};
+
+type InventoryStockSnapshot = Pick<
+  InventoryItem,
+  "id" | "name" | "unit_type" | "current_quantity" | "portion_weight_grams" | "active"
+>;
+
+function evaluateRecipeStock(
+  recipes: RecipeLine[],
+  invMap: Map<string, InventoryStockSnapshot>
+): {
+  inStock: boolean;
+  hasStockTracking: boolean;
+  availableUnits: number | null;
+} {
+  let hasStockTracking = false;
+  let inStock = true;
+  let minAvailableUnits: number | null = null;
+
+  for (const r of recipes) {
+    const inv = invMap.get(r.inventory_item_id);
+    if (!inv || !inv.active) continue;
+
+    const requiredBase = calculateConsumptionInBaseUnit({
+      unitType: inv.unit_type,
+      portionWeightGrams: inv.portion_weight_grams,
+      quantityConsumed: Number(r.quantity_consumed),
+      orderItemQuantity: 1,
+    });
+    if (requiredBase <= 0) continue;
+
+    hasStockTracking = true;
+    const currentQty = Math.max(0, Number(inv.current_quantity ?? 0));
+    const units = Math.floor(currentQty / requiredBase);
+    minAvailableUnits =
+      minAvailableUnits === null ? units : Math.min(minAvailableUnits, units);
+
+    if (currentQty < requiredBase) {
+      inStock = false;
+    }
+  }
+
+  return {
+    inStock,
+    hasStockTracking,
+    availableUnits: minAvailableUnits,
+  };
+}
+
+export function evaluateMenuStockAvailability(params: {
+  products: Pick<Product, "id" | "name" | "available">[];
+  addonGroups: Pick<AddonGroup, "id" | "product_id" | "min_select">[];
+  addonItems: Pick<AddonItem, "id" | "group_id" | "name" | "available" | "linked_product_id">[];
+  productRecipes: Pick<ProductInventoryRecipe, "product_id" | "inventory_item_id" | "quantity_consumed">[];
+  addonRecipes: Pick<AddonInventoryRecipe, "addon_item_id" | "inventory_item_id" | "quantity_consumed">[];
+  inventoryItems: InventoryStockSnapshot[];
+}): {
+  productAvailability: Map<string, StockEvaluation>;
+  addonAvailability: Map<string, StockEvaluation>;
+} {
+  const invMap = new Map(params.inventoryItems.map((i) => [i.id, i]));
+  const prodMap = new Map(params.products.map((p) => [p.id, p]));
+
+  const prodRecipesByProd = new Map<string, RecipeLine[]>();
+  for (const r of params.productRecipes) {
+    const list = prodRecipesByProd.get(r.product_id) ?? [];
+    list.push({
+      inventory_item_id: r.inventory_item_id,
+      quantity_consumed: Number(r.quantity_consumed),
+    });
+    prodRecipesByProd.set(r.product_id, list);
+  }
+
+  const addonRecipesByAddon = new Map<string, RecipeLine[]>();
+  for (const r of params.addonRecipes) {
+    const list = addonRecipesByAddon.get(r.addon_item_id) ?? [];
+    list.push({
+      inventory_item_id: r.inventory_item_id,
+      quantity_consumed: Number(r.quantity_consumed),
+    });
+    addonRecipesByAddon.set(r.addon_item_id, list);
+  }
+
+  const addonAvailability = new Map<string, StockEvaluation>();
+
+  for (const addon of params.addonItems) {
+    const ownRecipes = addonRecipesByAddon.get(addon.id) ?? [];
+    let stockEval: {
+      inStock: boolean;
+      hasStockTracking: boolean;
+      availableUnits: number | null;
+    };
+    let linkedProductAvailable = true;
+    let stockSourceLabel: string | null = null;
+
+    if (ownRecipes.length > 0) {
+      stockEval = evaluateRecipeStock(ownRecipes, invMap);
+      if (addon.linked_product_id) {
+        const linked = prodMap.get(addon.linked_product_id);
+        linkedProductAvailable = linked ? Boolean(linked.available) : false;
+        if (linked) {
+          stockSourceLabel = `via ${linked.name}`;
+        }
+      }
+    } else if (addon.linked_product_id) {
+      const linked = prodMap.get(addon.linked_product_id);
+      linkedProductAvailable = linked ? Boolean(linked.available) : false;
+      const linkedRecipes = prodRecipesByProd.get(addon.linked_product_id) ?? [];
+      stockEval = evaluateRecipeStock(linkedRecipes, invMap);
+      if (linked) {
+        stockSourceLabel = `via ${linked.name}`;
+      }
+    } else {
+      stockEval = {
+        inStock: true,
+        hasStockTracking: false,
+        availableUnits: null,
+      };
+    }
+
+    const isPaused = !addon.available || !linkedProductAvailable;
+    const isVisibleToCustomer = !isPaused && stockEval.inStock;
+
+    addonAvailability.set(addon.id, {
+      inStock: stockEval.inStock,
+      hasStockTracking: stockEval.hasStockTracking,
+      availableUnits: stockEval.availableUnits,
+      isVisibleToCustomer,
+      stockSourceLabel,
+      unavailableReason: isPaused
+        ? "PAUSED"
+        : !stockEval.inStock
+          ? "OUT_OF_STOCK"
+          : null,
+    });
+  }
+
+  const groupsByProduct = new Map<
+    string,
+    Pick<AddonGroup, "id" | "product_id" | "min_select">[]
+  >();
+  for (const grp of params.addonGroups) {
+    const list = groupsByProduct.get(grp.product_id) ?? [];
+    list.push(grp);
+    groupsByProduct.set(grp.product_id, list);
+  }
+
+  const addonsByGroup = new Map<string, string[]>();
+  for (const addon of params.addonItems) {
+    const list = addonsByGroup.get(addon.group_id) ?? [];
+    list.push(addon.id);
+    addonsByGroup.set(addon.group_id, list);
+  }
+
+  const productAvailability = new Map<string, StockEvaluation>();
+
+  for (const prod of params.products) {
+    const recipes = prodRecipesByProd.get(prod.id) ?? [];
+    const baseEval = evaluateRecipeStock(recipes, invMap);
+
+    let requiredGroupEmpty = false;
+    const groups = groupsByProduct.get(prod.id) ?? [];
+    for (const grp of groups) {
+      if (Number(grp.min_select) > 0) {
+        const groupAddonIds = addonsByGroup.get(grp.id) ?? [];
+        const visibleOptionsCount = groupAddonIds.filter(
+          (id) => addonAvailability.get(id)?.isVisibleToCustomer === true
+        ).length;
+        if (visibleOptionsCount === 0) {
+          requiredGroupEmpty = true;
+          break;
+        }
+      }
+    }
+
+    const inStock = baseEval.inStock && !requiredGroupEmpty;
+    const isPaused = !prod.available;
+    const isVisibleToCustomer = !isPaused && inStock;
+
+    productAvailability.set(prod.id, {
+      inStock,
+      hasStockTracking: baseEval.hasStockTracking,
+      availableUnits: inStock ? baseEval.availableUnits : 0,
+      isVisibleToCustomer,
+      stockSourceLabel: null,
+      unavailableReason: isPaused
+        ? "PAUSED"
+        : !baseEval.inStock
+          ? "OUT_OF_STOCK"
+          : requiredGroupEmpty
+            ? "REQUIRED_GROUP_EMPTY"
+            : null,
+    });
+  }
+
+  return { productAvailability, addonAvailability };
+}
+
+export interface CartInventoryCheckItem {
+  product_id: string;
+  product_name?: string;
+  quantity: number;
+  selected_addons?: Array<{
+    item_id: string;
+    item_name?: string;
+    quantity?: number;
+  }>;
+}
+
+export interface CartInventoryShortage {
+  inventory_item_id: string;
+  inventory_name: string;
+  item_label: string;
+  required_quantity: number;
+  available_quantity: number;
+}
+
+export function validateCartInventoryAvailability(params: {
+  cartItems: CartInventoryCheckItem[];
+  products: Pick<Product, "id" | "name" | "available">[];
+  addonItems: Pick<AddonItem, "id" | "name" | "available" | "linked_product_id">[];
+  productRecipes: Pick<ProductInventoryRecipe, "product_id" | "inventory_item_id" | "quantity_consumed">[];
+  addonRecipes: Pick<AddonInventoryRecipe, "addon_item_id" | "inventory_item_id" | "quantity_consumed">[];
+  inventoryItems: InventoryStockSnapshot[];
+}): {
+  ok: boolean;
+  shortages: CartInventoryShortage[];
+  message: string | null;
+} {
+  const invMap = new Map(params.inventoryItems.map((i) => [i.id, i]));
+  const prodMap = new Map(params.products.map((p) => [p.id, p]));
+  const addonMap = new Map(params.addonItems.map((a) => [a.id, a]));
+
+  const prodRecipesByProd = new Map<string, RecipeLine[]>();
+  for (const r of params.productRecipes) {
+    const list = prodRecipesByProd.get(r.product_id) ?? [];
+    list.push({
+      inventory_item_id: r.inventory_item_id,
+      quantity_consumed: Number(r.quantity_consumed),
+    });
+    prodRecipesByProd.set(r.product_id, list);
+  }
+
+  const addonRecipesByAddon = new Map<string, RecipeLine[]>();
+  for (const r of params.addonRecipes) {
+    const list = addonRecipesByAddon.get(r.addon_item_id) ?? [];
+    list.push({
+      inventory_item_id: r.inventory_item_id,
+      quantity_consumed: Number(r.quantity_consumed),
+    });
+    addonRecipesByAddon.set(r.addon_item_id, list);
+  }
+
+  const requiredMap = new Map<
+    string,
+    { requiredBase: number; minUnitBase: number; label: string }
+  >();
+
+  const accumulateRecipes = (
+    recipes: RecipeLine[],
+    multiplier: number,
+    itemLabel: string
+  ) => {
+    for (const r of recipes) {
+      const inv = invMap.get(r.inventory_item_id);
+      if (!inv || !inv.active) continue;
+
+      const unitBase = calculateConsumptionInBaseUnit({
+        unitType: inv.unit_type,
+        portionWeightGrams: inv.portion_weight_grams,
+        quantityConsumed: Number(r.quantity_consumed),
+        orderItemQuantity: 1,
+      });
+      const totalAdd = calculateConsumptionInBaseUnit({
+        unitType: inv.unit_type,
+        portionWeightGrams: inv.portion_weight_grams,
+        quantityConsumed: Number(r.quantity_consumed),
+        orderItemQuantity: multiplier,
+      });
+      if (totalAdd <= 0) continue;
+
+      const current = requiredMap.get(inv.id);
+      if (current) {
+        current.requiredBase = roundQuantity(current.requiredBase + totalAdd);
+        current.minUnitBase = Math.max(current.minUnitBase, unitBase);
+      } else {
+        requiredMap.set(inv.id, {
+          requiredBase: totalAdd,
+          minUnitBase: unitBase,
+          label: itemLabel,
+        });
+      }
+    }
+  };
+
+  for (const cartItem of params.cartItems) {
+    const prod = prodMap.get(cartItem.product_id);
+    const prodLabel = prod?.name ?? cartItem.product_name ?? "Produto";
+    if (prod && !prod.available) {
+      return {
+        ok: false,
+        shortages: [],
+        message: `O item '${prodLabel}' está esgotado ou pausado no momento.`,
+      };
+    }
+
+    accumulateRecipes(
+      prodRecipesByProd.get(cartItem.product_id) ?? [],
+      cartItem.quantity,
+      prodLabel
+    );
+
+    for (const addonSel of cartItem.selected_addons ?? []) {
+      const addon = addonMap.get(addonSel.item_id);
+      const addonLabel = addonSel.item_name ?? addon?.name ?? "Adicional";
+      if (addon && !addon.available) {
+        return {
+          ok: false,
+          shortages: [],
+          message: `O item '${addonLabel}' está esgotado no momento.`,
+        };
+      }
+
+      const addonQty = Math.max(1, Number(addonSel.quantity ?? 1)) * cartItem.quantity;
+      const ownRecipes = addonRecipesByAddon.get(addonSel.item_id) ?? [];
+
+      if (ownRecipes.length > 0) {
+        if (addon?.linked_product_id) {
+          const linked = prodMap.get(addon.linked_product_id);
+          if (linked && !linked.available) {
+            return {
+              ok: false,
+              shortages: [],
+              message: `O item '${addonLabel}' está esgotado no momento.`,
+            };
+          }
+        }
+        accumulateRecipes(ownRecipes, addonQty, addonLabel);
+      } else if (addon?.linked_product_id) {
+        const linked = prodMap.get(addon.linked_product_id);
+        if (!linked || !linked.available) {
+          return {
+            ok: false,
+            shortages: [],
+            message: `O item '${addonLabel}' está esgotado no momento.`,
+          };
+        }
+        accumulateRecipes(
+          prodRecipesByProd.get(addon.linked_product_id) ?? [],
+          addonQty,
+          addonLabel
+        );
+      }
+    }
+  }
+
+  const shortages: CartInventoryShortage[] = [];
+
+  for (const [invId, usage] of requiredMap.entries()) {
+    const inv = invMap.get(invId);
+    if (!inv || !inv.active) continue;
+    const currentQty = Math.max(0, Number(inv.current_quantity ?? 0));
+    if (currentQty < usage.requiredBase) {
+      shortages.push({
+        inventory_item_id: invId,
+        inventory_name: inv.name,
+        item_label: usage.label,
+        required_quantity: usage.requiredBase,
+        available_quantity: currentQty,
+      });
+    }
+  }
+
+  if (shortages.length === 0) {
+    return { ok: true, shortages: [], message: null };
+  }
+
+  const first = shortages[0]!;
+  const usageInfo = requiredMap.get(first.inventory_item_id)!;
+  const message =
+    first.available_quantity <= 0 ||
+    first.available_quantity < usageInfo.minUnitBase
+      ? `O item '${first.item_label}' está esgotado no momento.`
+      : `Estoque insuficiente para '${first.item_label}'. Reduza a quantidade para continuar.`;
+
+  return {
+    ok: false,
+    shortages,
+    message,
+  };
 }

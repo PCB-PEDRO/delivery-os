@@ -1,6 +1,8 @@
 import type { CustomerUpsertInput } from "@/lib/domain/customers";
 import {
   applyLinkedProductAvailability,
+  validateCartInventoryAvailability,
+  type CartInventoryCheckItem,
   type OrderItemForInventory,
 } from "@/lib/domain/inventory";
 import { mockStoreSettings } from "@/lib/mock-data";
@@ -11,10 +13,13 @@ import type { OrderRepository, PersistOrderInput } from "@/lib/orders/types";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type {
   AddonGroup,
+  AddonInventoryRecipe,
   AddonItem,
   Coupon,
+  InventoryItem,
   Neighborhood,
   Product,
+  ProductInventoryRecipe,
   ProductWithAddons,
   SelectedAddon,
   StoreSettings,
@@ -287,6 +292,83 @@ export class SupabaseOrderRepository implements OrderRepository {
     items: OrderItemForInventory[];
   }): Promise<void> {
     await safeDeductInventoryForOrderItems(input);
+  }
+
+  async validateCartInventory(
+    cartItems: CartInventoryCheckItem[]
+  ): Promise<{ ok: boolean; message?: string }> {
+    if (cartItems.length === 0) return { ok: true };
+
+    const [prodRes, addonRes, prodRecRes, addonRecRes, invRes] =
+      await Promise.all([
+        this.client.from("products").select("id, name, available"),
+        this.client
+          .from("addon_items")
+          .select("id, name, available, linked_product_id"),
+        this.client
+          .from("product_inventory_recipes")
+          .select("product_id, inventory_item_id, quantity_consumed"),
+        this.client
+          .from("addon_inventory_recipes")
+          .select("addon_item_id, inventory_item_id, quantity_consumed"),
+        this.client.from("inventory_items").select("*"),
+      ]);
+
+    const firstError =
+      prodRes.error ??
+      addonRes.error ??
+      prodRecRes.error ??
+      addonRecRes.error ??
+      invRes.error;
+
+    if (firstError) {
+      if (isMissingTableError(firstError)) {
+        return { ok: true };
+      }
+      throw firstError;
+    }
+
+    const result = validateCartInventoryAvailability({
+      cartItems,
+      products: (prodRes.data ?? []) as Pick<
+        Product,
+        "id" | "name" | "available"
+      >[],
+      addonItems: (addonRes.data ?? []).map((a) => ({
+        ...(a as Pick<
+          AddonItem,
+          "id" | "name" | "available" | "linked_product_id"
+        >),
+        linked_product_id: a.linked_product_id
+          ? String(a.linked_product_id)
+          : null,
+      })),
+      productRecipes: (prodRecRes.data ?? []).map((r) => ({
+        ...(r as ProductInventoryRecipe),
+        quantity_consumed: Number(r.quantity_consumed),
+      })),
+      addonRecipes: (addonRecRes.data ?? []).map((r) => ({
+        ...(r as AddonInventoryRecipe),
+        quantity_consumed: Number(r.quantity_consumed),
+      })),
+      inventoryItems: (invRes.data ?? []).map((inv) => ({
+        id: String(inv.id),
+        name: String(inv.name),
+        unit_type: inv.unit_type as InventoryItem["unit_type"],
+        current_quantity: Number(inv.current_quantity ?? 0),
+        portion_weight_grams:
+          inv.portion_weight_grams !== null &&
+          inv.portion_weight_grams !== undefined
+            ? Number(inv.portion_weight_grams)
+            : null,
+        active: Boolean(inv.active),
+      })),
+    });
+
+    return {
+      ok: result.ok,
+      message: result.message ?? undefined,
+    };
   }
 
   async incrementCouponUses(couponId: string): Promise<void> {

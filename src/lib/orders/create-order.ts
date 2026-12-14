@@ -378,6 +378,26 @@ export async function createOrderServerSide(
       ? roundCurrency(selectedNeighborhood.courier_fee)
       : 0;
 
+  if (repo.validateCartInventory) {
+    const stockCheck = await repo.validateCartInventory(
+      summaryCartItems.map((it) => ({
+        product_id: it.product_id,
+        product_name: it.product_name,
+        quantity: it.quantity,
+        selected_addons: it.selected_addons,
+      }))
+    );
+    if (!stockCheck.ok) {
+      return {
+        ok: false,
+        status: 409,
+        error:
+          stockCheck.message ??
+          "Um ou mais itens do carrinho estão esgotados no momento.",
+      };
+    }
+  }
+
   const { orderId, displayNumber, insertedItems } = await repo.insertOrder({
     customer_name: payload.customerName,
     customer_phone: sanitizePhoneDigits(payload.customerPhone),

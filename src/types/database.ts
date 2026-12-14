@@ -117,6 +117,9 @@ export interface Product {
   allow_fractional: boolean;
   fractional_pricing_rule: FractionalPricingRule | null;
   available: boolean;
+  in_stock?: boolean;
+  has_stock_tracking?: boolean;
+  available_units?: number | null;
 }
 
 export interface AddonGroup {
@@ -135,6 +138,10 @@ export interface AddonItem {
   price: number;
   available: boolean;
   linked_product_id?: string | null;
+  in_stock?: boolean;
+  has_stock_tracking?: boolean;
+  available_units?: number | null;
+  stock_source_label?: string | null;
 }
 
 export type OrderOrigin = "OWN_MENU" | "IFOOD" | "COUNTER";

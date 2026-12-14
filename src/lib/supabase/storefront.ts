@@ -1,5 +1,8 @@
 import { cache } from "react";
-import { applyLinkedProductAvailability } from "@/lib/domain/inventory";
+import {
+  applyLinkedProductAvailability,
+  evaluateMenuStockAvailability,
+} from "@/lib/domain/inventory";
 import {
   getProductsWithAddons,
   mockCategories,
@@ -7,16 +10,21 @@ import {
   mockNeighborhoods,
   mockStoreSettings,
 } from "@/lib/mock-data";
+import { isMissingTableError } from "@/lib/orders/supabase-order-repository";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { hasAdminSupabaseEnv, hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type {
   AddonGroup,
+  AddonInventoryRecipe,
   AddonItem,
   Category,
   Coupon,
+  InventoryItem,
   Neighborhood,
   Product,
+  ProductInventoryRecipe,
   ProductWithAddons,
   StoreSettings,
 } from "@/types/database";
@@ -153,11 +161,9 @@ export const getStorefrontData = cache(
         })
       );
 
+      const rawProducts = (productsRes.data ?? []) as Product[];
       const availableProductMap = new Map(
-        ((productsRes.data ?? []) as Product[]).map((p) => [
-          p.id,
-          Boolean(p.available),
-        ])
+        rawProducts.map((p) => [p.id, Boolean(p.available)])
       );
 
       const rawAddonItems: AddonItem[] = (addonItemsRes.data ?? []).map(
@@ -170,24 +176,98 @@ export const getStorefrontData = cache(
         })
       );
 
-      const addonItems: AddonItem[] = applyLinkedProductAvailability(
+      let visibleAddonItems: AddonItem[] = applyLinkedProductAvailability(
         rawAddonItems,
         availableProductMap
       ).filter(
         (item) =>
-          !item.linked_product_id ||
-          availableProductMap.get(item.linked_product_id) === true
+          item.available &&
+          (!item.linked_product_id ||
+            availableProductMap.get(item.linked_product_id) === true)
       );
 
-      const products: ProductWithAddons[] = (
-        (productsRes.data ?? []) as Product[]
-      ).map((prod) => {
+      let visibleProductsBase: Product[] = rawProducts;
+
+      if (hasAdminSupabaseEnv()) {
+        try {
+          const admin = createAdminClient();
+          const [allProdsRes, invRes, prodRecRes, addonRecRes] =
+            await Promise.all([
+              admin.from("products").select("id, name, available"),
+              admin.from("inventory_items").select("*"),
+              admin
+                .from("product_inventory_recipes")
+                .select("product_id, inventory_item_id, quantity_consumed"),
+              admin
+                .from("addon_inventory_recipes")
+                .select("addon_item_id, inventory_item_id, quantity_consumed"),
+            ]);
+
+          const missingStockTable =
+            isMissingTableError(invRes.error) ||
+            isMissingTableError(prodRecRes.error) ||
+            isMissingTableError(addonRecRes.error);
+
+          if (!missingStockTable && !invRes.error) {
+            const evalProducts = (
+              allProdsRes.error ? rawProducts : (allProdsRes.data ?? rawProducts)
+            ) as Pick<Product, "id" | "name" | "available">[];
+
+            const invItems = (invRes.data ?? []).map((inv) => ({
+              id: String(inv.id),
+              name: String(inv.name),
+              unit_type: inv.unit_type as InventoryItem["unit_type"],
+              current_quantity: Number(inv.current_quantity ?? 0),
+              portion_weight_grams:
+                inv.portion_weight_grams !== null &&
+                inv.portion_weight_grams !== undefined
+                  ? Number(inv.portion_weight_grams)
+                  : null,
+              active: Boolean(inv.active),
+            }));
+
+            const { productAvailability, addonAvailability } =
+              evaluateMenuStockAvailability({
+                products: evalProducts,
+                addonGroups,
+                addonItems: rawAddonItems,
+                productRecipes: (prodRecRes.data ?? []).map((r) => ({
+                  ...(r as ProductInventoryRecipe),
+                  quantity_consumed: Number(r.quantity_consumed),
+                })),
+                addonRecipes: (addonRecRes.data ?? []).map((r) => ({
+                  ...(r as AddonInventoryRecipe),
+                  quantity_consumed: Number(r.quantity_consumed),
+                })),
+                inventoryItems: invItems,
+              });
+
+            visibleAddonItems = rawAddonItems.filter(
+              (item) => addonAvailability.get(item.id)?.isVisibleToCustomer === true
+            );
+
+            visibleProductsBase = rawProducts.filter(
+              (prod) =>
+                productAvailability.get(prod.id)?.isVisibleToCustomer === true
+            );
+          }
+        } catch (stockErr) {
+          if (!isMissingTableError(stockErr)) {
+            console.warn(
+              "[getStorefrontData] Non-blocking stock filter fallback:",
+              stockErr
+            );
+          }
+        }
+      }
+
+      const products: ProductWithAddons[] = visibleProductsBase.map((prod) => {
         const groups = addonGroups
           .filter((g) => g.product_id === prod.id)
           .sort((a, b) => a.sort_order - b.sort_order)
           .map((g) => ({
             ...g,
-            items: addonItems.filter((item) => item.group_id === g.id),
+            items: visibleAddonItems.filter((item) => item.group_id === g.id),
           }));
 
         return {
@@ -196,6 +276,11 @@ export const getStorefrontData = cache(
           addon_groups: groups,
         };
       });
+
+      const visibleCategoryIds = new Set(products.map((p) => p.category_id));
+      const visibleCategories = categories.filter((cat) =>
+        visibleCategoryIds.has(cat.id)
+      );
 
       const coupons: Coupon[] = (couponsRes.data ?? []).map((coupon) => ({
         ...coupon,
@@ -219,7 +304,7 @@ export const getStorefrontData = cache(
 
       return {
         settings,
-        categories,
+        categories: visibleCategories,
         products,
         neighborhoods,
         coupons,

@@ -577,6 +577,39 @@ export interface InventorySyncPlan {
   };
 }
 
+const PACKAGING_TOKENS = new Set([
+  "lata",
+  "latinha",
+  "pet",
+  "garrafa",
+  "long",
+  "neck",
+  "350ml",
+  "310ml",
+  "220ml",
+  "500ml",
+  "600ml",
+  "1l",
+  "2l",
+  "ml",
+  "litro",
+  "litros",
+  "de",
+  "da",
+  "do",
+]);
+
+function stripPackagingTokens(normText: string): string[] {
+  return normText
+    .split(" ")
+    .filter((t) => t.length >= 2 && !PACKAGING_TOKENS.has(t));
+}
+
+function hasZeroDietVariantMismatch(aNorm: string, bNorm: string): boolean {
+  const variantRegex = /\b(zero|sem acucar|diet|light)\b/;
+  return variantRegex.test(aNorm) !== variantRegex.test(bNorm);
+}
+
 function findMatchingProductForAddon(
   addonName: string,
   parentProductId: string,
@@ -592,24 +625,38 @@ function findMatchingProductForAddon(
   );
   if (exact) return exact;
 
-  // 2. Prefix / containment match (e.g., "Coca-Cola Lata" -> "Coca-Cola Lata 350ml")
-  const addonTokens = addonNorm.split(" ").filter((t) => t.length >= 2);
+  // 2. Core token / containment match ignoring packaging words (respecting Zero/Diet variants)
+  const addonTokens = stripPackagingTokens(addonNorm);
   if (addonTokens.length === 0) return null;
+  const addonCore = addonTokens.join(" ");
 
   let bestMatch: { product: Pick<Product, "id" | "name">; score: number } | null =
     null;
 
   for (const prod of candidates) {
     const prodNorm = normalizeIngredientKey(prod.name);
-    if (prodNorm.includes(addonNorm) || addonNorm.includes(prodNorm)) {
-      const score = Math.min(addonNorm.length, prodNorm.length) * 2;
+    if (hasZeroDietVariantMismatch(addonNorm, prodNorm)) continue;
+
+    const prodTokens = stripPackagingTokens(prodNorm);
+    const prodCore = prodTokens.join(" ");
+
+    if (addonCore && prodCore && addonCore === prodCore) {
+      return prod;
+    }
+
+    if (
+      prodNorm.includes(addonNorm) ||
+      addonNorm.includes(prodNorm) ||
+      (addonCore.length >= 4 &&
+        (prodCore.includes(addonCore) || addonCore.includes(prodCore)))
+    ) {
+      const score = Math.min(addonCore.length, prodCore.length) * 2;
       if (!bestMatch || score > bestMatch.score) {
         bestMatch = { product: prod, score };
       }
       continue;
     }
 
-    const prodTokens = prodNorm.split(" ").filter((t) => t.length >= 2);
     const shared = addonTokens.filter((t) => prodTokens.includes(t));
     if (
       shared.length >= 2 &&

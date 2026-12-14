@@ -212,8 +212,66 @@ async function main() {
     (invRes.data ?? []).map((i) => [normalizeKey(i.name), i])
   );
 
+const PACKAGING_WORDS = new Set([
+  "lata", "latinha", "pet", "garrafa", "long", "neck",
+  "350ml", "310ml", "220ml", "500ml", "600ml", "1l", "2l", "ml", "litro", "litros",
+  "de", "da", "do",
+]);
+
+function stripPackaging(norm) {
+  return norm.split(" ").filter((t) => t.length >= 2 && !PACKAGING_WORDS.has(t));
+}
+
+function hasVariantMismatch(aNorm, bNorm) {
+  const re = /\b(zero|sem acucar|diet|light)\b/;
+  return re.test(aNorm) !== re.test(bNorm);
+}
+
+function findBestCandidate(addonName, candidates) {
+  const addonNorm = normalizeKey(addonName);
+  if (!addonNorm || addonNorm.length < 3) return null;
+
+  const exact = candidates.find((c) => normalizeKey(c.name) === addonNorm);
+  if (exact) return exact;
+
+  const addonTokens = stripPackaging(addonNorm);
+  const addonCore = addonTokens.join(" ");
+  let best = null;
+
+  for (const cand of candidates) {
+    const candNorm = normalizeKey(cand.name);
+    if (hasVariantMismatch(addonNorm, candNorm)) continue;
+    const candTokens = stripPackaging(candNorm);
+    const candCore = candTokens.join(" ");
+
+    if (addonCore && candCore && addonCore === candCore) {
+      return cand;
+    }
+
+    if (
+      candNorm.includes(addonNorm) ||
+      addonNorm.includes(candNorm) ||
+      (addonCore.length >= 4 && (candCore.includes(addonCore) || addonCore.includes(candCore)))
+    ) {
+      const score = Math.min(addonCore.length, candCore.length) * 2;
+      if (!best || score > best.score) best = { item: cand, score };
+      continue;
+    }
+
+    const shared = addonTokens.filter((t) => candTokens.includes(t));
+    if (shared.length >= 2 && shared.length >= Math.ceil(addonTokens.length * 0.8)) {
+      const score = shared.length;
+      if (!best || score > best.score) best = { item: cand, score };
+    }
+  }
+
+  return best ? best.item : null;
+}
+
   let linkedAddonsCount = 0;
+  let linkedAddonRecipesCount = 0;
   const productsWithDrinkAddon = new Set();
+  const invList = invRes.data ?? [];
 
   for (const addon of addons) {
     const grp = groupsById.get(addon.group_id);
@@ -222,15 +280,8 @@ async function main() {
       productsWithDrinkAddon.add(grp.product_id);
       continue;
     }
-    const addonNorm = normalizeKey(addon.name);
-    if (addonNorm.length < 3) continue;
-    const match = products.find(
-      (p) =>
-        p.id !== grp.product_id &&
-        (normalizeKey(p.name) === addonNorm ||
-          normalizeKey(p.name).includes(addonNorm) ||
-          addonNorm.includes(normalizeKey(p.name)))
-    );
+    const candidates = products.filter((p) => p.id !== grp.product_id);
+    const match = findBestCandidate(addon.name, candidates);
     if (match) {
       productsWithDrinkAddon.add(grp.product_id);
       const { error } = await supabase
@@ -239,6 +290,21 @@ async function main() {
         .eq("id", addon.id)
         .is("linked_product_id", null);
       if (!error) linkedAddonsCount += 1;
+    } else {
+      const invMatch = findBestCandidate(addon.name, invList);
+      if (invMatch) {
+        const { error: recErr } = await supabase
+          .from("addon_inventory_recipes")
+          .upsert(
+            {
+              addon_item_id: addon.id,
+              inventory_item_id: invMatch.id,
+              quantity_consumed: 1,
+            },
+            { onConflict: "addon_item_id,inventory_item_id" }
+          );
+        if (!recErr) linkedAddonRecipesCount += 1;
+      }
     }
   }
 
@@ -357,6 +423,7 @@ async function main() {
       reusedItemsCount,
       linkedRecipesCount: rows.length,
       linkedAddonsCount,
+      linkedAddonRecipesCount,
     })
   );
 }

@@ -1,4 +1,5 @@
 import type { CustomerUpsertInput } from "@/lib/domain/customers";
+import type { CartInventoryCheckItem } from "@/lib/domain/inventory";
 import type {
   AddressData,
   Coupon,
@@ -72,6 +73,9 @@ export interface OrderRepository {
   getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]>;
   getNeighborhoodById(id: string): Promise<Neighborhood | null>;
   getCouponByCode(code: string): Promise<Coupon | null>;
+  validateCartInventory?(
+    items: CartInventoryCheckItem[]
+  ): Promise<{ ok: boolean; message?: string }>;
   insertOrder(
     input: PersistOrderInput
   ): Promise<{
