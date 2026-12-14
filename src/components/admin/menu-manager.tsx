@@ -2,14 +2,17 @@
 
 import * as React from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   Edit2,
   Layers,
   Loader2,
+  Package,
   Plus,
   QrCode,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { MenuQrModal } from "@/components/admin/menu-qr-modal";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +27,9 @@ import type {
   AddonItem,
   Category,
   FractionalPricingRule,
+  InventoryItem,
   Product,
+  ProductInventoryRecipe,
   UserRole,
 } from "@/types/database";
 
@@ -38,6 +43,10 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [products, setProducts] = React.useState<Product[]>([]);
   const [addonGroups, setAddonGroups] = React.useState<AddonGroup[]>([]);
   const [addonItems, setAddonItems] = React.useState<AddonItem[]>([]);
+  const [inventoryItems, setInventoryItems] = React.useState<InventoryItem[]>([]);
+  const [productRecipes, setProductRecipes] = React.useState<
+    ProductInventoryRecipe[]
+  >([]);
   const [selectedCategoryId, setSelectedCategoryId] = React.useState<string>("ALL");
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -64,6 +73,9 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     React.useState<FractionalPricingRule>("HIGHEST");
   const [prodAvailable, setProdAvailable] = React.useState(true);
   const [uploadingImage, setUploadingImage] = React.useState(false);
+  const [prodRecipeDrafts, setProdRecipeDrafts] = React.useState<
+    Array<{ inventory_item_id: string; quantity_consumed: string }>
+  >([]);
 
   // Addon manager modal state
   const [qrModalOpen, setQrModalOpen] = React.useState(false);
@@ -94,12 +106,30 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       setProducts(data.products ?? []);
       setAddonGroups(data.addonGroups ?? []);
       setAddonItems(data.addonItems ?? []);
+
+      if (!isAttendant) {
+        try {
+          const recRes = await fetch("/api/admin/inventory/recipes", {
+            cache: "no-store",
+          });
+          if (recRes.ok) {
+            const recData = (await recRes.json()) as {
+              inventoryItems?: InventoryItem[];
+              productRecipes?: ProductInventoryRecipe[];
+            };
+            setInventoryItems(recData.inventoryItems ?? []);
+            setProductRecipes(recData.productRecipes ?? []);
+          }
+        } catch {
+          // Non-blocking when inventory recipes cannot be fetched
+        }
+      }
     } catch {
       setError("Erro de conexão ao carregar cardápio.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAttendant]);
 
   React.useEffect(() => {
     loadMenu();
@@ -179,6 +209,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdFractional(false);
     setProdFractionalRule("HIGHEST");
     setProdAvailable(true);
+    setProdRecipeDrafts([]);
     setProdModalOpen(true);
   };
 
@@ -193,6 +224,14 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdFractional(prod.allow_fractional);
     setProdFractionalRule(prod.fractional_pricing_rule ?? "HIGHEST");
     setProdAvailable(prod.available);
+    setProdRecipeDrafts(
+      productRecipes
+        .filter((r) => r.product_id === prod.id)
+        .map((r) => ({
+          inventory_item_id: r.inventory_item_id,
+          quantity_consumed: String(r.quantity_consumed),
+        }))
+    );
     setProdModalOpen(true);
   };
 
@@ -252,11 +291,51 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      const body = (await res.json().catch(() => ({}))) as {
+        product?: Product;
+        error?: string;
+      };
       if (!res.ok) {
         setError(body.error ?? "Erro ao salvar produto.");
         return;
       }
+
+      const savedProductId = editingProd?.id ?? body.product?.id;
+      if (!isAttendant && savedProductId) {
+        const validRecipeItems = prodRecipeDrafts
+          .map((row) => ({
+            inventory_item_id: row.inventory_item_id,
+            quantity_consumed: Number(row.quantity_consumed.replace(",", ".")),
+          }))
+          .filter(
+            (row) =>
+              Boolean(row.inventory_item_id) &&
+              Number.isFinite(row.quantity_consumed) &&
+              row.quantity_consumed > 0
+          );
+
+        const recRes = await fetch("/api/admin/inventory/recipes", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetType: "PRODUCT",
+            targetId: savedProductId,
+            items: validRecipeItems,
+          }),
+        });
+        if (!recRes.ok) {
+          const recBody = (await recRes.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          setError(
+            recBody.error ??
+              "Produto salvo, mas houve erro ao atualizar a ficha técnica."
+          );
+          await loadMenu();
+          return;
+        }
+      }
+
       setProdModalOpen(false);
       await loadMenu();
     } finally {
@@ -515,6 +594,9 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
             const groupsCount = addonGroups.filter(
               (g) => g.product_id === prod.id
             ).length;
+            const recipeCount = productRecipes.filter(
+              (r) => r.product_id === prod.id
+            ).length;
 
             return (
               <div
@@ -543,9 +625,25 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                         • {formatBRL(prod.base_price)}
                       </p>
                     </div>
-                    <Badge variant={prod.available ? "success" : "danger"}>
-                      {prod.available ? "Disponível" : "Esgotado"}
-                    </Badge>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <Badge variant={prod.available ? "success" : "danger"}>
+                        {prod.available ? "Disponível" : "Esgotado"}
+                      </Badge>
+                      {!isAttendant ? (
+                        <Badge
+                          variant={recipeCount > 0 ? "soft" : "secondary"}
+                          className={
+                            recipeCount > 0
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-amber-50 text-amber-800 border-amber-200"
+                          }
+                        >
+                          {recipeCount > 0
+                            ? `${recipeCount} ${recipeCount === 1 ? "insumo" : "insumos"}`
+                            : "Sem insumos"}
+                        </Badge>
+                      ) : null}
+                    </div>
                   </div>
 
                   <p className="mt-1 line-clamp-2 text-xs text-gray-500">
@@ -660,14 +758,25 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         open={prodModalOpen}
         onOpenChange={setProdModalOpen}
         title={editingProd ? "Editar Produto" : "Novo Produto"}
+        hideDefaultClose={true}
+        className="max-w-xl w-full max-h-[90vh]"
       >
-        <form
-          onSubmit={saveProduct}
-          className="max-h-[82dvh] overflow-y-auto space-y-3.5 p-5"
-        >
-          <h3 className="text-base font-semibold text-gray-900">
-            {editingProd ? "Editar Produto" : "Novo Produto"}
-          </h3>
+        <form onSubmit={saveProduct} className="flex max-h-[90vh] flex-col">
+          <div className="flex shrink-0 items-center justify-between border-b border-black/10 px-6 py-4">
+            <h3 className="text-base font-semibold text-gray-900">
+              {editingProd ? "Editar Produto" : "Novo Produto"}
+            </h3>
+            <button
+              type="button"
+              aria-label="Fechar"
+              onClick={() => setProdModalOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto p-6">
 
           <div>
             <Label htmlFor="prod-cat" className="mb-1">
@@ -796,9 +905,145 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
             ) : null}
           </div>
 
-          <Button type="submit" disabled={saving || uploadingImage} className="w-full">
-            {saving ? "Salvando..." : "Salvar Produto"}
-          </Button>
+          {/* Ficha Técnica (Insumos Utilizados) */}
+          <div className="rounded-xl border border-black/10 bg-gray-50/70 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Package className="h-4 w-4 text-gray-600" />
+                <span className="text-xs font-semibold text-gray-800">
+                  Insumos Utilizados (Ficha Técnica)
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={inventoryItems.length === 0}
+                onClick={() =>
+                  setProdRecipeDrafts((prev) => [
+                    ...prev,
+                    {
+                      inventory_item_id: inventoryItems[0]?.id ?? "",
+                      quantity_consumed: "1",
+                    },
+                  ])
+                }
+                className="h-7 px-2 text-[11px]"
+              >
+                <Plus className="mr-1 h-3 w-3" />
+                Adicionar Insumo
+              </Button>
+            </div>
+
+            {inventoryItems.length === 0 ? (
+              <p className="text-[11px] text-gray-500">
+                Nenhum insumo cadastrado ainda. Cadastre ou gere automaticamente
+                em{" "}
+                <Link
+                  href="/admin/estoque"
+                  className="font-semibold text-zinc-900 underline"
+                >
+                  Estoque
+                </Link>
+                .
+              </p>
+            ) : prodRecipeDrafts.length === 0 ? (
+              <p className="text-[11px] text-amber-700">
+                Este produto ainda não possui insumos vinculados na ficha
+                técnica.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {prodRecipeDrafts.map((row, idx) => {
+                  const inv = inventoryItems.find(
+                    (it) => it.id === row.inventory_item_id
+                  );
+                  const unitHint =
+                    inv?.unit_type === "WEIGHT_PORTION"
+                      ? `porções (${inv.portion_weight_grams ?? 0}g)`
+                      : "un";
+
+                  return (
+                    <div
+                      key={`${idx}-${row.inventory_item_id}`}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-black/10 bg-white p-2"
+                    >
+                      <select
+                        value={row.inventory_item_id}
+                        onChange={(e) =>
+                          setProdRecipeDrafts((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? { ...r, inventory_item_id: e.target.value }
+                                : r
+                            )
+                          )
+                        }
+                        className="h-9 flex-1 min-w-[160px] rounded-md border border-zinc-200 bg-white px-2 text-xs"
+                      >
+                        {inventoryItems.map((it) => (
+                          <option key={it.id} value={it.id}>
+                            {it.name} (
+                            {it.unit_type === "UNIT"
+                              ? "un"
+                              : `porção ${it.portion_weight_grams ?? 0}g`}
+                            )
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          value={row.quantity_consumed}
+                          onChange={(e) =>
+                            setProdRecipeDrafts((prev) =>
+                              prev.map((r, i) =>
+                                i === idx
+                                  ? { ...r, quantity_consumed: e.target.value }
+                                  : r
+                              )
+                            )
+                          }
+                          className="h-9 w-20 text-xs"
+                        />
+                        <span className="text-[11px] text-gray-500 whitespace-nowrap">
+                          {unitHint}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Remover insumo"
+                        onClick={() =>
+                          setProdRecipeDrafts((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        className="rounded p-1.5 text-rose-500 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-black/10 bg-gray-50/70 px-6 py-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setProdModalOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={saving || uploadingImage}>
+              {saving ? "Salvando..." : "Salvar Produto"}
+            </Button>
+          </div>
         </form>
       </BottomSheetModal>
         </>

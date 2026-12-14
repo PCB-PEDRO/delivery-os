@@ -14,13 +14,16 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
+import type { InventorySyncPlan } from "@/lib/domain/inventory-from-menu";
 import {
   calculateAvailablePortions,
   formatInventoryBalance,
@@ -77,6 +80,43 @@ interface RecipesPayload {
 interface RecipeRowDraft {
   inventory_item_id: string;
   quantity_consumed: string;
+}
+
+interface SyncItemDraft {
+  temp_key: string;
+  name: string;
+  unit_type: InventoryUnitType;
+  portion_weight_grams: string;
+  action: "CREATE" | "REUSE";
+  existing_inventory_item_id: string | null;
+  source_products: string[];
+  included: boolean;
+}
+
+interface SyncRecipeLineDraft {
+  temp_key: string;
+  inventory_name: string;
+  quantity_consumed: string;
+  already_linked: boolean;
+  included: boolean;
+}
+
+interface SyncProductRecipeDraft {
+  product_id: string;
+  product_name: string;
+  category_name: string | null;
+  description: string;
+  lines: SyncRecipeLineDraft[];
+}
+
+interface SyncAddonLinkDraft {
+  addon_item_id: string;
+  addon_item_name: string;
+  parent_product_name: string;
+  suggested_product_id: string;
+  suggested_product_name: string;
+  already_linked: boolean;
+  included: boolean;
 }
 
 const MOVEMENT_TYPE_LABELS: Record<InventoryMovementType, string> = {
@@ -156,6 +196,24 @@ export function InventoryManager() {
     InventoryMovement[]
   >([]);
   const [loadingHistory, setLoadingHistory] = React.useState(false);
+
+  // Sync from menu modal
+  const [syncModalOpen, setSyncModalOpen] = React.useState(false);
+  const [syncTab, setSyncTab] = React.useState<"ITEMS" | "RECIPES" | "COMBOS">(
+    "ITEMS"
+  );
+  const [loadingSyncPreview, setLoadingSyncPreview] = React.useState(false);
+  const [applyingSync, setApplyingSync] = React.useState(false);
+  const [syncError, setSyncError] = React.useState<string | null>(null);
+  const [syncItemsDraft, setSyncItemsDraft] = React.useState<SyncItemDraft[]>(
+    []
+  );
+  const [syncRecipesDraft, setSyncRecipesDraft] = React.useState<
+    SyncProductRecipeDraft[]
+  >([]);
+  const [syncAddonLinksDraft, setSyncAddonLinksDraft] = React.useState<
+    SyncAddonLinkDraft[]
+  >([]);
 
   // Recipes tab
   const [recipesData, setRecipesData] = React.useState<RecipesPayload | null>(
@@ -252,6 +310,140 @@ export function InventoryManager() {
       setRecipeRows(rows);
     }
   }, [recipesData, recipeTargetType, selectedTargetId]);
+
+  const openSyncFromMenuModal = async () => {
+    setSyncModalOpen(true);
+    setSyncTab("ITEMS");
+    setLoadingSyncPreview(true);
+    setSyncError(null);
+    try {
+      const res = await fetch("/api/admin/inventory/sync-from-menu", {
+        cache: "no-store",
+      });
+      const data = (await res.json()) as InventorySyncPlan & { error?: string };
+      if (!res.ok) {
+        setSyncError(data.error ?? "Erro ao analisar cardápio.");
+        return;
+      }
+
+      setSyncItemsDraft(
+        (data.inventoryItems ?? []).map((item) => ({
+          temp_key: item.temp_key,
+          name: item.name,
+          unit_type: item.unit_type,
+          portion_weight_grams: item.portion_weight_grams
+            ? String(item.portion_weight_grams)
+            : "150",
+          action: item.action,
+          existing_inventory_item_id: item.existing_inventory_item_id,
+          source_products: item.source_products,
+          included: true,
+        }))
+      );
+
+      setSyncRecipesDraft(
+        (data.productRecipes ?? []).map((pr) => ({
+          product_id: pr.product_id,
+          product_name: pr.product_name,
+          category_name: pr.category_name,
+          description: pr.description,
+          lines: pr.lines.map((line) => ({
+            temp_key: line.temp_key,
+            inventory_name: line.inventory_name,
+            quantity_consumed: String(line.quantity_consumed),
+            already_linked: line.already_linked,
+            included: true,
+          })),
+        }))
+      );
+
+      setSyncAddonLinksDraft(
+        (data.addonLinks ?? []).map((link) => ({
+          addon_item_id: link.addon_item_id,
+          addon_item_name: link.addon_item_name,
+          parent_product_name: link.parent_product_name,
+          suggested_product_id: link.suggested_product_id,
+          suggested_product_name: link.suggested_product_name,
+          already_linked: link.already_linked,
+          included: !link.already_linked,
+        }))
+      );
+    } catch {
+      setSyncError("Falha de conexão ao analisar cardápio.");
+    } finally {
+      setLoadingSyncPreview(false);
+    }
+  };
+
+  const handleConfirmSyncFromMenu = async () => {
+    setApplyingSync(true);
+    setSyncError(null);
+    setSuccessMsg(null);
+    try {
+      const payload = {
+        inventoryItems: syncItemsDraft.map((item) => ({
+          temp_key: item.temp_key,
+          name: item.name.trim(),
+          unit_type: item.unit_type,
+          portion_weight_grams:
+            item.unit_type === "WEIGHT_PORTION"
+              ? Math.max(
+                  1,
+                  Number(item.portion_weight_grams.replace(",", ".")) || 100
+                )
+              : null,
+          existing_inventory_item_id: item.existing_inventory_item_id,
+          included: item.included,
+        })),
+        productRecipes: syncRecipesDraft.map((pr) => ({
+          product_id: pr.product_id,
+          lines: pr.lines
+            .map((line) => ({
+              temp_key: line.temp_key,
+              quantity_consumed:
+                Number(line.quantity_consumed.replace(",", ".")) || 1,
+              included: line.included,
+            }))
+            .filter((line) => line.quantity_consumed > 0),
+        })),
+        addonLinks: syncAddonLinksDraft
+          .filter((link) => !link.already_linked)
+          .map((link) => ({
+            addon_item_id: link.addon_item_id,
+            suggested_product_id: link.suggested_product_id,
+            included: link.included,
+          })),
+      };
+
+      const res = await fetch("/api/admin/inventory/sync-from-menu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = (await res.json()) as {
+        createdItemsCount?: number;
+        reusedItemsCount?: number;
+        linkedRecipesCount?: number;
+        linkedAddonsCount?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setSyncError(result.error ?? "Erro ao confirmar sincronização.");
+        return;
+      }
+
+      setSyncModalOpen(false);
+      setSuccessMsg(
+        `Sincronização concluída: ${result.createdItemsCount ?? 0} insumo(s) criado(s), ${result.reusedItemsCount ?? 0} reaproveitado(s), ${result.linkedRecipesCount ?? 0} vínculo(s) de receita e ${result.linkedAddonsCount ?? 0} vínculo(s) de combo.`
+      );
+      await loadInventory();
+      await loadRecipes();
+    } catch {
+      setSyncError("Falha de conexão ao salvar insumos do cardápio.");
+    } finally {
+      setApplyingSync(false);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingItem(null);
@@ -535,6 +727,23 @@ export function InventoryManager() {
     return `Alteração: ${signedGrams > 0 ? `+${signedGrams}` : signedGrams}g (${portions} porções de ${portionGrams}g)`;
   }, [movementItem, movementQty, movementType, movementInputUnit]);
 
+  const syncSummaryCounts = React.useMemo(() => {
+    const createCount = syncItemsDraft.filter(
+      (i) => i.included && i.action === "CREATE"
+    ).length;
+    const reuseCount = syncItemsDraft.filter(
+      (i) => i.included && i.action === "REUSE"
+    ).length;
+    const recipeCount = syncRecipesDraft.reduce(
+      (acc, pr) => acc + pr.lines.filter((l) => l.included).length,
+      0
+    );
+    const comboCount = syncAddonLinksDraft.filter(
+      (c) => !c.already_linked && c.included
+    ).length;
+    return { createCount, reuseCount, recipeCount, comboCount };
+  }, [syncItemsDraft, syncRecipesDraft, syncAddonLinksDraft]);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -547,7 +756,7 @@ export function InventoryManager() {
             técnicas.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -559,6 +768,16 @@ export function InventoryManager() {
           >
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
             Atualizar
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openSyncFromMenuModal}
+            className="border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+          >
+            <Sparkles className="mr-1.5 h-4 w-4 text-amber-600" />
+            Gerar Insumos do Cardápio
           </Button>
           <Button type="button" size="sm" onClick={openCreateModal}>
             <Plus className="mr-1.5 h-4 w-4" />
@@ -677,9 +896,13 @@ export function InventoryManager() {
               Carregando insumos...
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-black/15 bg-white py-12 text-center text-sm text-gray-500">
-              Nenhum insumo encontrado. Clique em{" "}
-              <strong>+ Novo Insumo</strong> para começar.
+            <div className="rounded-xl border border-dashed border-black/15 bg-white py-12 text-center text-sm text-gray-500 space-y-3 px-4">
+              <p>
+                Nenhum insumo encontrado. Clique em{" "}
+                <strong>+ Novo Insumo</strong> ou use{" "}
+                <strong>Gerar Insumos do Cardápio</strong> para preencher
+                automaticamente a partir das descrições.
+              </p>
             </div>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-black/10 bg-white shadow-sm">
@@ -797,7 +1020,7 @@ export function InventoryManager() {
         </div>
       ) : (
         /* FICHA TÉCNICA TAB */
-        <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+        <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
           <div className="rounded-xl border border-black/10 bg-white p-3 space-y-3 shadow-sm">
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -853,13 +1076,14 @@ export function InventoryManager() {
                     const count = recipesData.productRecipes.filter(
                       (r) => r.product_id === p.id
                     ).length;
+                    const isSelected = selectedTargetId === p.id;
                     return (
                       <button
                         key={p.id}
                         type="button"
                         onClick={() => setSelectedTargetId(p.id)}
-                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                          selectedTargetId === p.id
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                          isSelected
                             ? "bg-zinc-900 text-white"
                             : "hover:bg-gray-100 text-gray-800"
                         }`}
@@ -867,15 +1091,25 @@ export function InventoryManager() {
                         <span className="truncate font-medium">{p.name}</span>
                         {count > 0 ? (
                           <span
-                            className={`ml-2 shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
-                              selectedTargetId === p.id
-                                ? "bg-white/20 text-white"
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              isSelected
+                                ? "bg-emerald-500/25 text-emerald-200"
                                 : "bg-emerald-100 text-emerald-800"
                             }`}
                           >
-                            {count}
+                            {count} {count === 1 ? "insumo" : "insumos"}
                           </span>
-                        ) : null}
+                        ) : (
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              isSelected
+                                ? "bg-amber-500/25 text-amber-200"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            Sem insumos
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1099,111 +1333,145 @@ export function InventoryManager() {
         open={itemModalOpen}
         onOpenChange={setItemModalOpen}
         title={editingItem ? "Editar Insumo" : "Novo Insumo"}
+        hideDefaultClose={true}
+        className="max-w-lg w-full max-h-[90vh]"
       >
-        <form onSubmit={handleSaveItem} className="space-y-3">
-          <div>
-            <Label>Nome do Insumo</Label>
-            <Input
-              required
-              placeholder="Ex: Carne Bovina, Coca-Cola Lata 350ml"
-              value={formName}
-              onChange={(e) => setFormName(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <Label>Tipo de Controle</Label>
-            <select
-              value={formUnitType}
-              onChange={(e) =>
-                setFormUnitType(e.target.value as InventoryUnitType)
-              }
-              className="mt-1 h-10 w-full rounded-md border border-black/15 bg-white px-3 text-sm"
+        <form onSubmit={handleSaveItem} className="flex max-h-[90vh] flex-col">
+          <div className="flex shrink-0 items-center justify-between border-b border-black/10 px-6 py-4">
+            <h2 className="text-base font-semibold text-gray-900">
+              {editingItem ? "Editar Insumo" : "Novo Insumo"}
+            </h2>
+            <button
+              type="button"
+              aria-label="Fechar"
+              onClick={() => setItemModalOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 cursor-pointer"
             >
-              <option value="UNIT">Unidade (ex: latas, pães, embalagens)</option>
-              <option value="WEIGHT_PORTION">
-                Peso / Porção (ex: carnes, queijos em kg/g por porção)
-              </option>
-            </select>
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
-          {formUnitType === "WEIGHT_PORTION" ? (
+          <div className="flex-1 space-y-4 overflow-y-auto p-6">
             <div>
-              <Label>Peso por Porção (em gramas)</Label>
+              <Label htmlFor="inv-item-name" className="mb-1.5 block">
+                Nome do Insumo
+              </Label>
               <Input
+                id="inv-item-name"
+                required
+                placeholder="Ex: Carne Bovina, Coca-Cola Lata 350ml"
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="inv-item-type" className="mb-1.5 block">
+                Tipo de Controle
+              </Label>
+              <select
+                id="inv-item-type"
+                value={formUnitType}
+                onChange={(e) =>
+                  setFormUnitType(e.target.value as InventoryUnitType)
+                }
+                className="h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+              >
+                <option value="UNIT">
+                  Unidade (ex: latas, pães, embalagens)
+                </option>
+                <option value="WEIGHT_PORTION">
+                  Peso / Porção (ex: carnes, queijos em kg/g por porção)
+                </option>
+              </select>
+            </div>
+
+            {formUnitType === "WEIGHT_PORTION" ? (
+              <div>
+                <Label htmlFor="inv-portion-grams" className="mb-1.5 block">
+                  Peso por Porção (em gramas)
+                </Label>
+                <Input
+                  id="inv-portion-grams"
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  required
+                  placeholder="Ex: 150"
+                  value={formPortionGrams}
+                  onChange={(e) => setFormPortionGrams(e.target.value)}
+                />
+                <p className="mt-1 text-[11px] text-gray-500">
+                  Cada porção consumida na ficha técnica descontará este peso.
+                </p>
+              </div>
+            ) : null}
+
+            {!editingItem ? (
+              <div>
+                <Label htmlFor="inv-initial-qty" className="mb-1.5 block">
+                  Saldo Inicial
+                </Label>
+                <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+                  <Input
+                    id="inv-initial-qty"
+                    type="number"
+                    step="0.001"
+                    min="0"
+                    value={formInitialQty}
+                    onChange={(e) => setFormInitialQty(e.target.value)}
+                  />
+                  {formUnitType === "WEIGHT_PORTION" ? (
+                    <select
+                      aria-label="Unidade do saldo inicial"
+                      value={formInitialInputUnit}
+                      onChange={(e) =>
+                        setFormInitialInputUnit(
+                          e.target.value as InventoryMovementInputUnit
+                        )
+                      }
+                      className="h-11 min-w-[120px] rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    >
+                      <option value="KG">kg</option>
+                      <option value="G">gramas (g)</option>
+                      <option value="PORTION">porções</option>
+                    </select>
+                  ) : (
+                    <div className="flex h-11 min-w-[110px] items-center justify-center rounded-xl border border-zinc-200 bg-gray-50 px-3 text-xs font-medium text-gray-600">
+                      unidades
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            <div>
+              <Label htmlFor="inv-min-qty" className="mb-1.5 block">
+                Estoque Mínimo para Alerta (
+                {formUnitType === "UNIT" ? "unidades" : "gramas"})
+              </Label>
+              <Input
+                id="inv-min-qty"
                 type="number"
                 step="0.01"
-                min="1"
-                required
-                placeholder="Ex: 150"
-                value={formPortionGrams}
-                onChange={(e) => setFormPortionGrams(e.target.value)}
+                min="0"
+                value={formMinQty}
+                onChange={(e) => setFormMinQty(e.target.value)}
               />
-              <p className="mt-1 text-[11px] text-gray-500">
-                Cada porção consumida na ficha técnica descontará este peso.
-              </p>
             </div>
-          ) : null}
 
-          {!editingItem ? (
-            <div>
-              <Label>Saldo Inicial</Label>
-              <div className="mt-1 flex gap-2">
-                <Input
-                  type="number"
-                  step="0.001"
-                  min="0"
-                  value={formInitialQty}
-                  onChange={(e) => setFormInitialQty(e.target.value)}
-                />
-                {formUnitType === "WEIGHT_PORTION" ? (
-                  <select
-                    value={formInitialInputUnit}
-                    onChange={(e) =>
-                      setFormInitialInputUnit(
-                        e.target.value as InventoryMovementInputUnit
-                      )
-                    }
-                    className="h-10 rounded-md border border-black/15 bg-white px-3 text-sm"
-                  >
-                    <option value="KG">kg</option>
-                    <option value="G">gramas (g)</option>
-                    <option value="PORTION">porções</option>
-                  </select>
-                ) : (
-                  <span className="flex items-center px-3 text-xs text-gray-500">
-                    unidades
-                  </span>
-                )}
-              </div>
-            </div>
-          ) : null}
-
-          <div>
-            <Label>
-              Estoque Mínimo para Alerta (
-              {formUnitType === "UNIT" ? "unidades" : "gramas"})
-            </Label>
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              value={formMinQty}
-              onChange={(e) => setFormMinQty(e.target.value)}
-            />
+            <label className="flex items-center gap-2.5 rounded-lg border border-black/5 bg-gray-50 px-3 py-2.5 text-xs font-medium text-gray-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={formActive}
+                onChange={(e) => setFormActive(e.target.checked)}
+                className="h-4 w-4 rounded"
+              />
+              Insumo ativo para deduções e alertas
+            </label>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={formActive}
-              onChange={(e) => setFormActive(e.target.checked)}
-              className="h-4 w-4 rounded"
-            />
-            Insumo ativo
-          </label>
-
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-black/10 bg-gray-50/70 px-6 py-4">
             <Button
               type="button"
               variant="outline"
@@ -1212,7 +1480,7 @@ export function InventoryManager() {
               Cancelar
             </Button>
             <Button type="submit" disabled={savingItem}>
-              {savingItem ? "Salvando..." : "Salvar"}
+              {savingItem ? "Salvando..." : "Salvar Insumo"}
             </Button>
           </div>
         </form>
@@ -1227,106 +1495,134 @@ export function InventoryManager() {
         title={
           movementItem ? `Movimentar: ${movementItem.name}` : "Movimentação"
         }
+        hideDefaultClose={true}
+        className="max-w-lg w-full max-h-[90vh]"
       >
         {movementItem ? (
-          <form onSubmit={handleSaveMovement} className="space-y-3">
-            <div className="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700">
-              Saldo atual:{" "}
-              <strong>{formatInventoryBalance(movementItem)}</strong>
+          <form
+            onSubmit={handleSaveMovement}
+            className="flex max-h-[90vh] flex-col"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-black/10 px-6 py-4">
+              <h2 className="truncate pr-3 text-base font-semibold text-gray-900">
+                Movimentar: {movementItem.name}
+              </h2>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setMovementItem(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            <div>
-              <Label>Tipo de Movimentação</Label>
-              <div className="mt-1 grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setMovementType("RESTOCK")}
-                  className={`flex items-center justify-center gap-1 rounded-lg border py-2 text-xs font-semibold cursor-pointer ${
-                    movementType === "RESTOCK"
-                      ? "border-emerald-600 bg-emerald-600 text-white"
-                      : "border-black/10 bg-white text-gray-700"
-                  }`}
-                >
-                  <ArrowUpCircle className="h-3.5 w-3.5" />
-                  Entrada
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMovementType("ADJUSTMENT")}
-                  className={`flex items-center justify-center gap-1 rounded-lg border py-2 text-xs font-semibold cursor-pointer ${
-                    movementType === "ADJUSTMENT"
-                      ? "border-zinc-900 bg-zinc-900 text-white"
-                      : "border-black/10 bg-white text-gray-700"
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  Ajuste (+/-)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMovementType("WASTE")}
-                  className={`flex items-center justify-center gap-1 rounded-lg border py-2 text-xs font-semibold cursor-pointer ${
-                    movementType === "WASTE"
-                      ? "border-rose-600 bg-rose-600 text-white"
-                      : "border-black/10 bg-white text-gray-700"
-                  }`}
-                >
-                  <ArrowDownCircle className="h-3.5 w-3.5" />
-                  Perda
-                </button>
+            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+              <div className="rounded-lg border border-black/5 bg-gray-50 px-3 py-2.5 text-xs text-gray-700">
+                Saldo atual:{" "}
+                <strong>{formatInventoryBalance(movementItem)}</strong>
               </div>
-            </div>
 
-            <div>
-              <Label>Quantidade</Label>
-              <div className="mt-1 flex gap-2">
-                <Input
-                  type="number"
-                  step="0.001"
-                  required
-                  placeholder={
-                    movementType === "ADJUSTMENT" ? "Ex: 5 ou -2" : "Ex: 5"
-                  }
-                  value={movementQty}
-                  onChange={(e) => setMovementQty(e.target.value)}
-                />
-                {movementItem.unit_type === "WEIGHT_PORTION" ? (
-                  <select
-                    value={movementInputUnit}
-                    onChange={(e) =>
-                      setMovementInputUnit(
-                        e.target.value as InventoryMovementInputUnit
-                      )
-                    }
-                    className="h-10 rounded-md border border-black/15 bg-white px-3 text-sm"
+              <div>
+                <Label className="mb-1.5 block">Tipo de Movimentação</Label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMovementType("RESTOCK")}
+                    className={`flex h-10 items-center justify-center gap-1 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      movementType === "RESTOCK"
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-black/10 bg-white text-gray-700 hover:bg-gray-50"
+                    }`}
                   >
-                    <option value="KG">kg</option>
-                    <option value="G">gramas (g)</option>
-                    <option value="PORTION">porções</option>
-                  </select>
-                ) : (
-                  <span className="flex items-center px-3 text-xs text-gray-500">
-                    un
-                  </span>
-                )}
+                    <ArrowUpCircle className="h-3.5 w-3.5" />
+                    Entrada
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMovementType("ADJUSTMENT")}
+                    className={`flex h-10 items-center justify-center gap-1 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      movementType === "ADJUSTMENT"
+                        ? "border-zinc-900 bg-zinc-900 text-white"
+                        : "border-black/10 bg-white text-gray-700 hover:bg-gray-50"
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    Ajuste (+/-)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMovementType("WASTE")}
+                    className={`flex h-10 items-center justify-center gap-1 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      movementType === "WASTE"
+                        ? "border-rose-600 bg-rose-600 text-white"
+                        : "border-black/10 bg-white text-gray-700 hover:bg-gray-50"
+                    }`}
+                  >
+                    <ArrowDownCircle className="h-3.5 w-3.5" />
+                    Perda
+                  </button>
+                </div>
               </div>
-              {movementPreviewText ? (
-                <p className="mt-1 text-[11px] font-medium text-blue-700">
-                  {movementPreviewText}
-                </p>
-              ) : null}
+
+              <div>
+                <Label htmlFor="mov-qty" className="mb-1.5 block">
+                  Quantidade
+                </Label>
+                <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+                  <Input
+                    id="mov-qty"
+                    type="number"
+                    step="0.001"
+                    required
+                    placeholder={
+                      movementType === "ADJUSTMENT" ? "Ex: 5 ou -2" : "Ex: 5"
+                    }
+                    value={movementQty}
+                    onChange={(e) => setMovementQty(e.target.value)}
+                  />
+                  {movementItem.unit_type === "WEIGHT_PORTION" ? (
+                    <select
+                      aria-label="Unidade da movimentação"
+                      value={movementInputUnit}
+                      onChange={(e) =>
+                        setMovementInputUnit(
+                          e.target.value as InventoryMovementInputUnit
+                        )
+                      }
+                      className="h-11 min-w-[120px] rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                    >
+                      <option value="KG">kg</option>
+                      <option value="G">gramas (g)</option>
+                      <option value="PORTION">porções</option>
+                    </select>
+                  ) : (
+                    <div className="flex h-11 min-w-[90px] items-center justify-center rounded-xl border border-zinc-200 bg-gray-50 px-3 text-xs font-medium text-gray-600">
+                      unidades
+                    </div>
+                  )}
+                </div>
+                {movementPreviewText ? (
+                  <p className="mt-1.5 text-[11px] font-medium text-blue-700">
+                    {movementPreviewText}
+                  </p>
+                ) : null}
+              </div>
+
+              <div>
+                <Label htmlFor="mov-reason" className="mb-1.5 block">
+                  Motivo / Observação (opcional)
+                </Label>
+                <Input
+                  id="mov-reason"
+                  placeholder="Ex: Compra fornecedor, inventário, validade vencida"
+                  value={movementReason}
+                  onChange={(e) => setMovementReason(e.target.value)}
+                />
+              </div>
             </div>
 
-            <div>
-              <Label>Motivo / Observação (opcional)</Label>
-              <Input
-                placeholder="Ex: Compra fornecedor, inventário, validade vencida"
-                value={movementReason}
-                onChange={(e) => setMovementReason(e.target.value)}
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex shrink-0 items-center justify-end gap-3 border-t border-black/10 bg-gray-50/70 px-6 py-4">
               <Button
                 type="button"
                 variant="outline"
@@ -1349,68 +1645,494 @@ export function InventoryManager() {
           if (!open) setHistoryItem(null);
         }}
         title={historyItem ? `Histórico: ${historyItem.name}` : "Histórico"}
+        hideDefaultClose={true}
+        className="max-w-lg w-full max-h-[90vh]"
       >
         {historyItem ? (
-          <div className="space-y-3">
-            <div className="rounded-lg bg-gray-50 p-2.5 text-xs text-gray-700">
-              Saldo atual:{" "}
-              <strong>{formatInventoryBalance(historyItem)}</strong>
+          <div className="flex max-h-[90vh] flex-col">
+            <div className="flex shrink-0 items-center justify-between border-b border-black/10 px-6 py-4">
+              <h2 className="truncate pr-3 text-base font-semibold text-gray-900">
+                Histórico: {historyItem.name}
+              </h2>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setHistoryItem(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            {loadingHistory ? (
-              <div className="py-8 text-center text-xs text-gray-500">
-                Carregando movimentações...
+            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+              <div className="rounded-lg border border-black/5 bg-gray-50 px-3 py-2.5 text-xs text-gray-700">
+                Saldo atual:{" "}
+                <strong>{formatInventoryBalance(historyItem)}</strong>
               </div>
-            ) : historyMovements.length === 0 ? (
-              <div className="py-8 text-center text-xs text-gray-500">
-                Nenhuma movimentação registrada ainda.
-              </div>
-            ) : (
-              <div className="max-h-[360px] divide-y divide-gray-100 overflow-y-auto">
-                {historyMovements.map((mov) => {
-                  const unitSuffix =
-                    historyItem.unit_type === "UNIT" ? "un" : "g";
-                  const deltaFormatted =
-                    mov.quantity_delta > 0
-                      ? `+${mov.quantity_delta}${unitSuffix}`
-                      : `${mov.quantity_delta}${unitSuffix}`;
 
-                  return (
-                    <div
-                      key={mov.id}
-                      className="flex items-start justify-between gap-3 py-2.5 text-xs"
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant={getMovementBadgeVariant(mov.type)}>
-                            {MOVEMENT_TYPE_LABELS[mov.type]}
-                          </Badge>
-                          <span className="text-[11px] text-gray-400">
-                            {formatMaceioDateTime(mov.created_at)}
-                          </span>
-                        </div>
-                        {mov.reason ? (
-                          <p className="text-[11px] text-gray-600">
-                            {mov.reason}
-                          </p>
-                        ) : null}
-                      </div>
-                      <span
-                        className={`shrink-0 font-bold ${
-                          mov.quantity_delta >= 0
-                            ? "text-emerald-700"
-                            : "text-rose-700"
-                        }`}
+              {loadingHistory ? (
+                <div className="py-8 text-center text-xs text-gray-500">
+                  Carregando movimentações...
+                </div>
+              ) : historyMovements.length === 0 ? (
+                <div className="py-8 text-center text-xs text-gray-500">
+                  Nenhuma movimentação registrada ainda.
+                </div>
+              ) : (
+                <div className="divide-y divide-gray-100">
+                  {historyMovements.map((mov) => {
+                    const unitSuffix =
+                      historyItem.unit_type === "UNIT" ? "un" : "g";
+                    const deltaFormatted =
+                      mov.quantity_delta > 0
+                        ? `+${mov.quantity_delta}${unitSuffix}`
+                        : `${mov.quantity_delta}${unitSuffix}`;
+
+                    return (
+                      <div
+                        key={mov.id}
+                        className="flex items-start justify-between gap-3 py-2.5 text-xs"
                       >
-                        {deltaFormatted}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant={getMovementBadgeVariant(mov.type)}>
+                              {MOVEMENT_TYPE_LABELS[mov.type]}
+                            </Badge>
+                            <span className="text-[11px] text-gray-400">
+                              {formatMaceioDateTime(mov.created_at)}
+                            </span>
+                          </div>
+                          {mov.reason ? (
+                            <p className="text-[11px] text-gray-600">
+                              {mov.reason}
+                            </p>
+                          ) : null}
+                        </div>
+                        <span
+                          className={`shrink-0 font-bold ${
+                            mov.quantity_delta >= 0
+                              ? "text-emerald-700"
+                              : "text-rose-700"
+                          }`}
+                        >
+                          {deltaFormatted}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center justify-end gap-3 border-t border-black/10 bg-gray-50/70 px-6 py-4">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setHistoryItem(null)}
+              >
+                Fechar
+              </Button>
+            </div>
           </div>
         ) : null}
+      </BottomSheetModal>
+
+      {/* Modal Gerar Insumos do Cardápio */}
+      <BottomSheetModal
+        open={syncModalOpen}
+        onOpenChange={setSyncModalOpen}
+        title="Gerar Insumos a partir do Cardápio"
+        hideDefaultClose={true}
+        className="max-w-3xl w-full max-h-[90vh]"
+      >
+        <div className="flex max-h-[90vh] flex-col">
+          <div className="flex shrink-0 items-center justify-between border-b border-black/10 px-6 py-4">
+            <div>
+              <h2 className="text-base font-semibold text-gray-900">
+                Gerar Insumos do Cardápio
+              </h2>
+              <p className="text-xs text-gray-500">
+                Revise e ajuste os ingredientes extraídos das descrições antes
+                de salvar.
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Fechar"
+              onClick={() => setSyncModalOpen(false)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto p-6">
+            {syncError ? (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {syncError}
+              </div>
+            ) : null}
+
+            {loadingSyncPreview ? (
+              <div className="flex items-center justify-center py-12 text-sm text-gray-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Analisando produtos, descrições e adicionais do cardápio...
+              </div>
+            ) : (
+              <>
+                {/* Resumo */}
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="rounded-lg border border-black/10 bg-gray-50 p-2.5 text-xs">
+                    <p className="text-gray-500">Novos Insumos</p>
+                    <p className="mt-0.5 text-lg font-bold text-gray-900">
+                      {syncSummaryCounts.createCount}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-black/10 bg-gray-50 p-2.5 text-xs">
+                    <p className="text-gray-500">Reaproveitados</p>
+                    <p className="mt-0.5 text-lg font-bold text-emerald-700">
+                      {syncSummaryCounts.reuseCount}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-black/10 bg-gray-50 p-2.5 text-xs">
+                    <p className="text-gray-500">Vínculos Receita</p>
+                    <p className="mt-0.5 text-lg font-bold text-gray-900">
+                      {syncSummaryCounts.recipeCount}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-black/10 bg-gray-50 p-2.5 text-xs">
+                    <p className="text-gray-500">Vínculos Combo</p>
+                    <p className="mt-0.5 text-lg font-bold text-blue-700">
+                      {syncSummaryCounts.comboCount}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Subtabs do modal */}
+                <div className="flex flex-wrap gap-1.5 border-b border-black/10 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => setSyncTab("ITEMS")}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      syncTab === "ITEMS"
+                        ? "bg-zinc-900 text-white"
+                        : "bg-gray-100 text-gray-700"
+                    }`}
+                  >
+                    Insumos ({syncItemsDraft.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncTab("RECIPES")}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      syncTab === "RECIPES"
+                        ? "bg-zinc-900 text-white"
+                        : "bg-gray-100 text-gray-700"
+                    }`}
+                  >
+                    Por Produto ({syncRecipesDraft.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSyncTab("COMBOS")}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      syncTab === "COMBOS"
+                        ? "bg-zinc-900 text-white"
+                        : "bg-gray-100 text-gray-700"
+                    }`}
+                  >
+                    Vínculos de Combo ({syncAddonLinksDraft.length})
+                  </button>
+                </div>
+
+                {syncTab === "ITEMS" ? (
+                  syncItemsDraft.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-gray-500">
+                      Nenhum ingrediente detectado no cardápio atual.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {syncItemsDraft.map((item, idx) => (
+                        <div
+                          key={item.temp_key}
+                          className="rounded-lg border border-black/10 bg-white p-3 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={item.included}
+                              onChange={(e) =>
+                                setSyncItemsDraft((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx
+                                      ? { ...row, included: e.target.checked }
+                                      : row
+                                  )
+                                )
+                              }
+                              className="h-4 w-4 rounded"
+                            />
+                            <Input
+                              value={item.name}
+                              disabled={item.action === "REUSE"}
+                              onChange={(e) =>
+                                setSyncItemsDraft((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx
+                                      ? { ...row, name: e.target.value }
+                                      : row
+                                  )
+                                )
+                              }
+                              className="h-9 flex-1 min-w-[160px] text-xs"
+                            />
+                            <select
+                              value={item.unit_type}
+                              disabled={item.action === "REUSE"}
+                              onChange={(e) =>
+                                setSyncItemsDraft((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx
+                                      ? {
+                                          ...row,
+                                          unit_type: e.target
+                                            .value as InventoryUnitType,
+                                        }
+                                      : row
+                                  )
+                                )
+                              }
+                              className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-xs"
+                            >
+                              <option value="UNIT">Unidade</option>
+                              <option value="WEIGHT_PORTION">
+                                Peso / Porção
+                              </option>
+                            </select>
+                            {item.unit_type === "WEIGHT_PORTION" ? (
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  type="number"
+                                  step="1"
+                                  min="1"
+                                  disabled={item.action === "REUSE"}
+                                  value={item.portion_weight_grams}
+                                  onChange={(e) =>
+                                    setSyncItemsDraft((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx
+                                          ? {
+                                              ...row,
+                                              portion_weight_grams:
+                                                e.target.value,
+                                            }
+                                          : row
+                                      )
+                                    )
+                                  }
+                                  className="h-9 w-20 text-xs"
+                                />
+                                <span className="text-[11px] text-gray-500">
+                                  g/porção
+                                </span>
+                              </div>
+                            ) : null}
+                            <Badge
+                              variant={
+                                item.action === "REUSE" ? "success" : "soft"
+                              }
+                            >
+                              {item.action === "REUSE" ? "Já existe" : "Novo"}
+                            </Badge>
+                          </div>
+                          <p className="pl-6 text-[11px] text-gray-500">
+                            Usado em: {item.source_products.join(", ")}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : syncTab === "RECIPES" ? (
+                  <div className="space-y-3">
+                    {syncRecipesDraft.map((pr, pIdx) => (
+                      <div
+                        key={pr.product_id}
+                        className="rounded-lg border border-black/10 bg-gray-50/60 p-3 space-y-2"
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-gray-900">
+                            {pr.product_name}{" "}
+                            {pr.category_name ? (
+                              <span className="font-normal text-gray-500">
+                                ({pr.category_name})
+                              </span>
+                            ) : null}
+                          </p>
+                          {pr.description ? (
+                            <p className="text-[11px] text-gray-500">
+                              {pr.description}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {pr.lines.map((line, lIdx) => {
+                            const matchedItem = syncItemsDraft.find(
+                              (it) => it.temp_key === line.temp_key
+                            );
+                            const unitText =
+                              matchedItem?.unit_type === "WEIGHT_PORTION"
+                                ? `porções (${matchedItem.portion_weight_grams}g)`
+                                : "un";
+
+                            return (
+                              <div
+                                key={`${pr.product_id}-${line.temp_key}`}
+                                className="flex items-center justify-between gap-2 rounded bg-white px-2.5 py-1.5 text-xs border border-black/5"
+                              >
+                                <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={line.included}
+                                    onChange={(e) =>
+                                      setSyncRecipesDraft((prev) =>
+                                        prev.map((row, i) =>
+                                          i === pIdx
+                                            ? {
+                                                ...row,
+                                                lines: row.lines.map((ln, j) =>
+                                                  j === lIdx
+                                                    ? {
+                                                        ...ln,
+                                                        included:
+                                                          e.target.checked,
+                                                      }
+                                                    : ln
+                                                ),
+                                              }
+                                            : row
+                                        )
+                                      )
+                                    }
+                                    className="h-3.5 w-3.5 rounded"
+                                  />
+                                  <span className="truncate font-medium text-gray-800">
+                                    {matchedItem?.name ?? line.inventory_name}
+                                  </span>
+                                  {line.already_linked ? (
+                                    <Badge variant="neutral">Já vinculado</Badge>
+                                  ) : null}
+                                </label>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    value={line.quantity_consumed}
+                                    onChange={(e) =>
+                                      setSyncRecipesDraft((prev) =>
+                                        prev.map((row, i) =>
+                                          i === pIdx
+                                            ? {
+                                                ...row,
+                                                lines: row.lines.map((ln, j) =>
+                                                  j === lIdx
+                                                    ? {
+                                                        ...ln,
+                                                        quantity_consumed:
+                                                          e.target.value,
+                                                      }
+                                                    : ln
+                                                ),
+                                              }
+                                            : row
+                                        )
+                                      )
+                                    }
+                                    className="h-8 w-20 text-xs"
+                                  />
+                                  <span className="text-[11px] text-gray-500">
+                                    {unitText}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : syncAddonLinksDraft.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-gray-500">
+                    Nenhuma sugestão automática de vínculo entre adicionais de
+                    combo e produtos encontrada.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {syncAddonLinksDraft.map((link, idx) => (
+                      <label
+                        key={link.addon_item_id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-black/10 bg-white p-3 text-xs cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            disabled={link.already_linked}
+                            checked={link.included}
+                            onChange={(e) =>
+                              setSyncAddonLinksDraft((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx
+                                    ? { ...row, included: e.target.checked }
+                                    : row
+                                )
+                              )
+                            }
+                            className="h-4 w-4 rounded"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-gray-900">
+                              Adicional &ldquo;{link.addon_item_name}&rdquo; (em{" "}
+                              {link.parent_product_name})
+                            </p>
+                            <p className="truncate text-[11px] text-gray-500">
+                              Vincular ao produto:{" "}
+                              <strong>{link.suggested_product_name}</strong>
+                            </p>
+                          </div>
+                        </div>
+                        <Badge
+                          variant={link.already_linked ? "success" : "soft"}
+                        >
+                          {link.already_linked ? "Já vinculado" : "Sugerido"}
+                        </Badge>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-black/10 bg-gray-50/70 px-6 py-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSyncModalOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmSyncFromMenu}
+              disabled={loadingSyncPreview || applyingSync}
+            >
+              {applyingSync
+                ? "Cadastrando..."
+                : "Confirmar e Cadastrar Tudo"}
+            </Button>
+          </div>
+        </div>
       </BottomSheetModal>
     </div>
   );
