@@ -109,7 +109,7 @@ export function CashClosingReceipt({
           ) : null}
         </section>
 
-        {/* Explicit 3-channel breakdown */}
+        {/* Explicit 4-channel breakdown */}
         <section className="space-y-1 border-b border-dashed border-black py-2">
           <p className="font-bold uppercase">VENDAS POR CANAL</p>
           <div className="flex justify-between gap-2">
@@ -119,6 +119,14 @@ export function CashClosingReceipt({
           <div className="flex justify-between gap-2">
             <span>iFood ({summary.channels.ifood.count})</span>
             <span>{formatBRL(summary.channels.ifood.total)}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span>
+              99Food ({(summary.channels.ninety_nine_food ?? { count: 0, total: 0 }).count})
+            </span>
+            <span>
+              {formatBRL((summary.channels.ninety_nine_food ?? { count: 0, total: 0 }).total)}
+            </span>
           </div>
           <div className="flex justify-between gap-2">
             <span>Local ({summary.channels.local.count})</span>

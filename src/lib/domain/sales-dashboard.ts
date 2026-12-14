@@ -48,6 +48,7 @@ export interface SalesDashboardData {
   channels: {
     own_delivery: ChannelBreakdownEntry;
     ifood: ChannelBreakdownEntry;
+    ninety_nine_food: ChannelBreakdownEntry;
     local: ChannelBreakdownEntry;
   };
   payments: {
@@ -167,6 +168,7 @@ export function aggregateSalesDashboard(params: {
   const channels = {
     own_delivery: { count: 0, total: 0 },
     ifood: { count: 0, total: 0 },
+    ninety_nine_food: { count: 0, total: 0 },
     local: { count: 0, total: 0 },
   };
 
@@ -220,6 +222,8 @@ export function aggregateSalesDashboard(params: {
       addEntry(channels.own_delivery, orderTotal);
     } else if (channel === "IFOOD") {
       addEntry(channels.ifood, orderTotal);
+    } else if (channel === "99FOOD") {
+      addEntry(channels.ninety_nine_food, orderTotal);
     } else {
       addEntry(channels.local, orderTotal);
     }

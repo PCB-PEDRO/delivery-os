@@ -13,6 +13,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Smartphone,
   Unlock,
   Volume2,
   VolumeX,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
+import { AddOrderItemsModal } from "@/components/admin/add-order-items-modal";
 import {
   playOrderChime,
   playUrgentOrderChime,
@@ -44,6 +46,7 @@ import {
   formatMaceioTime,
   getNextPrimaryStatus,
   getOrderStatusLabel,
+  isOrderOpenForItemAppend,
 } from "@/lib/domain/order-status";
 import {
   buildReceiptUrl,
@@ -57,17 +60,20 @@ import type { CourierLocation, OrderStatus, Profile } from "@/types/database";
 type KdsTab = "operation" | "dispatched" | "pay_later" | "concluded";
 
 const OPERATION_COLUMNS: {
-  status: "PENDING" | "PREPARING";
+  id: "PENDING" | "PREPARING";
+  statuses: OrderStatus[];
   title: string;
   accent: string;
 }[] = [
   {
-    status: "PENDING",
+    id: "PENDING",
+    statuses: ["PENDING"],
     title: "Novos",
     accent: "border-t-amber-500",
   },
   {
-    status: "PREPARING",
+    id: "PREPARING",
+    statuses: ["PREPARING", "READY"],
     title: "Em Preparo",
     accent: "border-t-blue-500",
   },
@@ -109,6 +115,7 @@ interface KdsOrderCardProps {
   locationByCourier: Map<string, CourierLocation>;
   isUpdating: boolean;
   isOverdue: boolean;
+  isCashOpen: boolean;
   showFullDate?: boolean;
   onUpdateOrder: (
     order: Pick<OrderWithItems, "id" | "delivery_type">,
@@ -116,6 +123,7 @@ interface KdsOrderCardProps {
   ) => void;
   onOpenDetail: (order: OrderWithItems) => void;
   onOpenSettle: (order: OrderWithItems) => void;
+  onOpenAddItems: (order: OrderWithItems) => void;
 }
 
 function KdsOrderCard({
@@ -124,21 +132,31 @@ function KdsOrderCard({
   locationByCourier,
   isUpdating,
   isOverdue,
+  isCashOpen,
   showFullDate = false,
   onUpdateOrder,
   onOpenDetail,
   onOpenSettle,
+  onOpenAddItems,
 }: KdsOrderCardProps) {
   const nextStatus = getNextPrimaryStatus(order.status, order.delivery_type);
   const isPayLater = order.payment_status === "PAY_LATER";
+  const isReady = order.status === "READY";
+  const canAppendItems = isOrderOpenForItemAppend(order);
 
   return (
     <article
       className={`flex flex-col justify-between rounded-lg border border-black/10 bg-white p-3.5 shadow-xs space-y-2.5 ${
-        isOverdue ? "ring-2 ring-red-400/80" : ""
+        isOverdue
+          ? "ring-2 ring-red-400/80"
+          : isReady
+          ? "ring-2 ring-emerald-500/80 bg-emerald-50/30"
+          : ""
       } ${
         order.origin === "IFOOD"
           ? "border-l-4 border-l-red-600"
+          : order.origin === "99FOOD"
+          ? "border-l-4 border-l-amber-400"
           : order.origin === "COUNTER"
           ? "border-l-4 border-l-indigo-600"
           : ""
@@ -155,6 +173,10 @@ function KdsOrderCard({
                 <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
                   iFood
                 </span>
+              ) : order.origin === "99FOOD" ? (
+                <span className="inline-flex items-center rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-950">
+                  99Food
+                </span>
               ) : order.origin === "COUNTER" ? (
                 <span className="inline-flex items-center rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
                   Balcão
@@ -167,12 +189,18 @@ function KdsOrderCard({
                   Comanda Aberta
                 </span>
               ) : null}
+              {isReady ? (
+                <span className="inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                  Pronto p/ Retirar
+                </span>
+              ) : null}
               {isOverdue ? (
                 <span className="inline-flex animate-pulse items-center rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
                   +5 min sem resposta
                 </span>
               ) : null}
-              {order.origin === "IFOOD" && order.external_id ? (
+              {(order.origin === "IFOOD" || order.origin === "99FOOD") &&
+              order.external_id ? (
                 <span className="font-mono text-[10px] text-gray-400">
                   #{order.external_id.slice(-6)}
                 </span>
@@ -300,14 +328,43 @@ function KdsOrderCard({
             size="sm"
             disabled={isUpdating}
             onClick={() => onUpdateOrder(order, { status: nextStatus })}
-            className="min-h-[36px] flex-1 bg-zinc-900 text-xs text-white hover:bg-zinc-800"
+            className={`min-h-[36px] flex-1 text-xs text-white ${
+              nextStatus === "CONCLUDED" &&
+              order.delivery_type !== "DELIVERY" &&
+              order.status === "PREPARING"
+                ? "bg-emerald-700 hover:bg-emerald-800"
+                : "bg-zinc-900 hover:bg-zinc-800"
+            }`}
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             {nextStatus === "PREPARING"
               ? "Preparar"
               : nextStatus === "DISPATCHED"
               ? "Despachar"
+              : nextStatus === "CONCLUDED" &&
+                order.delivery_type !== "DELIVERY" &&
+                order.status === "PREPARING"
+              ? "Pronto"
               : "Concluir"}
+          </Button>
+        ) : null}
+
+        {canAppendItems ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!isCashOpen}
+            onClick={() => onOpenAddItems(order)}
+            title={
+              isCashOpen
+                ? "Adicionar novos itens a este pedido"
+                : "Abra o caixa para adicionar itens"
+            }
+            className="min-h-[36px] border-black/15 px-2.5 text-xs font-semibold text-gray-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Itens
           </Button>
         ) : null}
 
@@ -378,6 +435,8 @@ export function KdsBoard() {
   const [settleTarget, setSettleTarget] = React.useState<OrderWithItems | null>(
     null
   );
+  const [addItemsTarget, setAddItemsTarget] =
+    React.useState<OrderWithItems | null>(null);
   const [autoPrintEnabled, setAutoPrintEnabled] = React.useState(true);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const [openCashRegister, setOpenCashRegister] = React.useState<{
@@ -411,13 +470,18 @@ export function KdsBoard() {
   };
 
   const seenOrderIdsRef = React.useRef<Set<string> | null>(null);
+  const locallyPrintedOrderIdsRef = React.useRef<Set<string>>(new Set());
   const soundEnabledRef = React.useRef(soundEnabled);
+  const autoPrintEnabledRef = React.useRef(autoPrintEnabled);
   const ordersRef = React.useRef<OrderWithItems[]>(orders);
   const isCashOpenRef = React.useRef(Boolean(openCashRegister));
 
   React.useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
+  React.useEffect(() => {
+    autoPrintEnabledRef.current = autoPrintEnabled;
+  }, [autoPrintEnabled]);
   React.useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
@@ -469,14 +533,31 @@ export function KdsBoard() {
           return;
         }
         const nextOrders = body.orders ?? [];
-        const { nextSeenIds, newlyArrivedPending } = detectNewOrders(
-          seenOrderIdsRef.current,
-          nextOrders
-        );
+        const {
+          nextSeenIds,
+          newlyArrivedPending,
+          newlyArrivedPreparing,
+        } = detectNewOrders(seenOrderIdsRef.current, nextOrders);
         seenOrderIdsRef.current = nextSeenIds;
 
         if (newlyArrivedPending.length > 0 && soundEnabledRef.current) {
           playOrderChime();
+        }
+
+        if (
+          autoPrintEnabledRef.current &&
+          newlyArrivedPreparing.length > 0
+        ) {
+          for (const prepOrder of newlyArrivedPreparing) {
+            if (!locallyPrintedOrderIdsRef.current.has(prepOrder.id)) {
+              locallyPrintedOrderIdsRef.current.add(prepOrder.id);
+              window.open(
+                buildReceiptUrl(prepOrder.id, "kitchen", true),
+                "_blank",
+                "width=420,height=680"
+              );
+            }
+          }
         }
 
         setOrders(nextOrders);
@@ -581,6 +662,11 @@ export function KdsBoard() {
           .on(
             "postgres_changes",
             { event: "DELETE", schema: "public", table: "orders" },
+            scheduleSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "INSERT", schema: "public", table: "order_items" },
             scheduleSilentRefresh
           )
           .on(
@@ -693,7 +779,10 @@ export function KdsBoard() {
 
   const pendingCount = orders.filter((o) => o.status === "PENDING").length;
   const operationCount = filteredOrders.filter(
-    (o) => o.status === "PENDING" || o.status === "PREPARING"
+    (o) =>
+      o.status === "PENDING" ||
+      o.status === "PREPARING" ||
+      o.status === "READY"
   ).length;
   const dispatchedOrders = filteredOrders.filter(
     (o) => o.status === "DISPATCHED"
@@ -802,6 +891,14 @@ export function KdsBoard() {
               className="h-9 pl-8 text-xs"
             />
           </div>
+
+          <Link
+            href="/garcom"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            Modo Garçom
+          </Link>
 
           <Button
             type="button"
@@ -1019,13 +1116,13 @@ export function KdsBoard() {
       ) : activeTab === "operation" ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {OPERATION_COLUMNS.map((col) => {
-            const colOrders = filteredOrders.filter(
-              (o) => o.status === col.status
+            const colOrders = filteredOrders.filter((o) =>
+              col.statuses.includes(o.status)
             );
 
             return (
               <section
-                key={col.status}
+                key={col.id}
                 className={`flex min-h-[420px] flex-col rounded-xl border border-black/10 border-t-4 ${col.accent} bg-gray-50/70`}
               >
                 <div className="flex items-center justify-between border-b border-black/[0.06] bg-white px-4 py-3 rounded-t-lg">
@@ -1049,9 +1146,13 @@ export function KdsBoard() {
                         locationByCourier={locationByCourier}
                         isUpdating={updatingOrderId === order.id}
                         isOverdue={isOrderPendingOverdue(order, nowMs)}
+                        isCashOpen={
+                          !cashRegisterLoaded || Boolean(openCashRegister)
+                        }
                         onUpdateOrder={updateOrder}
                         onOpenDetail={setDetailOrder}
                         onOpenSettle={setSettleTarget}
+                        onOpenAddItems={setAddItemsTarget}
                       />
                     ))
                   )}
@@ -1075,9 +1176,11 @@ export function KdsBoard() {
                 locationByCourier={locationByCourier}
                 isUpdating={updatingOrderId === order.id}
                 isOverdue={false}
+                isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
                 onUpdateOrder={updateOrder}
                 onOpenDetail={setDetailOrder}
                 onOpenSettle={setSettleTarget}
+                onOpenAddItems={setAddItemsTarget}
               />
             ))}
           </div>
@@ -1123,10 +1226,12 @@ export function KdsBoard() {
                   locationByCourier={locationByCourier}
                   isUpdating={updatingOrderId === order.id}
                   isOverdue={false}
+                  isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
                   showFullDate
                   onUpdateOrder={updateOrder}
                   onOpenDetail={setDetailOrder}
                   onOpenSettle={setSettleTarget}
+                  onOpenAddItems={setAddItemsTarget}
                 />
               ))}
             </div>
@@ -1146,10 +1251,12 @@ export function KdsBoard() {
               locationByCourier={locationByCourier}
               isUpdating={updatingOrderId === order.id}
               isOverdue={false}
+              isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
               showFullDate={dateScope === "all"}
               onUpdateOrder={updateOrder}
               onOpenDetail={setDetailOrder}
               onOpenSettle={setSettleTarget}
+              onOpenAddItems={setAddItemsTarget}
             />
           ))}
         </div>
@@ -1304,6 +1411,23 @@ export function KdsBoard() {
             </div>
 
             <div className="flex flex-col gap-2">
+              {isOrderOpenForItemAppend(detailOrder) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={cashRegisterLoaded && !openCashRegister}
+                  onClick={() => {
+                    const target = detailOrder;
+                    setDetailOrder(null);
+                    setAddItemsTarget(target);
+                  }}
+                  className="min-h-[44px] w-full border-zinc-900 text-sm font-semibold text-zinc-900 hover:bg-zinc-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  Adicionar Itens ao Pedido
+                </Button>
+              ) : null}
+
               {detailOrder.payment_status === "PAY_LATER" &&
               detailOrder.status !== "CANCELLED" ? (
                 <Button
@@ -1351,6 +1475,20 @@ export function KdsBoard() {
         onOpenChange={setPosOpen}
         isCashRegisterOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
         onOrderCreated={() => fetchOrders({ silent: true })}
+        onOrderPrinted={(orderId) => {
+          locallyPrintedOrderIdsRef.current.add(orderId);
+        }}
+      />
+
+      {/* Append Items Modal */}
+      <AddOrderItemsModal
+        order={addItemsTarget}
+        open={Boolean(addItemsTarget)}
+        onOpenChange={(open) => {
+          if (!open) setAddItemsTarget(null);
+        }}
+        isCashRegisterOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
+        onItemsAdded={() => fetchOrders({ silent: true })}
       />
 
       {/* Settle Payment Modal */}

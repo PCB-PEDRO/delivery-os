@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Loader2, RefreshCw, Save, Sparkles, Upload } from "lucide-react";
+import { Check, Copy, Loader2, RefreshCw, Save, Sparkles, Upload } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { IfoodConfigStatus } from "@/lib/ifood/config";
+import type { NinetyNineFoodConfigStatus } from "@/lib/integrations/99food/config";
 import { mockStoreSettings } from "@/lib/mock-data";
 import { formatBRL } from "@/lib/utils/currency";
 import { buildThemeCssVariables } from "@/lib/utils/theme";
@@ -47,14 +48,27 @@ export function SettingsManager() {
     ok: boolean;
     message: string;
   } | null>(null);
+  const [ninetyNineFoodConfig, setNinetyNineFoodConfig] =
+    React.useState<NinetyNineFoodConfigStatus | null>(null);
+  const [nnfSimulating, setNnfSimulating] = React.useState(false);
+  const [nnfFeedback, setNnfFeedback] = React.useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [webhookCopied, setWebhookCopied] = React.useState(false);
+  const [webhookUrl, setWebhookUrl] = React.useState("/api/99food/webhook");
 
   React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      setWebhookUrl(`${window.location.origin}/api/99food/webhook`);
+    }
     (async () => {
       try {
         const res = await fetch("/api/admin/settings", { cache: "no-store" });
         const data = (await res.json()) as {
           settings?: StoreSettings;
           ifoodConfig?: IfoodConfigStatus;
+          ninetyNineFoodConfig?: NinetyNineFoodConfigStatus;
           error?: string;
         };
         if (res.ok && data.settings) {
@@ -64,6 +78,9 @@ export function SettingsManager() {
         }
         if (data.ifoodConfig) {
           setIfoodConfig(data.ifoodConfig);
+        }
+        if (data.ninetyNineFoodConfig) {
+          setNinetyNineFoodConfig(data.ninetyNineFoodConfig);
         }
       } finally {
         setLoading(false);
@@ -121,6 +138,42 @@ export function SettingsManager() {
       });
     } finally {
       setIfoodSimulating(false);
+    }
+  };
+
+  const handleSimulateNinetyNineFood = async () => {
+    setNnfSimulating(true);
+    setNnfFeedback(null);
+    try {
+      const res = await fetch("/api/99food/simulate", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as {
+        displayNumber?: number;
+        action?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setNnfFeedback({
+          ok: false,
+          message: data.error ?? "Erro ao simular pedido 99Food.",
+        });
+        return;
+      }
+      setNnfFeedback({
+        ok: true,
+        message: `Pedido simulado 99Food #${data.displayNumber} injetado no KDS!`,
+      });
+    } finally {
+      setNnfSimulating(false);
+    }
+  };
+
+  const handleCopyWebhookUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setWebhookCopied(true);
+      setTimeout(() => setWebhookCopied(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
     }
   };
 
@@ -869,6 +922,183 @@ export function SettingsManager() {
                 }`}
               >
                 {ifoodFeedback.message}
+              </div>
+            ) : null}
+          </section>
+
+          {/* 99Food Open Platform Integration */}
+          <section className="rounded-xl border border-black/10 bg-white p-4 shadow-xs space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-gray-900">
+                  Integração 99Food (Open Platform)
+                </h2>
+                <p className="text-xs text-gray-500">
+                  Recebimento via webhook em tempo real com dedução automática
+                  de estoque por SKU.
+                </p>
+              </div>
+              <Badge
+                variant={
+                  ninetyNineFoodConfig?.isConfigured ? "success" : "neutral"
+                }
+              >
+                {ninetyNineFoodConfig?.isConfigured
+                  ? "Credenciais Configuradas"
+                  : "Modo Simulação"}
+              </Badge>
+            </div>
+
+            {ninetyNineFoodConfig ? (
+              <div className="flex flex-wrap gap-2 text-[11px]">
+                <Badge
+                  variant={
+                    ninetyNineFoodConfig.hasBaseUrl ? "success" : "neutral"
+                  }
+                >
+                  API_BASE_URL:{" "}
+                  {ninetyNineFoodConfig.hasBaseUrl ? "OK" : "Não definido"}
+                </Badge>
+                <Badge
+                  variant={
+                    ninetyNineFoodConfig.hasAppId ? "success" : "neutral"
+                  }
+                >
+                  APP_ID: {ninetyNineFoodConfig.hasAppId ? "OK" : "Não definido"}
+                </Badge>
+                <Badge
+                  variant={
+                    ninetyNineFoodConfig.hasAppSecret ? "success" : "neutral"
+                  }
+                >
+                  APP_SECRET:{" "}
+                  {ninetyNineFoodConfig.hasAppSecret ? "OK" : "Não definido"}
+                </Badge>
+                <Badge
+                  variant={
+                    ninetyNineFoodConfig.hasWebhookSecret
+                      ? "success"
+                      : "neutral"
+                  }
+                >
+                  WEBHOOK_SECRET:{" "}
+                  {ninetyNineFoodConfig.hasWebhookSecret
+                    ? "OK"
+                    : "Não definido"}
+                </Badge>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap gap-4 text-xs font-medium text-gray-700">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.ninety_nine_food_enabled)}
+                  onChange={(e) =>
+                    setSettings((p) => ({
+                      ...p,
+                      ninety_nine_food_enabled: e.target.checked,
+                    }))
+                  }
+                />
+                Ativar integração 99Food
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.ninety_nine_food_auto_accept)}
+                  onChange={(e) =>
+                    setSettings((p) => ({
+                      ...p,
+                      ninety_nine_food_auto_accept: e.target.checked,
+                    }))
+                  }
+                />
+                Aceite automático 99Food
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="nnf-store-id" className="mb-1">
+                  Store ID 99Food
+                </Label>
+                <Input
+                  id="nnf-store-id"
+                  placeholder="Ex: store_99food_12345"
+                  value={settings.ninety_nine_food_store_id ?? ""}
+                  onChange={(e) =>
+                    setSettings((p) => ({
+                      ...p,
+                      ninety_nine_food_store_id: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="nnf-webhook-url" className="mb-1">
+                  URL do Webhook (99Food)
+                </Label>
+                <div className="flex gap-1.5">
+                  <Input
+                    id="nnf-webhook-url"
+                    readOnly
+                    value={webhookUrl}
+                    className="bg-gray-50 font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCopyWebhookUrl}
+                    className="shrink-0"
+                  >
+                    {webhookCopied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {webhookCopied ? "Copiado" : "Copiar"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={nnfSimulating}
+                onClick={handleSimulateNinetyNineFood}
+              >
+                {nnfSimulating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                Simular Pedido 99Food
+              </Button>
+
+              <Link
+                href="/admin"
+                className="ml-1 text-xs font-medium text-blue-600 hover:underline"
+              >
+                Ver no KDS →
+              </Link>
+            </div>
+
+            {nnfFeedback ? (
+              <div
+                className={`rounded-lg border px-3 py-2 text-xs ${
+                  nnfFeedback.ok
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-amber-200 bg-amber-50 text-amber-800"
+                }`}
+              >
+                {nnfFeedback.message}
               </div>
             ) : null}
           </section>

@@ -235,6 +235,11 @@ export function SalesDashboard() {
                   barColor: "bg-red-600",
                 },
                 {
+                  label: "99Food",
+                  entry: data.channels.ninety_nine_food ?? { count: 0, total: 0 },
+                  barColor: "bg-amber-500",
+                },
+                {
                   label: "Local (Balcão / Mesa / Retirada)",
                   entry: data.channels.local,
                   barColor: "bg-indigo-600",

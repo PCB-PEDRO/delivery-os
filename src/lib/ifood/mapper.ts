@@ -32,10 +32,12 @@ export interface MappedIfoodOrder {
     created_at?: string;
   };
   items: Array<{
+    external_code?: string | null;
     product_name: string;
     quantity: number;
     unit_price: number;
     addons_json: SelectedAddon[];
+    addon_external_codes?: Array<string | null | undefined>;
     notes: string | null;
   }>;
   ifoodDisplayId: string | null;
@@ -117,10 +119,14 @@ export function mapIfoodOrderToInternal(
         : roundCurrency(Number(item.unitPrice ?? 0) + optionsSumPerUnit);
 
     return {
+      external_code: item.externalCode?.trim() || null,
       product_name: item.name,
       quantity,
       unit_price: computedUnitPrice,
       addons_json: addons,
+      addon_external_codes: (item.options ?? []).map(
+        (opt) => opt.externalCode?.trim() || null
+      ),
       notes: item.observations?.trim() || null,
     };
   });
@@ -192,6 +198,8 @@ export function mapStatusToIfoodAction(
   switch (newStatus) {
     case "PREPARING":
       return "confirm";
+    case "READY":
+      return deliveryType === "PICKUP" ? "readyToPickup" : null;
     case "DISPATCHED":
       return "dispatch";
     case "CONCLUDED":

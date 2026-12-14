@@ -3,6 +3,7 @@ import { parseAdminJson } from "@/lib/auth/admin-crud";
 import { requireAdminApi } from "@/lib/auth/server-admin";
 import { storeSettingsUpdateSchema } from "@/lib/domain/admin-schemas";
 import { getIfoodConfigStatus } from "@/lib/ifood/config";
+import { getNinetyNineFoodConfigStatus } from "@/lib/integrations/99food/config";
 import { mockStoreSettings } from "@/lib/mock-data";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -25,13 +26,19 @@ export async function GET() {
   }
 
   const ifoodConfig = getIfoodConfigStatus();
+  const ninetyNineFoodConfig = getNinetyNineFoodConfigStatus();
 
   if (!data) {
-    return NextResponse.json({ settings: mockStoreSettings, ifoodConfig });
+    return NextResponse.json({
+      settings: mockStoreSettings,
+      ifoodConfig,
+      ninetyNineFoodConfig,
+    });
   }
 
   return NextResponse.json({
     ifoodConfig,
+    ninetyNineFoodConfig,
     settings: {
       ...mockStoreSettings,
       ...data,
@@ -41,6 +48,13 @@ export async function GET() {
         data.free_delivery_min_value !== undefined
           ? Number(data.free_delivery_min_value)
           : null,
+      ninety_nine_food_enabled: Boolean(data.ninety_nine_food_enabled ?? false),
+      ninety_nine_food_store_id: data.ninety_nine_food_store_id
+        ? String(data.ninety_nine_food_store_id)
+        : null,
+      ninety_nine_food_auto_accept: Boolean(
+        data.ninety_nine_food_auto_accept ?? false
+      ),
     },
   });
 }
@@ -73,21 +87,35 @@ export async function PUT(request: Request) {
   };
 
   if (existing?.id) {
-    const { data, error } = await admin
+    let updateRes = await admin
       .from("store_settings")
       .update(payload)
       .eq("id", existing.id)
       .select("*")
       .single();
 
-    if (error) {
+    if (updateRes.error && updateRes.error.code === "42703") {
+      // Fallback before migration 0010 adds ninety_nine_food_* columns
+      const legacyPayload: Record<string, unknown> = { ...payload };
+      delete legacyPayload.ninety_nine_food_enabled;
+      delete legacyPayload.ninety_nine_food_store_id;
+      delete legacyPayload.ninety_nine_food_auto_accept;
+      updateRes = await admin
+        .from("store_settings")
+        .update(legacyPayload)
+        .eq("id", existing.id)
+        .select("*")
+        .single();
+    }
+
+    if (updateRes.error) {
       return NextResponse.json(
         { error: "Erro ao salvar configurações." },
         { status: 500 }
       );
     }
 
-    return NextResponse.json({ settings: data });
+    return NextResponse.json({ settings: updateRes.data });
   }
 
   const { data, error } = await admin

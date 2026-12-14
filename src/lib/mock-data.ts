@@ -34,6 +34,9 @@ export const mockStoreSettings: StoreSettings = {
   min_order_value: 25,
   free_delivery_min_value: 80,
   auto_accept_ifood: true,
+  ninety_nine_food_enabled: false,
+  ninety_nine_food_store_id: null,
+  ninety_nine_food_auto_accept: false,
   theme_json: {
     primary_color: "#ECB90B",
     primary_contrast_color: "#FFFFFF",

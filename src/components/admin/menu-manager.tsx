@@ -77,6 +77,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [prodFractionalRule, setProdFractionalRule] =
     React.useState<FractionalPricingRule>("HIGHEST");
   const [prodAvailable, setProdAvailable] = React.useState(true);
+  const [prodExternalCode, setProdExternalCode] = React.useState("");
   const [uploadingImage, setUploadingImage] = React.useState(false);
   const [prodRecipeDrafts, setProdRecipeDrafts] = React.useState<
     Array<{ inventory_item_id: string; quantity_consumed: string }>
@@ -102,7 +103,18 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [newGroupMin, setNewGroupMin] = React.useState("0");
   const [newGroupMax, setNewGroupMax] = React.useState("1");
   const [newItemDrafts, setNewItemDrafts] = React.useState<
-    Record<string, { name: string; price: string; linkedProductId: string }>
+    Record<
+      string,
+      {
+        name: string;
+        price: string;
+        linkedProductId: string;
+        externalCode: string;
+      }
+    >
+  >({});
+  const [addonSkuDrafts, setAddonSkuDrafts] = React.useState<
+    Record<string, string>
   >({});
 
   const loadMenu = React.useCallback(async () => {
@@ -227,6 +239,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdFractional(false);
     setProdFractionalRule("HIGHEST");
     setProdAvailable(true);
+    setProdExternalCode("");
     setProdRecipeDrafts([]);
     setSelectedInventoryToAdd(inventoryItems[0]?.id ?? "");
     setQuickInvOpen(false);
@@ -245,6 +258,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdFractional(prod.allow_fractional);
     setProdFractionalRule(prod.fractional_pricing_rule ?? "HIGHEST");
     setProdAvailable(prod.available);
+    setProdExternalCode(prod.external_code ?? "");
     const linked = productRecipes
       .filter((r) => r.product_id === prod.id)
       .map((r) => ({
@@ -410,6 +424,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         allow_fractional: prodFractional,
         fractional_pricing_rule: prodFractional ? prodFractionalRule : null,
         available: prodAvailable,
+        external_code: prodExternalCode.trim() || null,
       };
       const url = editingProd
         ? `/api/admin/products/${editingProd.id}`
@@ -534,16 +549,20 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     const draft = newItemDrafts[groupId];
     if (!draft || !draft.name.trim()) return;
     setError(null);
+    const payload: Record<string, unknown> = {
+      group_id: groupId,
+      name: draft.name.trim(),
+      price: Number((draft.price || "0").replace(",", ".")) || 0,
+      available: true,
+      linked_product_id: draft.linkedProductId || null,
+    };
+    if (!isAttendant && draft.externalCode.trim()) {
+      payload.external_code = draft.externalCode.trim();
+    }
     const res = await fetch("/api/admin/addon-items", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        group_id: groupId,
-        name: draft.name.trim(),
-        price: Number((draft.price || "0").replace(",", ".")) || 0,
-        available: true,
-        linked_product_id: draft.linkedProductId || null,
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -552,8 +571,33 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     }
     setNewItemDrafts((prev) => ({
       ...prev,
-      [groupId]: { name: "", price: "0", linkedProductId: "" },
+      [groupId]: {
+        name: "",
+        price: "0",
+        linkedProductId: "",
+        externalCode: "",
+      },
     }));
+    await loadMenu();
+  };
+
+  const updateAddonItemExternalCode = async (
+    item: AddonItem,
+    rawCode: string
+  ) => {
+    const nextCode = rawCode.trim() || null;
+    if ((item.external_code ?? null) === nextCode) return;
+    setError(null);
+    const res = await fetch(`/api/admin/addon-items/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ external_code: nextCode }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(body.error ?? "Erro ao atualizar código externo do adicional.");
+      return;
+    }
     await loadMenu();
   };
 
@@ -926,6 +970,22 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
               value={prodDesc}
               onChange={(e) => setProdDesc(e.target.value)}
             />
+          </div>
+
+          <div>
+            <Label htmlFor="prod-sku" className="mb-1">
+              Código Externo / SKU (iFood / 99Food)
+            </Label>
+            <Input
+              id="prod-sku"
+              placeholder="Ex: BURGER-01 ou código PDV da plataforma"
+              value={prodExternalCode}
+              onChange={(e) => setProdExternalCode(e.target.value)}
+            />
+            <p className="mt-1 text-[11px] text-gray-500">
+              Opcional: usado para vincular pedidos externos ao estoque com
+              precisão.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -1451,6 +1511,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                     name: "",
                     price: "0",
                     linkedProductId: "",
+                    externalCode: "",
                   };
 
                   return (
@@ -1547,28 +1608,52 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                                 </div>
                               </div>
                               {!isAttendant ? (
-                                <select
-                                  aria-label={`Vincular ${item.name} a produto do cardápio`}
-                                  value={item.linked_product_id ?? ""}
-                                  onChange={(e) =>
-                                    updateAddonItemLinkedProduct(
-                                      item.id,
-                                      e.target.value || null
-                                    )
-                                  }
-                                  className="h-7 w-full rounded border border-black/10 bg-gray-50 px-2 text-[11px] text-gray-600"
-                                >
-                                  <option value="">
-                                    Sem vínculo com produto (pausa independente)
-                                  </option>
-                                  {products
-                                    .filter((p) => p.id !== addonProduct.id)
-                                    .map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        Vincular a: {p.name}
-                                      </option>
-                                    ))}
-                                </select>
+                                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_140px]">
+                                  <select
+                                    aria-label={`Vincular ${item.name} a produto do cardápio`}
+                                    value={item.linked_product_id ?? ""}
+                                    onChange={(e) =>
+                                      updateAddonItemLinkedProduct(
+                                        item.id,
+                                        e.target.value || null
+                                      )
+                                    }
+                                    className="h-7 w-full rounded border border-black/10 bg-gray-50 px-2 text-[11px] text-gray-600"
+                                  >
+                                    <option value="">
+                                      Sem vínculo com produto (pausa independente)
+                                    </option>
+                                    {products
+                                      .filter((p) => p.id !== addonProduct.id)
+                                      .map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                          Vincular a: {p.name}
+                                        </option>
+                                      ))}
+                                  </select>
+                                  <Input
+                                    aria-label={`Código Externo / SKU de ${item.name}`}
+                                    placeholder="SKU iFood/99Food"
+                                    value={
+                                      addonSkuDrafts[item.id] ??
+                                      item.external_code ??
+                                      ""
+                                    }
+                                    onChange={(e) =>
+                                      setAddonSkuDrafts((prev) => ({
+                                        ...prev,
+                                        [item.id]: e.target.value,
+                                      }))
+                                    }
+                                    onBlur={(e) =>
+                                      updateAddonItemExternalCode(
+                                        item,
+                                        e.target.value
+                                      )
+                                    }
+                                    className="h-7 text-[11px]"
+                                  />
+                                </div>
                               ) : null}
                             </div>
                           );
@@ -1609,31 +1694,50 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                             +
                           </Button>
                         </div>
-                        <select
-                          aria-label="Vincular nova opção a produto do cardápio"
-                          value={draft.linkedProductId}
-                          onChange={(e) =>
-                            setNewItemDrafts((prev) => ({
-                              ...prev,
-                              [group.id]: {
-                                ...draft,
-                                linkedProductId: e.target.value,
-                              },
-                            }))
-                          }
-                          className="h-8 w-full rounded-md border border-black/15 bg-white px-2 text-[11px] text-gray-700"
-                        >
-                          <option value="">
-                            Vincular a produto do cardápio (opcional — pausa automática e estoque)
-                          </option>
-                          {products
-                            .filter((p) => p.id !== addonProduct.id)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
-                        </select>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          <select
+                            aria-label="Vincular nova opção a produto do cardápio"
+                            value={draft.linkedProductId}
+                            onChange={(e) =>
+                              setNewItemDrafts((prev) => ({
+                                ...prev,
+                                [group.id]: {
+                                  ...draft,
+                                  linkedProductId: e.target.value,
+                                },
+                              }))
+                            }
+                            className="h-8 w-full rounded-md border border-black/15 bg-white px-2 text-[11px] text-gray-700"
+                          >
+                            <option value="">
+                              Vincular a produto (pausa e estoque)
+                            </option>
+                            {products
+                              .filter((p) => p.id !== addonProduct.id)
+                              .map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                          </select>
+                          {!isAttendant ? (
+                            <Input
+                              aria-label="Código Externo / SKU da nova opção"
+                              placeholder="Código Externo / SKU (opcional)"
+                              value={draft.externalCode}
+                              onChange={(e) =>
+                                setNewItemDrafts((prev) => ({
+                                  ...prev,
+                                  [group.id]: {
+                                    ...draft,
+                                    externalCode: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="h-8 text-[11px]"
+                            />
+                          ) : null}
+                        </div>
                       </div>
                     </div>
                   );

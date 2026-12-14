@@ -22,6 +22,7 @@ export interface IfoodEvent {
 
 export interface IfoodOrderItemOption {
   id?: string;
+  externalCode?: string;
   name: string;
   quantity: number;
   unitPrice?: number;
@@ -33,6 +34,7 @@ export interface IfoodOrderItemOption {
 export interface IfoodOrderItem {
   id?: string;
   uniqueId?: string;
+  externalCode?: string;
   name: string;
   quantity: number;
   unitPrice: number;

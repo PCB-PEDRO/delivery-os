@@ -3,6 +3,7 @@ import { requireStaffApi } from "@/lib/auth/server-admin";
 import { updateOrderAdminSchema } from "@/lib/domain/admin-schemas";
 import { canTransitionOrderStatus } from "@/lib/domain/order-status";
 import { syncStatusToIfood } from "@/lib/ifood/sync";
+import { syncStatusToNinetyNineFood } from "@/lib/integrations/99food/service";
 import { safeRestoreInventoryForCanceledOrder } from "@/lib/orders/inventory-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type {
@@ -122,16 +123,24 @@ export async function PATCH(
   }
 
   let ifoodSync = null;
+  let ninetyNineFoodSync = null;
   if (parsed.data.status !== undefined) {
-    ifoodSync = await syncStatusToIfood(
-      {
-        origin: String(updated.origin ?? currentOrder.origin),
-        external_id: updated.external_id ?? currentOrder.external_id ?? null,
-        delivery_type: updated.delivery_type as DeliveryType,
-      },
-      parsed.data.status
-    );
+    const orderContext = {
+      origin: String(updated.origin ?? currentOrder.origin),
+      external_id: updated.external_id ?? currentOrder.external_id ?? null,
+      delivery_type: updated.delivery_type as DeliveryType,
+    };
+
+    ifoodSync = await syncStatusToIfood(orderContext, parsed.data.status);
+    try {
+      ninetyNineFoodSync = await syncStatusToNinetyNineFood(
+        orderContext,
+        parsed.data.status
+      );
+    } catch (err) {
+      console.warn("[PATCH /api/admin/orders/[id]] Non-blocking 99Food sync error:", err);
+    }
   }
 
-  return NextResponse.json({ order: updated, ifoodSync });
+  return NextResponse.json({ order: updated, ifoodSync, ninetyNineFoodSync });
 }

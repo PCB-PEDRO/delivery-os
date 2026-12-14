@@ -21,6 +21,14 @@ export const categorySchema = z.object({
   active: z.boolean().default(true),
 });
 
+const optionalExternalCodeSchema = z
+  .string()
+  .trim()
+  .max(80, "Código externo muito longo.")
+  .nullable()
+  .optional()
+  .transform((val) => (val && val.length > 0 ? val : null));
+
 export const productSchema = z.object({
   category_id: z.string().uuid("Categoria inválida."),
   name: z.string().trim().min(2, "Nome obrigatório.").max(120),
@@ -34,6 +42,7 @@ export const productSchema = z.object({
     .nullable()
     .optional(),
   available: z.boolean().default(true),
+  external_code: optionalExternalCodeSchema,
 });
 
 export const productPatchSchema = productSchema.partial();
@@ -61,6 +70,7 @@ export const addonItemSchema = z.object({
   name: z.string().trim().min(1, "Nome obrigatório.").max(100),
   price: z.number().min(0, "Preço não pode ser negativo."),
   available: z.boolean().default(true),
+  external_code: optionalExternalCodeSchema,
   linked_product_id: z
     .string()
     .uuid("Produto vinculado inválido.")
@@ -138,6 +148,15 @@ export const storeSettingsUpdateSchema = z
     min_order_value: z.number().min(0),
     free_delivery_min_value: z.number().min(0).nullable(),
     auto_accept_ifood: z.boolean(),
+    ninety_nine_food_enabled: z.boolean().optional(),
+    ninety_nine_food_store_id: z
+      .string()
+      .trim()
+      .max(120)
+      .nullable()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : null)),
+    ninety_nine_food_auto_accept: z.boolean().optional(),
     theme_json: z.object({
       primary_color: hexColorSchema,
       primary_contrast_color: hexColorSchema.optional(),

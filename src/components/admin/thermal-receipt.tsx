@@ -15,6 +15,7 @@ interface ThermalReceiptProps {
   settings: StoreSettings;
   autoPrint: boolean;
   receiptType?: ReceiptType;
+  isAddition?: boolean;
 }
 
 function formatPayment(method: string): string {
@@ -26,6 +27,7 @@ function formatPayment(method: string): string {
 
 function formatOriginLabel(origin: Order["origin"]): string {
   if (origin === "IFOOD") return "IFOOD";
+  if (origin === "99FOOD") return "99FOOD";
   if (origin === "COUNTER") return "BALCÃO";
   return "CARDÁPIO PRÓPRIO";
 }
@@ -46,6 +48,7 @@ export function ThermalReceipt({
   settings,
   autoPrint,
   receiptType = "delivery",
+  isAddition = false,
 }: ThermalReceiptProps) {
   React.useEffect(() => {
     if (!autoPrint) return;
@@ -101,21 +104,19 @@ export function ThermalReceipt({
         <div className="grid grid-cols-2 gap-1.5 rounded-md border border-black/10 bg-white p-1 text-xs font-medium">
           <Link
             href={buildReceiptUrl(order.id, "kitchen", false)}
-            className={`rounded py-1.5 text-center ${
-              receiptType === "kitchen"
+            className={`rounded py-1.5 text-center ${receiptType === "kitchen"
                 ? "bg-zinc-900 text-white"
                 : "text-gray-600 hover:bg-gray-100"
-            }`}
+              }`}
           >
             Comanda Cozinha
           </Link>
           <Link
             href={buildReceiptUrl(order.id, "delivery", false)}
-            className={`rounded py-1.5 text-center ${
-              receiptType === "delivery"
+            className={`rounded py-1.5 text-center ${receiptType === "delivery"
                 ? "bg-zinc-900 text-white"
                 : "text-gray-600 hover:bg-gray-100"
-            }`}
+              }`}
           >
             Cupom Cliente/Motoboy
           </Link>
@@ -126,8 +127,11 @@ export function ThermalReceipt({
       {receiptType === "kitchen" ? (
         <article className="mx-auto w-[80mm] bg-white p-[3mm] font-mono text-[13px] leading-snug text-black shadow-md print:m-0 print:w-[80mm] print:shadow-none">
           <div className="mb-2 bg-black py-1.5 text-center text-[13px] font-bold tracking-wider text-white">
-            *** COMANDA COZINHA ***
-            {order.origin === "IFOOD" ? " (IFOOD)" : ""}
+            {isAddition
+              ? `*** ACRÉSCIMO NO PEDIDO #${order.display_number} ***`
+              : "*** COMANDA COZINHA ***"}
+            {!isAddition && order.origin === "IFOOD" ? " (IFOOD)" : ""}
+            {!isAddition && order.origin === "99FOOD" ? " (99FOOD)" : ""}
           </div>
 
           <section className="border-b-2 border-dashed border-black pb-2.5 text-center">
@@ -179,6 +183,10 @@ export function ThermalReceipt({
             <div className="mb-2 bg-black py-1 text-center text-[12px] font-bold tracking-wider text-white">
               *** PEDIDO IFOOD ***
             </div>
+          ) : order.origin === "99FOOD" ? (
+            <div className="mb-2 bg-black py-1 text-center text-[12px] font-bold tracking-wider text-white">
+              *** PEDIDO 99FOOD ***
+            </div>
           ) : isCounterOrTable ? (
             <div className="mb-2 bg-black py-1 text-center text-[12px] font-bold tracking-wider text-white">
               {order.table_number
@@ -201,8 +209,15 @@ export function ThermalReceipt({
             </p>
             <p className="text-[11px]">{formatMaceioDateTime(order.created_at)}</p>
             <p className="mt-0.5 text-[11px] font-bold uppercase">
-              {formatOriginLabel(order.origin)} • {formatDeliveryLabel(order)}
+              ORIGEM: {formatOriginLabel(order.origin)} •{" "}
+              {formatDeliveryLabel(order)}
             </p>
+            {(order.origin === "IFOOD" || order.origin === "99FOOD") &&
+            order.external_id ? (
+              <p className="mt-0.5 text-[10px] font-semibold">
+                Cód. Externo: {order.external_id}
+              </p>
+            ) : null}
           </section>
 
           <section className="border-b border-dashed border-black py-2">

@@ -5,6 +5,11 @@ import {
   mapStatusToIfoodAction,
 } from "@/lib/ifood/mapper";
 import type { IfoodOrderDetails, IfoodSyncResult } from "@/lib/ifood/types";
+import {
+  resolveExternalItemsCatalogMatches,
+  type CatalogMatchAddon,
+  type CatalogMatchProduct,
+} from "@/lib/integrations/catalog-matcher";
 import { mockStoreSettings } from "@/lib/mock-data";
 import {
   safeDeductInventoryForOrderItems,
@@ -101,24 +106,44 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
     }
 
     if (mapped.items.length > 0) {
-      const { data: allProducts } = await this.admin
+      let productsCatalog: CatalogMatchProduct[] = [];
+      const prodWithSkuRes = await this.admin
         .from("products")
-        .select("id, name");
-      const productIdByName = new Map(
-        (allProducts ?? []).map((p) => [
-          String(p.name).trim().toLowerCase(),
-          String(p.id),
-        ])
+        .select("id, name, external_code");
+      if (prodWithSkuRes.error && prodWithSkuRes.error.code === "42703") {
+        const legacyProdsRes = await this.admin
+          .from("products")
+          .select("id, name");
+        productsCatalog = (legacyProdsRes.data ?? []) as CatalogMatchProduct[];
+      } else {
+        productsCatalog = (prodWithSkuRes.data ?? []) as CatalogMatchProduct[];
+      }
+
+      let addonsCatalog: CatalogMatchAddon[] = [];
+      const addonsWithSkuRes = await this.admin
+        .from("addon_items")
+        .select("id, name, external_code");
+      if (addonsWithSkuRes.error && addonsWithSkuRes.error.code === "42703") {
+        const legacyAddonsRes = await this.admin
+          .from("addon_items")
+          .select("id, name");
+        addonsCatalog = (legacyAddonsRes.data ?? []) as CatalogMatchAddon[];
+      } else {
+        addonsCatalog = (addonsWithSkuRes.data ?? []) as CatalogMatchAddon[];
+      }
+
+      const resolvedItems = resolveExternalItemsCatalogMatches(
+        mapped.items,
+        productsCatalog,
+        addonsCatalog
       );
 
       let itemsRes = await this.admin
         .from("order_items")
         .insert(
-          mapped.items.map((item) => ({
+          resolvedItems.map((item) => ({
             order_id: orderData.id,
-            product_id:
-              productIdByName.get(item.product_name.trim().toLowerCase()) ??
-              null,
+            product_id: item.product_id,
             product_name: item.product_name,
             quantity: item.quantity,
             unit_price: item.unit_price,
@@ -132,7 +157,7 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
         itemsRes = await this.admin
           .from("order_items")
           .insert(
-            mapped.items.map((item) => ({
+            resolvedItems.map((item) => ({
               order_id: orderData.id,
               product_name: item.product_name,
               quantity: item.quantity,
@@ -152,12 +177,9 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
       if (itemsRes.data && itemsRes.data.length > 0) {
         await safeDeductInventoryForOrderItems({
           orderId: String(orderData.id),
-          items: itemsRes.data.map((row) => ({
+          items: itemsRes.data.map((row, idx) => ({
             id: String(row.id),
-            product_id:
-              productIdByName.get(
-                String(row.product_name).trim().toLowerCase()
-              ) ?? null,
+            product_id: resolvedItems[idx]?.product_id ?? null,
             product_name: String(row.product_name),
             quantity: Number(row.quantity),
             addons_json: Array.isArray(row.addons_json)

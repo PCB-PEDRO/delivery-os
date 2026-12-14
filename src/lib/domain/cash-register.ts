@@ -45,6 +45,9 @@ export function classifySalesChannel(
   if (order.origin === "IFOOD") {
     return "IFOOD";
   }
+  if (order.origin === "99FOOD") {
+    return "99FOOD";
+  }
   if (order.delivery_type === "DELIVERY") {
     return "OWN_DELIVERY";
   }
@@ -83,6 +86,7 @@ export function calculateCashRegisterSummary(params: {
   const channels = {
     own_delivery: emptyBreakdown(),
     ifood: emptyBreakdown(),
+    ninety_nine_food: emptyBreakdown(),
     local: emptyBreakdown(),
   };
 
@@ -118,7 +122,8 @@ export function calculateCashRegisterSummary(params: {
     const isPaidOrConcluded =
       order.payment_status === "PAID" ||
       order.status === "CONCLUDED" ||
-      order.origin === "IFOOD";
+      order.origin === "IFOOD" ||
+      order.origin === "99FOOD";
 
     if (!isPaidOrConcluded) {
       inProgressCount += 1;
@@ -139,6 +144,8 @@ export function calculateCashRegisterSummary(params: {
       addEntry(channels.own_delivery, orderTotal);
     } else if (channel === "IFOOD") {
       addEntry(channels.ifood, orderTotal);
+    } else if (channel === "99FOOD") {
+      addEntry(channels.ninety_nine_food, orderTotal);
     } else {
       addEntry(channels.local, orderTotal);
     }

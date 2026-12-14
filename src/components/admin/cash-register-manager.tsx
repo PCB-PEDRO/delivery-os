@@ -489,6 +489,18 @@ export function CashRegisterManager() {
                     </div>
                     <div className="flex justify-between">
                       <span>
+                        99Food (
+                        {(live.channels.ninety_nine_food ?? { count: 0, total: 0 }).count}
+                        )
+                      </span>
+                      <strong>
+                        {formatBRL(
+                          (live.channels.ninety_nine_food ?? { count: 0, total: 0 }).total
+                        )}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>
                         Local — Balcão / Mesa / Retirada (
                         {live.channels.local.count})
                       </span>

@@ -54,6 +54,7 @@ export async function GET() {
   const rawProducts: Product[] = (prodRes.data ?? []).map((p) => ({
     ...(p as Product),
     base_price: Number(p.base_price),
+    external_code: p.external_code ? String(p.external_code) : null,
   }));
   const productAvailabilityMap = new Map<string, boolean>(
     rawProducts.map((p) => [String(p.id), Boolean(p.available)])
@@ -62,6 +63,7 @@ export async function GET() {
   const rawAddonItems: AddonItem[] = (itemRes.data ?? []).map((i) => ({
     ...(i as AddonItem),
     price: Number(i.price),
+    external_code: i.external_code ? String(i.external_code) : null,
     linked_product_id: i.linked_product_id
       ? String(i.linked_product_id)
       : null,

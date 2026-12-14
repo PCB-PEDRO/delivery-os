@@ -70,6 +70,9 @@ export interface StoreSettings {
   min_order_value: number;
   free_delivery_min_value: number | null;
   auto_accept_ifood: boolean;
+  ninety_nine_food_enabled?: boolean;
+  ninety_nine_food_store_id?: string | null;
+  ninety_nine_food_auto_accept?: boolean;
   theme_json: ThemeConfig;
   features_json: FeaturesConfig;
 }
@@ -117,6 +120,7 @@ export interface Product {
   allow_fractional: boolean;
   fractional_pricing_rule: FractionalPricingRule | null;
   available: boolean;
+  external_code?: string | null;
   in_stock?: boolean;
   has_stock_tracking?: boolean;
   available_units?: number | null;
@@ -137,6 +141,7 @@ export interface AddonItem {
   name: string;
   price: number;
   available: boolean;
+  external_code?: string | null;
   linked_product_id?: string | null;
   in_stock?: boolean;
   has_stock_tracking?: boolean;
@@ -144,7 +149,7 @@ export interface AddonItem {
   stock_source_label?: string | null;
 }
 
-export type OrderOrigin = "OWN_MENU" | "IFOOD" | "COUNTER";
+export type OrderOrigin = "OWN_MENU" | "IFOOD" | "99FOOD" | "COUNTER";
 export type OrderDeliveryType = DeliveryType | "COUNTER" | "TABLE";
 export type OrderPaymentMethod = PaymentMethod | "PAY_LATER";
 export type OrderPaymentStatus = "PAID" | "PENDING" | "PAY_LATER";
@@ -280,7 +285,7 @@ export interface Customer {
 
 export type CashRegisterStatus = "OPEN" | "CLOSED";
 export type CashMovementType = "SUPPLY" | "WITHDRAWAL";
-export type SalesChannel = "OWN_DELIVERY" | "IFOOD" | "LOCAL";
+export type SalesChannel = "OWN_DELIVERY" | "IFOOD" | "99FOOD" | "LOCAL";
 
 export interface ChannelBreakdownEntry {
   count: number;
@@ -297,6 +302,7 @@ export interface CashRegisterSummary {
   channels: {
     own_delivery: ChannelBreakdownEntry;
     ifood: ChannelBreakdownEntry;
+    ninety_nine_food?: ChannelBreakdownEntry;
     local: ChannelBreakdownEntry;
   };
   payments: {
