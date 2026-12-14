@@ -198,6 +198,7 @@ export class SupabaseOrderRepository implements OrderRepository {
   async insertOrder(input: PersistOrderInput): Promise<{
     orderId: string;
     displayNumber: number;
+    trackingToken?: string;
     insertedItems: OrderItemForInventory[];
   }> {
     const insertPayload: Record<string, unknown> = {
@@ -222,11 +223,29 @@ export class SupabaseOrderRepository implements OrderRepository {
       insertPayload.cash_register_id = input.cash_register_id;
     }
 
-    const { data: orderData, error: orderError } = await this.client
+    const initialOrderRes = await this.client
       .from("orders")
       .insert(insertPayload)
-      .select("id, display_number")
+      .select("id, display_number, tracking_token")
       .single();
+
+    let orderData: {
+      id: string;
+      display_number: number;
+      tracking_token?: string | null;
+    } | null = initialOrderRes.data;
+    let orderError = initialOrderRes.error;
+
+    if (orderError && orderError.code === "42703") {
+      // Fallback before migration 0011 adds orders.tracking_token
+      const legacyOrderRes = await this.client
+        .from("orders")
+        .insert(insertPayload)
+        .select("id, display_number")
+        .single();
+      orderData = legacyOrderRes.data;
+      orderError = legacyOrderRes.error;
+    }
 
     if (orderError || !orderData) {
       throw orderError ?? new Error("Erro ao criar pedido no banco.");
@@ -280,9 +299,15 @@ export class SupabaseOrderRepository implements OrderRepository {
       })
     );
 
+    const rawTrackingToken =
+      "tracking_token" in orderData && typeof orderData.tracking_token === "string"
+        ? orderData.tracking_token
+        : crypto.randomUUID();
+
     return {
       orderId: String(orderData.id),
       displayNumber: Number(orderData.display_number),
+      trackingToken: rawTrackingToken,
       insertedItems,
     };
   }

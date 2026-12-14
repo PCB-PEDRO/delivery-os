@@ -81,6 +81,7 @@ export interface OrderRepository {
   ): Promise<{
     orderId: string;
     displayNumber: number;
+    trackingToken?: string;
     insertedItems?: Array<{
       id: string;
       product_id?: string | null;
@@ -106,6 +107,7 @@ export interface OrderRepository {
 export interface CreateOrderResponseData {
   orderId: string;
   displayNumber: number;
+  trackingToken: string;
   subtotal: number;
   discountAmount: number;
   deliveryFee: number;

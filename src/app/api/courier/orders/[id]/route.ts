@@ -6,6 +6,7 @@ import {
   courierOrderPatchSchema,
 } from "@/lib/domain/courier";
 import { syncStatusToIfood } from "@/lib/ifood/sync";
+import { safeNotifyOrderStatusChange } from "@/lib/orders/tracking-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type {
   DeliveryType,
@@ -109,6 +110,13 @@ export async function PATCH(
     },
     parsed.data.status
   );
+
+  await safeNotifyOrderStatusChange({
+    id: String(updated.id ?? id),
+    status: parsed.data.status,
+    tracking_token:
+      typeof updated.tracking_token === "string" ? updated.tracking_token : null,
+  });
 
   return NextResponse.json(
     { order: updated, ifoodSync },

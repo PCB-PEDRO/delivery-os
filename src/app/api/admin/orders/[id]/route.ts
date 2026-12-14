@@ -5,6 +5,7 @@ import { canTransitionOrderStatus } from "@/lib/domain/order-status";
 import { syncStatusToIfood } from "@/lib/ifood/sync";
 import { syncStatusToNinetyNineFood } from "@/lib/integrations/99food/service";
 import { safeRestoreInventoryForCanceledOrder } from "@/lib/orders/inventory-service";
+import { safeNotifyOrderStatusChange } from "@/lib/orders/tracking-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type {
   DeliveryType,
@@ -140,6 +141,15 @@ export async function PATCH(
     } catch (err) {
       console.warn("[PATCH /api/admin/orders/[id]] Non-blocking 99Food sync error:", err);
     }
+
+    await safeNotifyOrderStatusChange({
+      id: String(updated.id ?? id),
+      status: parsed.data.status,
+      tracking_token:
+        typeof updated.tracking_token === "string"
+          ? updated.tracking_token
+          : null,
+    });
   }
 
   return NextResponse.json({ order: updated, ifoodSync, ninetyNineFoodSync });

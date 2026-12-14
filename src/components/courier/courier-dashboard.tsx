@@ -20,9 +20,11 @@ import {
   buildCustomerWhatsAppUrl,
   buildGoogleMapsAddressUrl,
   buildWazeAddressUrl,
-  shouldSendLocationUpdate,
-  type GpsFixSample,
 } from "@/lib/domain/courier";
+import {
+  shouldSendLocationUpdate,
+  type LiveLocationFix,
+} from "@/lib/domain/tracking";
 import { formatMaceioTime } from "@/lib/domain/order-status";
 import { createClient } from "@/lib/supabase/client";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
@@ -45,15 +47,23 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
   const [updatingId, setUpdatingId] = React.useState<string | null>(null);
 
   // GPS + WakeLock state
-  const [isGpsActive, setIsGpsActive] = React.useState(false);
-  const [gpsStatusText, setGpsStatusText] = React.useState<string>(
-    "GPS desligado"
-  );
+  const [gpsState, setGpsState] = React.useState<
+    "idle" | "active" | "blocked"
+  >("idle");
+  const [lastGpsSentAt, setLastGpsSentAt] = React.useState<string | null>(null);
   const [gpsError, setGpsError] = React.useState<string | null>(null);
 
   const watchIdRef = React.useRef<number | null>(null);
-  const lastSentFixRef = React.useRef<GpsFixSample | null>(null);
+  const lastSentFixRef = React.useRef<LiveLocationFix | null>(null);
   const wakeLockRef = React.useRef<WakeLockSentinel | null>(null);
+
+  const hasDispatchedDelivery = React.useMemo(
+    () =>
+      orders.some(
+        (o) => o.status === "DISPATCHED" && o.delivery_type === "DELIVERY"
+      ),
+    [orders]
+  );
 
   const fetchOrders = React.useCallback(async () => {
     try {
@@ -152,8 +162,26 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
     };
   }, [courierId, fetchOrders]);
 
+  const acquireWakeLock = React.useCallback(async () => {
+    if (typeof window === "undefined" || !("wakeLock" in navigator)) {
+      return;
+    }
+    if (wakeLockRef.current && !wakeLockRef.current.released) {
+      return;
+    }
+    try {
+      wakeLockRef.current = await navigator.wakeLock.request("screen");
+    } catch {
+      // WakeLock optional if unsupported/battery saver
+    }
+  }, []);
+
   const stopGpsTracking = React.useCallback(() => {
-    if (watchIdRef.current !== null && "geolocation" in navigator) {
+    if (
+      watchIdRef.current !== null &&
+      typeof window !== "undefined" &&
+      "geolocation" in navigator
+    ) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
@@ -161,82 +189,135 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
       wakeLockRef.current.release().catch(() => {});
       wakeLockRef.current = null;
     }
-    setIsGpsActive(false);
-    setGpsStatusText("GPS desligado");
+    lastSentFixRef.current = null;
+    setGpsState("idle");
+    setLastGpsSentAt(null);
+    setGpsError(null);
   }, []);
 
-  const sendLocationFix = React.useCallback(async (lat: number, lng: number) => {
-    const nowMs = Date.now();
-    const nextFix: GpsFixSample = { lat, lng, timestampMs: nowMs };
+  const sendLocationFix = React.useCallback(
+    async (coords: GeolocationCoordinates) => {
+      const nowMs = Date.now();
+      const accuracy =
+        typeof coords.accuracy === "number" &&
+        Number.isFinite(coords.accuracy) &&
+        coords.accuracy >= 0
+          ? coords.accuracy
+          : null;
+      const heading =
+        typeof coords.heading === "number" &&
+        Number.isFinite(coords.heading) &&
+        coords.heading >= 0 &&
+        coords.heading <= 360
+          ? coords.heading
+          : null;
 
-    if (!shouldSendLocationUpdate(lastSentFixRef.current, nextFix)) {
-      return;
-    }
+      const nextFix: LiveLocationFix = {
+        lat: coords.latitude,
+        lng: coords.longitude,
+        timestampMs: nowMs,
+        accuracy,
+        heading,
+      };
 
-    lastSentFixRef.current = nextFix;
-
-    try {
-      const res = await fetch("/api/courier/location", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lat, lng }),
-      });
-      if (res.ok) {
-        const hora = formatMaceioTime(new Date(nowMs).toISOString());
-        setGpsStatusText(`Em rota • GPS enviado às ${hora}`);
+      if (!shouldSendLocationUpdate(lastSentFixRef.current, nextFix)) {
+        return;
       }
-    } catch {
-      // Transient failure; next watchPosition update will retry
-    }
-  }, []);
+
+      lastSentFixRef.current = nextFix;
+
+      try {
+        const res = await fetch("/api/courier/location", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lat: coords.latitude,
+            lng: coords.longitude,
+            accuracy,
+            heading,
+          }),
+        });
+        if (res.ok) {
+          const hora = formatMaceioTime(new Date(nowMs).toISOString());
+          setLastGpsSentAt(hora);
+          setGpsState("active");
+          setGpsError(null);
+        }
+      } catch {
+        // Transient failure; next watchPosition update will retry
+      }
+    },
+    []
+  );
 
   const startGpsTracking = React.useCallback(async () => {
     if (typeof window === "undefined" || !("geolocation" in navigator)) {
+      setGpsState("blocked");
       setGpsError("Geolocalização não suportada neste dispositivo.");
       return;
     }
 
     setGpsError(null);
-    setIsGpsActive(true);
-    setGpsStatusText("Obtendo sinal GPS...");
+    setGpsState("active");
 
-    if ("wakeLock" in navigator) {
-      try {
-        wakeLockRef.current = await navigator.wakeLock.request("screen");
-      } catch {
-        // WakeLock optional if unsupported/battery saver
-      }
-    }
+    await acquireWakeLock();
 
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
     }
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         setGpsError(null);
-        sendLocationFix(pos.coords.latitude, pos.coords.longitude);
+        setGpsState("active");
+        void sendLocationFix(pos.coords);
       },
       (geoErr) => {
-        setGpsError(
-          geoErr.code === geoErr.PERMISSION_DENIED
-            ? "Permissão de localização negada. Ative o GPS no navegador."
-            : "Sinal GPS indisponível no momento."
-        );
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+          setGpsState("blocked");
+          setGpsError(
+            "Permissão de localização negada. Libere o GPS nas configurações do navegador."
+          );
+        } else {
+          setGpsState("blocked");
+          setGpsError("Sinal GPS indisponível no momento.");
+        }
       },
       {
         enableHighAccuracy: true,
-        maximumAge: 10000,
+        maximumAge: 8000,
         timeout: 15000,
       }
     );
-  }, [sendLocationFix]);
+  }, [acquireWakeLock, sendLocationFix]);
 
   React.useEffect(() => {
+    if (!hasDispatchedDelivery) {
+      stopGpsTracking();
+      return;
+    }
+
+    void startGpsTracking();
+
+    const handleVisibilityWakeLock = () => {
+      if (document.visibilityState === "visible") {
+        void acquireWakeLock();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityWakeLock);
+
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityWakeLock);
       stopGpsTracking();
     };
-  }, [stopGpsTracking]);
+  }, [
+    hasDispatchedDelivery,
+    startGpsTracking,
+    stopGpsTracking,
+    acquireWakeLock,
+  ]);
 
   const handleOrderStatus = async (
     orderId: string,
@@ -255,9 +336,6 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
       if (!res.ok) {
         setError(data.error ?? "Erro ao atualizar entrega.");
         return;
-      }
-      if (nextStatus === "DISPATCHED" && !isGpsActive) {
-        startGpsTracking();
       }
       if (nextStatus === "CONCLUDED") {
         setFeedback("Entrega confirmada com sucesso! Ganhos atualizados.");
@@ -296,40 +374,48 @@ export function CourierDashboard({ courierId }: CourierDashboardProps) {
         </div>
       </Link>
 
-      {/* Online / GPS Toggle */}
-      <div className="rounded-2xl border border-white/10 bg-zinc-900 p-4">
+      {/* Automatic GPS Status Indicator */}
+      <div className="rounded-2xl border border-white/10 bg-zinc-900 p-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="flex items-center gap-2 text-sm font-bold text-white">
+            <p className="flex items-center gap-2 text-xs font-bold text-white">
               <Radio
-                className={`h-4 w-4 ${
-                  isGpsActive
-                    ? "animate-pulse text-emerald-400"
-                    : "text-zinc-500"
+                className={`h-4 w-4 shrink-0 ${
+                  !hasDispatchedDelivery
+                    ? "text-zinc-500"
+                    : gpsState === "blocked"
+                      ? "text-rose-400"
+                      : "animate-pulse text-emerald-400"
                 }`}
               />
-              {isGpsActive ? "Online • Em Rota" : "Offline (GPS parado)"}
+              {!hasDispatchedDelivery
+                ? "GPS em espera (nenhuma entrega em rota)"
+                : gpsState === "blocked"
+                  ? "GPS bloqueado no navegador"
+                  : "GPS ativo • compartilhando localização"}
             </p>
-            <p className="mt-0.5 truncate text-xs text-zinc-400">
-              {gpsStatusText}
-            </p>
+            {hasDispatchedDelivery && gpsState === "active" ? (
+              <p className="mt-0.5 truncate text-[11px] text-emerald-300/90">
+                {lastGpsSentAt
+                  ? `Último envio às ${lastGpsSentAt}`
+                  : "Aguardando primeira coordenada..."}
+              </p>
+            ) : null}
           </div>
 
-          <Button
-            type="button"
-            onClick={isGpsActive ? stopGpsTracking : startGpsTracking}
-            className={
-              isGpsActive
-                ? "min-h-[46px] bg-emerald-500 px-4 font-bold text-zinc-950 hover:bg-emerald-400"
-                : "min-h-[46px] bg-zinc-800 px-4 font-bold text-white hover:bg-zinc-700"
-            }
-          >
-            {isGpsActive ? "Pausar GPS" : "Ativar GPS"}
-          </Button>
+          {hasDispatchedDelivery && gpsState === "blocked" ? (
+            <Button
+              type="button"
+              onClick={() => void startGpsTracking()}
+              className="min-h-[38px] shrink-0 bg-amber-400 px-3 text-xs font-bold text-zinc-950 hover:bg-amber-300"
+            >
+              Tentar novamente
+            </Button>
+          ) : null}
         </div>
 
-        {gpsError ? (
-          <p className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
+        {gpsError && hasDispatchedDelivery ? (
+          <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-300">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             {gpsError}
           </p>

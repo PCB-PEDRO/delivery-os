@@ -398,7 +398,7 @@ export async function createOrderServerSide(
     }
   }
 
-  const { orderId, displayNumber, insertedItems } = await repo.insertOrder({
+  const { orderId, displayNumber, trackingToken, insertedItems } = await repo.insertOrder({
     customer_name: payload.customerName,
     customer_phone: sanitizePhoneDigits(payload.customerPhone),
     delivery_type: payload.deliveryType,
@@ -473,6 +473,7 @@ export async function createOrderServerSide(
     data: {
       orderId,
       displayNumber,
+      trackingToken: trackingToken ?? orderId,
       subtotal: totals.subtotal,
       discountAmount: totals.discountAmount,
       deliveryFee: totals.deliveryFee,

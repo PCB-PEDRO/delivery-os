@@ -74,8 +74,9 @@ export function createMockOrderRepository(overrides?: {
       mockDisplayCounter += 1;
       const orderId = `mock-order-${mockDisplayCounter}`;
       const displayNumber = mockDisplayCounter;
+      const trackingToken = crypto.randomUUID();
       insertedOrders.push({ orderId, displayNumber, input });
-      return { orderId, displayNumber };
+      return { orderId, displayNumber, trackingToken };
     },
 
     async incrementCouponUses(couponId: string) {

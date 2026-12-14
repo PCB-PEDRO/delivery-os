@@ -173,6 +173,7 @@ export interface AddressData {
 export interface Order {
   id: string;
   display_number: number;
+  tracking_token?: string;
   origin: OrderOrigin;
   external_id: string | null;
   status: OrderStatus;
@@ -210,6 +211,16 @@ export interface OrderItem {
   addons_json: SelectedAddon[];
   notes: string | null;
   added_at?: string;
+}
+
+export interface OrderLiveLocation {
+  order_id: string;
+  courier_id: string | null;
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  heading: number | null;
+  updated_at: string;
 }
 
 export type InventoryUnitType = "UNIT" | "WEIGHT_PORTION";

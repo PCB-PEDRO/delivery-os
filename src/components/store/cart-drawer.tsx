@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   AlertTriangle,
@@ -33,6 +34,7 @@ import {
   type CheckoutFormValues,
 } from "@/lib/domain/checkout";
 import type { StoreOpenStatus } from "@/lib/domain/store-hours";
+import { saveActiveOrderTracking } from "@/lib/store/active-order-storage";
 import { useCartStore } from "@/lib/store/cart-store";
 import { formatBRL } from "@/lib/utils/currency";
 import type { CreateOrderResponseData } from "@/lib/orders/types";
@@ -79,6 +81,8 @@ export function CartDrawer({
   neighborhoods,
   coupons,
 }: CartDrawerProps) {
+  const router = useRouter();
+
   const {
     items,
     deliveryType,
@@ -312,6 +316,21 @@ export function CartDrawer({
         return;
       }
 
+      clearCart();
+      reset();
+      setCouponError(null);
+
+      if (payload.trackingToken) {
+        saveActiveOrderTracking({
+          trackingToken: payload.trackingToken,
+          orderNumber: payload.displayNumber,
+          createdAt: new Date().toISOString(),
+        });
+        onOpenChange(false);
+        router.push(`/pedido/${payload.trackingToken}`);
+        return;
+      }
+
       setCompletedOrder({
         orderId: payload.orderId,
         displayNumber: payload.displayNumber,
@@ -319,10 +338,6 @@ export function CartDrawer({
         whatsappUrl: payload.whatsappUrl,
         total: payload.total,
       });
-
-      clearCart();
-      reset();
-      setCouponError(null);
     } catch {
       setSubmitError(
         "Erro de conexão ao enviar o pedido. Verifique sua internet e tente novamente."

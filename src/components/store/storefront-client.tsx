@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { Bike, ChevronRight } from "lucide-react";
 import { CartBar } from "@/components/store/cart-bar";
 import { CartDrawer } from "@/components/store/cart-drawer";
 import { CategoryNav } from "@/components/store/category-nav";
@@ -10,6 +12,15 @@ import { ProductModal } from "@/components/store/product-modal";
 import { PromoBanners } from "@/components/store/promo-banners";
 import { StoreHeader } from "@/components/store/store-header";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
+import {
+  isTerminalOrderStatus,
+  type PublicOrderTrackingData,
+} from "@/lib/domain/tracking";
+import {
+  clearActiveOrderTracking,
+  readActiveOrderTracking,
+} from "@/lib/store/active-order-storage";
+import { useCartStore } from "@/lib/store/cart-store";
 import type {
   Category,
   Coupon,
@@ -55,6 +66,60 @@ export function StorefrontClient({
     React.useState<ProductWithAddons | null>(null);
   const [isProductModalOpen, setIsProductModalOpen] = React.useState(false);
   const [isCartOpen, setIsCartOpen] = React.useState(false);
+  const [activeTrackedOrder, setActiveTrackedOrder] = React.useState<{
+    trackingToken: string;
+    orderNumber: number;
+  } | null>(null);
+
+  const cartItemsCount = useCartStore((state) => state.items.length);
+  const cartHasHydrated = useCartStore((state) => state._hasHydrated);
+
+  const checkSavedActiveOrder = React.useCallback(async () => {
+    const saved = readActiveOrderTracking();
+    if (!saved) {
+      setActiveTrackedOrder(null);
+      return;
+    }
+
+    setActiveTrackedOrder({
+      trackingToken: saved.trackingToken,
+      orderNumber: saved.orderNumber,
+    });
+
+    try {
+      const res = await fetch(`/api/orders/track/${saved.trackingToken}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 404) {
+          clearActiveOrderTracking();
+          setActiveTrackedOrder(null);
+        }
+        return;
+      }
+      const data = (await res.json()) as PublicOrderTrackingData;
+      if (isTerminalOrderStatus(data.status)) {
+        clearActiveOrderTracking();
+        setActiveTrackedOrder(null);
+      } else {
+        setActiveTrackedOrder({
+          trackingToken: saved.trackingToken,
+          orderNumber: data.orderNumber,
+        });
+      }
+    } catch {
+      // Keep cached banner on transient offline errors
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void checkSavedActiveOrder();
+    const handleFocus = () => {
+      void checkSavedActiveOrder();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [checkSavedActiveOrder]);
 
   const storeStatus = React.useMemo(
     () => isStoreCurrentlyOpen(settings, undefined, { hasOpenCashRegister }),
@@ -225,6 +290,28 @@ export function StorefrontClient({
         open={isProductModalOpen}
         onOpenChange={setIsProductModalOpen}
       />
+
+      {activeTrackedOrder ? (
+        <div
+          className={`fixed inset-x-0 z-30 mx-auto w-full max-w-[430px] px-3 transition-all ${
+            cartHasHydrated && cartItemsCount > 0 ? "bottom-16" : "bottom-3"
+          }`}
+        >
+          <Link
+            href={`/pedido/${activeTrackedOrder.trackingToken}`}
+            data-testid="active-order-floating-link"
+            className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-black/10 bg-gray-900 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition hover:bg-gray-800"
+          >
+            <span className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]">
+                <Bike className="h-3.5 w-3.5" />
+              </span>
+              Acompanhar pedido #{activeTrackedOrder.orderNumber}
+            </span>
+            <ChevronRight className="h-4 w-4 text-gray-300" />
+          </Link>
+        </div>
+      ) : null}
 
       <CartBar onOpenCart={() => setIsCartOpen(true)} />
 
