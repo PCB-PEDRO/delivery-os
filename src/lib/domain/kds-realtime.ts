@@ -1,4 +1,4 @@
-import type { Order } from "@/types/database";
+import type { Order, OrderStatus } from "@/types/database";
 
 export type RealtimeConnectionState =
   | "CONNECTING"
@@ -6,6 +6,7 @@ export type RealtimeConnectionState =
   | "RECONNECTING";
 
 export const URGENT_PENDING_THRESHOLD_MS = 5 * 60 * 1000;
+export const WAITER_READY_ALERT_WINDOW_MS = 5 * 60 * 1000;
 
 export function mapSupabaseChannelStatus(
   status: string
@@ -45,6 +46,7 @@ export function detectNewOrders<
 ): {
   nextSeenIds: Set<string>;
   newlyArrivedPending: T[];
+  newlyArrivedPreparing: T[];
   isInitialLoad: boolean;
 } {
   const nextSeenIds = new Set(seenOrderIds ?? []);
@@ -56,15 +58,19 @@ export function detectNewOrders<
     return {
       nextSeenIds,
       newlyArrivedPending: [],
+      newlyArrivedPreparing: [],
       isInitialLoad: true,
     };
   }
 
   const newlyArrivedPending: T[] = [];
+  const newlyArrivedPreparing: T[] = [];
   for (const order of incomingOrders) {
     if (!seenOrderIds.has(order.id)) {
       if (order.status === "PENDING") {
         newlyArrivedPending.push(order);
+      } else if (order.status === "PREPARING") {
+        newlyArrivedPreparing.push(order);
       }
       nextSeenIds.add(order.id);
     }
@@ -73,7 +79,107 @@ export function detectNewOrders<
   return {
     nextSeenIds,
     newlyArrivedPending,
+    newlyArrivedPreparing,
     isInitialLoad: false,
+  };
+}
+
+export function detectNewlyReadyOrders<
+  T extends Pick<Order, "id" | "status">,
+>(
+  seenReadyIds: Set<string> | null,
+  incomingOrders: T[]
+): {
+  nextReadyIds: Set<string>;
+  newlyReadyOrders: T[];
+  isInitialLoad: boolean;
+} {
+  const currentReady = incomingOrders.filter((o) => o.status === "READY");
+  const nextReadyIds = new Set(currentReady.map((o) => o.id));
+
+  if (seenReadyIds === null) {
+    return {
+      nextReadyIds,
+      newlyReadyOrders: [],
+      isInitialLoad: true,
+    };
+  }
+
+  const newlyReadyOrders = currentReady.filter((o) => !seenReadyIds.has(o.id));
+  return {
+    nextReadyIds,
+    newlyReadyOrders,
+    isInitialLoad: false,
+  };
+}
+
+export interface WaiterReadyTrackerState {
+  statusById: Map<string, OrderStatus>;
+  alertedKeys: Set<string>;
+}
+
+export function detectWaiterReadyAlerts<
+  T extends Pick<
+    Order,
+    "id" | "status" | "delivery_type" | "delivered_at" | "created_at"
+  >,
+>(
+  prevState: WaiterReadyTrackerState | null,
+  incomingOrders: T[],
+  nowMs: number = Date.now(),
+  recentWindowMs: number = WAITER_READY_ALERT_WINDOW_MS
+): {
+  nextStatusById: Map<string, OrderStatus>;
+  nextAlertedKeys: Set<string>;
+  newlyAlertedOrders: Array<{ alertKey: string; order: T }>;
+} {
+  const nextStatusById = new Map<string, OrderStatus>();
+  const nextAlertedKeys = new Set(prevState?.alertedKeys ?? []);
+  const newlyAlertedOrders: Array<{ alertKey: string; order: T }> = [];
+
+  for (const order of incomingOrders) {
+    nextStatusById.set(order.id, order.status);
+
+    if (order.delivery_type === "DELIVERY") {
+      continue;
+    }
+
+    if (order.status !== "CONCLUDED" && order.status !== "READY") {
+      continue;
+    }
+
+    const alertKey = `${order.id}:${order.delivered_at ?? order.status}`;
+    if (nextAlertedKeys.has(alertKey)) {
+      continue;
+    }
+
+    const prevStatus = prevState?.statusById.get(order.id);
+    const transitionedToDoneNow =
+      prevStatus !== undefined &&
+      prevStatus !== "CONCLUDED" &&
+      prevStatus !== "READY";
+
+    let isRecentlyReady = order.status === "READY";
+    if (!isRecentlyReady && order.delivered_at) {
+      const deliveredMs = new Date(order.delivered_at).getTime();
+      if (!Number.isNaN(deliveredMs)) {
+        const elapsed = nowMs - deliveredMs;
+        if (elapsed >= -60_000 && elapsed <= recentWindowMs) {
+          isRecentlyReady = true;
+        }
+      }
+    }
+
+    if (transitionedToDoneNow || isRecentlyReady) {
+      nextAlertedKeys.add(alertKey);
+      newlyAlertedOrders.push({ alertKey, order });
+    }
+  }
+
+  return {
+    nextStatusById,
+    nextAlertedKeys,
+    newlyAlertedOrders,
   };
 }
 

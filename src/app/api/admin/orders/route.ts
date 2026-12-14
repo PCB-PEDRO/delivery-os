@@ -106,12 +106,18 @@ export async function GET(request: Request) {
       .select("*")
       .in("order_id", allOrderIds);
     if (!itemsError && itemsData) {
-      items = itemsData.map((it) => ({
-        ...it,
-        quantity: Number(it.quantity),
-        unit_price: Number(it.unit_price),
-        addons_json: Array.isArray(it.addons_json) ? it.addons_json : [],
-      }));
+      items = itemsData
+        .map((it) => ({
+          ...it,
+          quantity: Number(it.quantity),
+          unit_price: Number(it.unit_price),
+          addons_json: Array.isArray(it.addons_json) ? it.addons_json : [],
+        }))
+        .sort((a, b) => {
+          const tA = a.added_at ? new Date(String(a.added_at)).getTime() : 0;
+          const tB = b.added_at ? new Date(String(b.added_at)).getTime() : 0;
+          return tA - tB;
+        });
     }
   }
 

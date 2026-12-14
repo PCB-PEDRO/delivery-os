@@ -83,7 +83,8 @@ export function AdminLoginForm() {
       };
 
       const candidateNext =
-        nextPath.startsWith("/admin") && !nextPath.startsWith("/admin/login")
+        (nextPath.startsWith("/admin") || nextPath === "/garcom") &&
+        !nextPath.startsWith("/admin/login")
           ? nextPath
           : "/admin";
 

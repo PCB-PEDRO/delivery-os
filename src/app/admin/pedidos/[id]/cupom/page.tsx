@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { ThermalReceipt } from "@/components/admin/thermal-receipt";
 import { getStaffSession } from "@/lib/auth/server-admin";
-import { parseReceiptType } from "@/lib/domain/receipt";
+import { parseReceiptItemIds, parseReceiptType } from "@/lib/domain/receipt";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStorefrontData } from "@/lib/supabase/storefront";
 import type { Order, OrderItem } from "@/types/database";
@@ -13,7 +13,11 @@ export default async function OrderThermalReceiptPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ autoprint?: string; type?: string }>;
+  searchParams: Promise<{
+    autoprint?: string;
+    type?: string;
+    itemIds?: string;
+  }>;
 }) {
   const session = await getStaffSession();
   if (!session.allowed) {
@@ -21,8 +25,9 @@ export default async function OrderThermalReceiptPage({
   }
 
   const { id } = await params;
-  const { autoprint, type } = await searchParams;
+  const { autoprint, type, itemIds } = await searchParams;
   const receiptType = parseReceiptType(type);
+  const requestedItemIds = parseReceiptItemIds(itemIds);
   const admin = createAdminClient();
 
   const [orderRes, itemsRes, storefront] = await Promise.all([
@@ -53,12 +58,28 @@ export default async function OrderThermalReceiptPage({
         : null,
   };
 
-  const items: OrderItem[] = (itemsRes.data ?? []).map((it) => ({
-    ...(it as OrderItem),
-    quantity: Number(it.quantity),
-    unit_price: Number(it.unit_price),
-    addons_json: Array.isArray(it.addons_json) ? it.addons_json : [],
-  }));
+  let items: OrderItem[] = (itemsRes.data ?? [])
+    .map((it) => ({
+      ...(it as OrderItem),
+      quantity: Number(it.quantity),
+      unit_price: Number(it.unit_price),
+      addons_json: Array.isArray(it.addons_json) ? it.addons_json : [],
+    }))
+    .sort((a, b) => {
+      const timeA = a.added_at ? new Date(a.added_at).getTime() : 0;
+      const timeB = b.added_at ? new Date(b.added_at).getTime() : 0;
+      return timeA - timeB;
+    });
+
+  const isAddition =
+    receiptType === "kitchen" && requestedItemIds.length > 0;
+  if (isAddition) {
+    const idSet = new Set(requestedItemIds);
+    const filtered = items.filter((item) => idSet.has(item.id));
+    if (filtered.length > 0) {
+      items = filtered;
+    }
+  }
 
   return (
     <ThermalReceipt
@@ -67,6 +88,7 @@ export default async function OrderThermalReceiptPage({
       settings={storefront.settings}
       autoPrint={autoprint === "1"}
       receiptType={receiptType}
+      isAddition={isAddition}
     />
   );
 }

@@ -27,7 +27,9 @@ export async function POST(request: Request) {
 
   try {
     const repo = new SupabasePosOrderRepository();
-    const result = await createPosOrderServerSide(rawBody, repo);
+    const result = await createPosOrderServerSide(rawBody, repo, new Date(), {
+      createdBy: auth.user.id,
+    });
 
     if (!result.ok) {
       return NextResponse.json(

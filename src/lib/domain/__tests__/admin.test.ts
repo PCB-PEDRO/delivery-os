@@ -12,6 +12,7 @@ import {
   getAllowedNextStatuses,
   getMaceioTodayRange,
   getNextPrimaryStatus,
+  isOrderOpenForItemAppend,
 } from "@/lib/domain/order-status";
 import { mockStoreSettings } from "@/lib/mock-data";
 
@@ -24,14 +25,41 @@ describe("order status state machine", () => {
     expect(getNextPrimaryStatus("PREPARING", "DELIVERY")).toBe("DISPATCHED");
   });
 
-  it("allows PREPARING -> CONCLUDED directly for PICKUP, COUNTER, and TABLE", () => {
+  it("allows PREPARING -> CONCLUDED directly for PICKUP and COUNTER, plus legacy READY -> CONCLUDED", () => {
     expect(getAllowedNextStatuses("PREPARING", "PICKUP")).toEqual([
       "CONCLUDED",
+      "READY",
       "CANCELLED",
     ]);
     expect(getNextPrimaryStatus("PREPARING", "PICKUP")).toBe("CONCLUDED");
     expect(getNextPrimaryStatus("PREPARING", "COUNTER")).toBe("CONCLUDED");
-    expect(getNextPrimaryStatus("PREPARING", "TABLE")).toBe("CONCLUDED");
+    expect(getNextPrimaryStatus("READY", "COUNTER")).toBe("CONCLUDED");
+    expect(getNextPrimaryStatus("PREPARING", "DELIVERY")).toBe("DISPATCHED");
+    expect(canTransitionOrderStatus("PREPARING", "CONCLUDED", "COUNTER")).toBe(
+      true
+    );
+    expect(canTransitionOrderStatus("READY", "CONCLUDED", "COUNTER")).toBe(
+      true
+    );
+
+    expect(
+      isOrderOpenForItemAppend({ status: "READY", payment_status: "PAID" })
+    ).toBe(true);
+    expect(
+      isOrderOpenForItemAppend({
+        status: "CONCLUDED",
+        payment_status: "PAY_LATER",
+      })
+    ).toBe(true);
+    expect(
+      isOrderOpenForItemAppend({ status: "CONCLUDED", payment_status: "PAID" })
+    ).toBe(false);
+    expect(
+      isOrderOpenForItemAppend({
+        status: "CANCELLED",
+        payment_status: "PAY_LATER",
+      })
+    ).toBe(false);
   });
 
   it("blocks invalid backward or terminal transitions", () => {

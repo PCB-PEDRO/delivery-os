@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   detectNewOrders,
+  detectWaiterReadyAlerts,
   findOverduePendingOrders,
   getRealtimeBadgeMeta,
   isOrderPendingOverdue,
   mapSupabaseChannelStatus,
+  type WaiterReadyTrackerState,
 } from "@/lib/domain/kds-realtime";
 import {
   buildReceiptUrl,
   getAutoPrintReceiptTypeForTransition,
+  parseReceiptItemIds,
   parseReceiptType,
 } from "@/lib/domain/receipt";
 
@@ -57,6 +60,7 @@ describe("kds-realtime helpers", () => {
       { id: "ord-1", status: "PENDING", origin: "OWN_MENU" },
     ]);
     expect(withNew.newlyArrivedPending.map((o) => o.id)).toEqual(["ord-3"]);
+    expect(withNew.newlyArrivedPreparing.map((o) => o.id)).toEqual(["ord-4"]);
 
     const nextPoll = detectNewOrders(withNew.nextSeenIds, [
       { id: "ord-4", status: "PREPARING", origin: "COUNTER" },
@@ -64,6 +68,94 @@ describe("kds-realtime helpers", () => {
       { id: "ord-1", status: "PREPARING", origin: "OWN_MENU" },
     ]);
     expect(nextPoll.newlyArrivedPending).toHaveLength(0);
+    expect(nextPoll.newlyArrivedPreparing).toHaveLength(0);
+  });
+
+  it("detects local/pickup orders transitioning to CONCLUDED or recently finalized within 5m for waiter alerts", () => {
+    const nowMs = new Date("2026-11-27T15:00:00.000Z").getTime();
+
+    const oldConcluded = {
+      id: "ord-old",
+      status: "CONCLUDED" as const,
+      delivery_type: "COUNTER" as const,
+      delivered_at: "2026-11-27T14:40:00.000Z", // 20m ago -> should NOT alert
+      created_at: "2026-11-27T14:30:00.000Z",
+    };
+    const recentConcluded = {
+      id: "ord-recent",
+      status: "CONCLUDED" as const,
+      delivery_type: "COUNTER" as const,
+      delivered_at: "2026-11-27T14:58:00.000Z", // 2m ago -> alerts once
+      created_at: "2026-11-27T14:50:00.000Z",
+    };
+    const preparingLocal = {
+      id: "ord-prep",
+      status: "PREPARING" as const,
+      delivery_type: "COUNTER" as const,
+      delivered_at: null,
+      created_at: "2026-11-27T14:55:00.000Z",
+    };
+    const deliveryPrep = {
+      id: "ord-deliv",
+      status: "PREPARING" as const,
+      delivery_type: "DELIVERY" as const,
+      delivered_at: null,
+      created_at: "2026-11-27T14:55:00.000Z",
+    };
+
+    const step1 = detectWaiterReadyAlerts(
+      null,
+      [oldConcluded, recentConcluded, preparingLocal, deliveryPrep],
+      nowMs
+    );
+    expect(step1.newlyAlertedOrders.map((a) => a.order.id)).toEqual([
+      "ord-recent",
+    ]);
+
+    const tracker1: WaiterReadyTrackerState = {
+      statusById: step1.nextStatusById,
+      alertedKeys: step1.nextAlertedKeys,
+    };
+
+    // Kitchen clicks "Pronto" -> PREPARING transitions directly to CONCLUDED
+    // Delivery also concludes -> must NOT trigger waiter ready alert
+    const step2 = detectWaiterReadyAlerts(
+      tracker1,
+      [
+        oldConcluded,
+        recentConcluded,
+        {
+          ...preparingLocal,
+          status: "CONCLUDED" as const,
+          delivered_at: "2026-11-27T15:00:05.000Z",
+        },
+        {
+          ...deliveryPrep,
+          status: "CONCLUDED" as const,
+          delivered_at: "2026-11-27T15:00:05.000Z",
+        },
+      ],
+      nowMs + 5000
+    );
+    expect(step2.newlyAlertedOrders.map((a) => a.order.id)).toEqual([
+      "ord-prep",
+    ]);
+
+    // Subsequent poll must not duplicate alert
+    const step3 = detectWaiterReadyAlerts(
+      { statusById: step2.nextStatusById, alertedKeys: step2.nextAlertedKeys },
+      [
+        oldConcluded,
+        recentConcluded,
+        {
+          ...preparingLocal,
+          status: "CONCLUDED" as const,
+          delivered_at: "2026-11-27T15:00:05.000Z",
+        },
+      ],
+      nowMs + 15000
+    );
+    expect(step3.newlyAlertedOrders).toHaveLength(0);
   });
 
   it("flags only PENDING orders >= 5 minutes old for urgent escalation", () => {
@@ -129,6 +221,15 @@ describe("2-stage thermal receipt helpers", () => {
     expect(buildReceiptUrl("abc-123", "kitchen", true)).toBe(
       "/admin/pedidos/abc-123/cupom?type=kitchen&autoprint=1"
     );
+    expect(
+      buildReceiptUrl("abc-123", "kitchen", true, ["item-1", "item-2"])
+    ).toBe(
+      "/admin/pedidos/abc-123/cupom?type=kitchen&autoprint=1&itemIds=item-1%2Citem-2"
+    );
+    expect(parseReceiptItemIds("item-1, item-2 , ")).toEqual([
+      "item-1",
+      "item-2",
+    ]);
     expect(buildReceiptUrl("abc-123", "delivery", false)).toBe(
       "/admin/pedidos/abc-123/cupom?type=delivery"
     );

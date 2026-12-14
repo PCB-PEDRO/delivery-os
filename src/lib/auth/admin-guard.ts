@@ -66,7 +66,8 @@ export function isAttendantAllowedAdminPath(pathname: string): boolean {
     normalized === "/admin/pedidos" ||
     normalized === "/admin/caixa" ||
     normalized === "/admin/cardapio" ||
-    normalized === "/admin/cupons"
+    normalized === "/admin/cupons" ||
+    normalized === "/garcom"
   ) {
     return true;
   }

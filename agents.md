@@ -225,3 +225,10 @@ Inspecionar o console do navegador e a aba Network para garantir zero erros de r
 Critério de Conclusão (Definition of Done):
 
 Se qualquer teste, build ou verificação no navegador falhar, o agente deve diagnosticar, corrigir e re-executar toda a bateria afetada até obter aprovação completa, reportando no resumo final quais testes foram executados e seus resultados.
+
+### Commit Automático Após Validação
+- Somente execute o commit se TODOS os comandos de validação passarem com código de saída 0: `npx tsc --noEmit`, `npm run lint`, `npm test` e `npm run build`.
+- Se qualquer validação falhar, NÃO faça commit; corrija o problema e reexecute tudo primeiro.
+- Antes do commit, execute `git status --short` e verifique se não há arquivos sensíveis ou temporários (`.env*`, chaves, dumps, builds locais fora do `.gitignore`).
+- Faça `git add` apenas dos arquivos relevantes da tarefa e execute `git commit -m "<tipo>: <resumo claro em português>"` seguindo Conventional Commits (`feat:`, `fix:`, `refactor:`, `chore:`).
+- NÃO faça `git push --force`, `git reset --hard` nem altere commits antigos. Faça `git push` apenas se o usuário autorizar explicitamente no prompt.

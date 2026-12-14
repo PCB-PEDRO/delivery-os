@@ -1,4 +1,4 @@
-import type { OrderDeliveryType, OrderStatus } from "@/types/database";
+import type { Order, OrderDeliveryType, OrderStatus } from "@/types/database";
 
 export function getAllowedNextStatuses(
   current: OrderStatus,
@@ -10,6 +10,10 @@ export function getAllowedNextStatuses(
     case "PREPARING":
       return deliveryType === "DELIVERY"
         ? ["DISPATCHED", "CANCELLED"]
+        : ["CONCLUDED", "READY", "CANCELLED"];
+    case "READY":
+      return deliveryType === "DELIVERY"
+        ? ["DISPATCHED", "CONCLUDED", "CANCELLED"]
         : ["CONCLUDED", "CANCELLED"];
     case "DISPATCHED":
       return ["CONCLUDED", "CANCELLED"];
@@ -37,6 +41,8 @@ export function getNextPrimaryStatus(
       return "PREPARING";
     case "PREPARING":
       return deliveryType === "DELIVERY" ? "DISPATCHED" : "CONCLUDED";
+    case "READY":
+      return "CONCLUDED";
     case "DISPATCHED":
       return "CONCLUDED";
     case "CONCLUDED":
@@ -51,6 +57,8 @@ export function getOrderStatusLabel(status: OrderStatus): string {
       return "Novo";
     case "PREPARING":
       return "Em Preparo";
+    case "READY":
+      return "Pronto";
     case "DISPATCHED":
       return "Saiu p/ Entrega";
     case "CONCLUDED":
@@ -58,6 +66,22 @@ export function getOrderStatusLabel(status: OrderStatus): string {
     case "CANCELLED":
       return "Cancelado";
   }
+}
+
+export function isOrderOpenForItemAppend(
+  order: Pick<Order, "status" | "payment_status">
+): boolean {
+  if (order.status === "CANCELLED") {
+    return false;
+  }
+  if (
+    order.status === "PENDING" ||
+    order.status === "PREPARING" ||
+    order.status === "READY"
+  ) {
+    return true;
+  }
+  return order.payment_status === "PAY_LATER";
 }
 
 export function getMaceioTodayRange(now: Date = new Date()): {
