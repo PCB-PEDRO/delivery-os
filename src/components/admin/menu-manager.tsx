@@ -722,9 +722,6 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
             const groupsCount = addonGroups.filter(
               (g) => g.product_id === prod.id
             ).length;
-            const recipeCount = productRecipes.filter(
-              (r) => r.product_id === prod.id
-            ).length;
 
             return (
               <div
@@ -753,25 +750,9 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                         • {formatBRL(prod.base_price)}
                       </p>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <Badge variant={prod.available ? "success" : "danger"}>
-                        {prod.available ? "Disponível" : "Esgotado"}
-                      </Badge>
-                      {!isAttendant ? (
-                        <Badge
-                          variant={recipeCount > 0 ? "soft" : "secondary"}
-                          className={
-                            recipeCount > 0
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                              : "bg-amber-50 text-amber-800 border-amber-200"
-                          }
-                        >
-                          {recipeCount > 0
-                            ? `${recipeCount} ${recipeCount === 1 ? "insumo" : "insumos"}`
-                            : "Sem insumos"}
-                        </Badge>
-                      ) : null}
-                    </div>
+                    <Badge variant={prod.available ? "success" : "danger"}>
+                      {prod.available ? "Disponível" : "Esgotado"}
+                    </Badge>
                   </div>
 
                   <p className="mt-1 line-clamp-2 text-xs text-gray-500">

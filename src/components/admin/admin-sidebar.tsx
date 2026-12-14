@@ -68,7 +68,6 @@ const NAV_ITEMS: NavItem[] = [
     staffAllowed: true,
   },
   { href: "/admin/equipe", label: "Equipe", icon: Users },
-  { href: "/admin/configuracoes", label: "Personalização", icon: Palette },
 ];
 
 export function AdminSidebar({
@@ -96,85 +95,115 @@ export function AdminSidebar({
     router.refresh();
   };
 
+  const isCustomizationActive =
+    pathname.startsWith("/admin/configuracoes") ||
+    pathname.startsWith("/admin/personalizacao");
+
   const navContent = (
-    <div className="flex h-full flex-col justify-between bg-zinc-950 text-zinc-100">
-      <div>
-        <div className="border-b border-white/10 px-4 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium uppercase tracking-wider text-amber-400">
-              {isAttendant ? "Operação Loja" : "Gestor Admin"}
-            </p>
-            <span
-              className={cn(
-                "rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                isAttendant
-                  ? "bg-sky-500/20 text-sky-300"
-                  : "bg-amber-500/20 text-amber-300"
-              )}
-            >
-              {roleLabel}
-            </span>
-          </div>
-          <p className="mt-0.5 truncate text-base font-semibold text-white">
-            {storeName}
+    <div className="flex h-full flex-col bg-zinc-950 text-zinc-100">
+      <div className="shrink-0 border-b border-white/10 px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-amber-400">
+            {isAttendant ? "Operação Loja" : "Gestor Admin"}
           </p>
-          <p className="mt-0.5 truncate text-xs text-zinc-400">{adminName}</p>
+          <span
+            className={cn(
+              "rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+              isAttendant
+                ? "bg-sky-500/20 text-sky-300"
+                : "bg-amber-500/20 text-amber-300"
+            )}
+          >
+            {roleLabel}
+          </span>
         </div>
-
-        <nav className="space-y-1 p-3" aria-label="Menu administrativo">
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = item.exact
-              ? pathname === item.href || pathname === "/admin/pedidos"
-              : pathname.startsWith(item.href);
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                className={cn(
-                  "flex min-h-[42px] items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition",
-                  isActive
-                    ? "bg-amber-500 text-zinc-950 font-semibold"
-                    : "text-zinc-300 hover:bg-white/10 hover:text-white"
-                )}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
+        <p className="mt-0.5 truncate text-sm font-semibold text-white">
+          {storeName}
+        </p>
+        <p className="mt-0.5 truncate text-[11px] text-zinc-400">{adminName}</p>
       </div>
 
-      <div className="space-y-2 border-t border-white/10 p-3">
+      <nav
+        className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2"
+        aria-label="Menu administrativo"
+      >
+        {visibleItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = item.exact
+            ? pathname === item.href || pathname === "/admin/pedidos"
+            : pathname.startsWith(item.href);
+
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={() => setMobileOpen(false)}
+              className={cn(
+                "flex min-h-[38px] items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm font-medium transition",
+                isActive
+                  ? "bg-amber-500 font-semibold text-zinc-950"
+                  : "text-zinc-300 hover:bg-white/10 hover:text-white"
+              )}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div
+        className={cn(
+          "grid shrink-0 gap-1.5 border-t border-white/10 p-2.5",
+          !isAttendant ? "grid-cols-4" : "grid-cols-3"
+        )}
+      >
         <Link
           href="/garcom"
           onClick={() => setMobileOpen(false)}
-          className="flex min-h-[40px] w-full items-center justify-between rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
+          title="Modo Garçom"
+          aria-label="Modo Garçom"
+          className="flex h-10 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-500/10 text-amber-300 transition hover:bg-amber-500/20"
         >
-          <span>Modo Garçom</span>
-          <Smartphone className="h-3.5 w-3.5" />
+          <Smartphone className="h-4 w-4" />
         </Link>
+
+        {!isAttendant ? (
+          <Link
+            href="/admin/configuracoes"
+            onClick={() => setMobileOpen(false)}
+            title="Personalização"
+            aria-label="Personalização"
+            className={cn(
+              "flex h-10 items-center justify-center rounded-lg transition",
+              isCustomizationActive
+                ? "bg-amber-500 text-zinc-950"
+                : "border border-white/10 text-zinc-300 hover:bg-white/10 hover:text-white"
+            )}
+          >
+            <Palette className="h-4 w-4" />
+          </Link>
+        ) : null}
 
         <a
           href="/"
           target="_blank"
           rel="noopener noreferrer"
-          className="flex min-h-[40px] w-full items-center justify-between rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/10"
+          title="Abrir Vitrine"
+          aria-label="Abrir Vitrine"
+          className="flex h-10 items-center justify-center rounded-lg border border-white/10 text-zinc-300 transition hover:bg-white/10 hover:text-white"
         >
-          <span>Abrir Vitrine</span>
-          <ExternalLink className="h-3.5 w-3.5" />
+          <ExternalLink className="h-4 w-4" />
         </a>
 
         <button
           type="button"
           onClick={handleLogout}
-          className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-rose-300 transition hover:bg-rose-500/15 cursor-pointer"
+          title="Sair"
+          aria-label="Sair"
+          className="flex h-10 items-center justify-center rounded-lg border border-white/10 text-zinc-300 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
         >
           <LogOut className="h-4 w-4" />
-          <span>Sair</span>
         </button>
       </div>
     </div>
@@ -213,7 +242,7 @@ export function AdminSidebar({
       {/* Mobile Drawer */}
       {mobileOpen ? (
         <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="w-64 shadow-2xl">{navContent}</div>
+          <div className="h-full w-64 shadow-2xl">{navContent}</div>
           <div
             className="flex-1 bg-black/50"
             onClick={() => setMobileOpen(false)}
@@ -222,7 +251,9 @@ export function AdminSidebar({
       ) : null}
 
       {/* Desktop Sidebar */}
-      <aside className="hidden w-60 shrink-0 lg:block">{navContent}</aside>
+      <aside className="hidden w-60 shrink-0 lg:sticky lg:top-0 lg:block lg:h-dvh">
+        {navContent}
+      </aside>
     </>
   );
 }
