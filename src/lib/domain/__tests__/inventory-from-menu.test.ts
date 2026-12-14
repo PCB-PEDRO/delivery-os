@@ -209,8 +209,8 @@ describe("extractInventoryPlanFromMenu", () => {
   });
 });
 
-describe("sync-from-menu API protection for ATTENDANT", () => {
-  it("returns 403 Forbidden for ATTENDANT on GET and POST /api/admin/inventory/sync-from-menu", async () => {
+describe("Inventory quick-create & product recipe API protection for ATTENDANT", () => {
+  it("returns 403 Forbidden for ATTENDANT on POST /api/admin/inventory and PUT /api/admin/inventory/recipes", async () => {
     mockAuthUser = { id: "att-1", email: "atendente@delis.test" };
     mockProfile = {
       id: "att-1",
@@ -220,17 +220,31 @@ describe("sync-from-menu API protection for ATTENDANT", () => {
       active: true,
     };
 
-    const route = await import("@/app/api/admin/inventory/sync-from-menu/route");
+    const invRoute = await import("@/app/api/admin/inventory/route");
+    const recipesRoute = await import("@/app/api/admin/inventory/recipes/route");
 
-    const getRes = await route.GET();
-    expect(getRes.status).toBe(403);
-
-    const postRes = await route.POST(
-      new Request("http://localhost/api/admin/inventory/sync-from-menu", {
+    const postInvRes = await invRoute.POST(
+      new Request("http://localhost/api/admin/inventory", {
         method: "POST",
-        body: JSON.stringify({ inventoryItems: [], productRecipes: [], addonLinks: [] }),
+        body: JSON.stringify({
+          name: "Blend Novo",
+          unit_type: "WEIGHT_PORTION",
+          portion_weight_grams: 150,
+        }),
       })
     );
-    expect(postRes.status).toBe(403);
+    expect(postInvRes.status).toBe(403);
+
+    const putRecipeRes = await recipesRoute.PUT(
+      new Request("http://localhost/api/admin/inventory/recipes", {
+        method: "PUT",
+        body: JSON.stringify({
+          targetType: "PRODUCT",
+          targetId: "00000000-0000-0000-0000-000000000001",
+          items: [],
+        }),
+      })
+    );
+    expect(putRecipeRes.status).toBe(403);
   });
 });

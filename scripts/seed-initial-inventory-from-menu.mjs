@@ -176,6 +176,7 @@ function parseClause(clause) {
 
 async function main() {
   loadEnvLocal();
+  const useTestInitialStock = process.argv.includes("--initial-stock=test");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -290,12 +291,17 @@ async function main() {
       let inv = existingInvByKey.get(ing.key);
       if (!inv) {
         const minQty = ing.unitType === "UNIT" ? 5 : Math.round((ing.portion ?? 100) * 5);
+        const initialQty = useTestInitialStock
+          ? ing.unitType === "UNIT"
+            ? 20
+            : Math.round((ing.portion ?? 100) * 20)
+          : 0;
         const { data: created, error } = await supabase
           .from("inventory_items")
           .insert({
             name: ing.name,
             unit_type: ing.unitType,
-            current_quantity: 0,
+            current_quantity: initialQty,
             portion_weight_grams: ing.portion,
             min_quantity: minQty,
             active: true,
@@ -356,6 +362,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("Unexpected sync script failure:", err);
+  console.error("Unexpected seed script failure:", err);
   process.exit(1);
 });

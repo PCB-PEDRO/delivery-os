@@ -21,6 +21,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  kgToGrams,
+  type InventoryMovementInputUnit,
+} from "@/lib/domain/inventory";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
   AddonGroup,
@@ -28,6 +32,7 @@ import type {
   Category,
   FractionalPricingRule,
   InventoryItem,
+  InventoryUnitType,
   Product,
   ProductInventoryRecipe,
   UserRole,
@@ -76,6 +81,19 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [prodRecipeDrafts, setProdRecipeDrafts] = React.useState<
     Array<{ inventory_item_id: string; quantity_consumed: string }>
   >([]);
+  const [selectedInventoryToAdd, setSelectedInventoryToAdd] =
+    React.useState("");
+  const [quickInvOpen, setQuickInvOpen] = React.useState(false);
+  const [quickInvName, setQuickInvName] = React.useState("");
+  const [quickInvUnitType, setQuickInvUnitType] =
+    React.useState<InventoryUnitType>("UNIT");
+  const [quickInvPortionGrams, setQuickInvPortionGrams] = React.useState("150");
+  const [quickInvInitialQty, setQuickInvInitialQty] = React.useState("0");
+  const [quickInvInputUnit, setQuickInvInputUnit] =
+    React.useState<InventoryMovementInputUnit>("KG");
+  const [quickInvMinQty, setQuickInvMinQty] = React.useState("0");
+  const [quickInvSaving, setQuickInvSaving] = React.useState(false);
+  const [quickInvError, setQuickInvError] = React.useState<string | null>(null);
 
   // Addon manager modal state
   const [qrModalOpen, setQrModalOpen] = React.useState(false);
@@ -210,6 +228,9 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdFractionalRule("HIGHEST");
     setProdAvailable(true);
     setProdRecipeDrafts([]);
+    setSelectedInventoryToAdd(inventoryItems[0]?.id ?? "");
+    setQuickInvOpen(false);
+    setQuickInvError(null);
     setProdModalOpen(true);
   };
 
@@ -224,15 +245,122 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdFractional(prod.allow_fractional);
     setProdFractionalRule(prod.fractional_pricing_rule ?? "HIGHEST");
     setProdAvailable(prod.available);
-    setProdRecipeDrafts(
-      productRecipes
-        .filter((r) => r.product_id === prod.id)
-        .map((r) => ({
-          inventory_item_id: r.inventory_item_id,
-          quantity_consumed: String(r.quantity_consumed),
-        }))
+    const linked = productRecipes
+      .filter((r) => r.product_id === prod.id)
+      .map((r) => ({
+        inventory_item_id: r.inventory_item_id,
+        quantity_consumed: String(r.quantity_consumed),
+      }));
+    setProdRecipeDrafts(linked);
+    const linkedSet = new Set(linked.map((r) => r.inventory_item_id));
+    setSelectedInventoryToAdd(
+      inventoryItems.find((it) => !linkedSet.has(it.id))?.id ?? ""
     );
+    setQuickInvOpen(false);
+    setQuickInvError(null);
     setProdModalOpen(true);
+  };
+
+  const resetQuickInvForm = () => {
+    setQuickInvName("");
+    setQuickInvUnitType("UNIT");
+    setQuickInvPortionGrams("150");
+    setQuickInvInitialQty("0");
+    setQuickInvInputUnit("KG");
+    setQuickInvMinQty("0");
+    setQuickInvError(null);
+  };
+
+  const handleAddExistingInventoryToProduct = () => {
+    if (!selectedInventoryToAdd) return;
+    if (
+      prodRecipeDrafts.some(
+        (r) => r.inventory_item_id === selectedInventoryToAdd
+      )
+    ) {
+      return;
+    }
+    const nextDrafts = [
+      ...prodRecipeDrafts,
+      { inventory_item_id: selectedInventoryToAdd, quantity_consumed: "1" },
+    ];
+    setProdRecipeDrafts(nextDrafts);
+    const usedIds = new Set(nextDrafts.map((r) => r.inventory_item_id));
+    setSelectedInventoryToAdd(
+      inventoryItems.find((it) => !usedIds.has(it.id))?.id ?? ""
+    );
+  };
+
+  const handleQuickCreateInventory = async () => {
+    const trimmedName = quickInvName.trim();
+    if (trimmedName.length < 2) {
+      setQuickInvError("Informe o nome do insumo (mínimo 2 caracteres).");
+      return;
+    }
+
+    const parsedPortion =
+      quickInvUnitType === "WEIGHT_PORTION"
+        ? Number(quickInvPortionGrams.replace(",", "."))
+        : null;
+    if (
+      quickInvUnitType === "WEIGHT_PORTION" &&
+      (!parsedPortion || parsedPortion <= 0)
+    ) {
+      setQuickInvError("Informe o peso em gramas de cada porção (ex: 150).");
+      return;
+    }
+
+    const rawInitial = Number(quickInvInitialQty.replace(",", ".")) || 0;
+    let currentQuantityBase = Math.max(0, rawInitial);
+    if (quickInvUnitType === "WEIGHT_PORTION") {
+      if (quickInvInputUnit === "KG") {
+        currentQuantityBase = kgToGrams(currentQuantityBase);
+      } else if (quickInvInputUnit === "PORTION" && parsedPortion) {
+        currentQuantityBase = currentQuantityBase * parsedPortion;
+      }
+    }
+
+    const parsedMin = Math.max(0, Number(quickInvMinQty.replace(",", ".")) || 0);
+
+    setQuickInvSaving(true);
+    setQuickInvError(null);
+    try {
+      const res = await fetch("/api/admin/inventory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: trimmedName,
+          unit_type: quickInvUnitType,
+          current_quantity: currentQuantityBase,
+          portion_weight_grams: parsedPortion,
+          min_quantity: parsedMin,
+          active: true,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        item?: InventoryItem;
+        error?: string;
+      };
+      if (!res.ok || !data.item) {
+        setQuickInvError(data.error ?? "Erro ao cadastrar novo insumo.");
+        return;
+      }
+
+      const created = data.item;
+      setInventoryItems((prev) =>
+        [...prev, created].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+      );
+      setProdRecipeDrafts((prev) => [
+        ...prev,
+        { inventory_item_id: created.id, quantity_consumed: "1" },
+      ]);
+      resetQuickInvForm();
+      setQuickInvOpen(false);
+    } catch {
+      setQuickInvError("Falha de conexão ao cadastrar insumo.");
+    } finally {
+      setQuickInvSaving(false);
+    }
   };
 
   const handleProductImageUpload = async (
@@ -906,7 +1034,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
           </div>
 
           {/* Ficha Técnica (Insumos Utilizados) */}
-          <div className="rounded-xl border border-black/10 bg-gray-50/70 p-3.5 space-y-2.5">
+          <div className="rounded-xl border border-black/10 bg-gray-50/70 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Package className="h-4 w-4 text-gray-600" />
@@ -918,27 +1046,83 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={inventoryItems.length === 0}
-                onClick={() =>
-                  setProdRecipeDrafts((prev) => [
-                    ...prev,
-                    {
-                      inventory_item_id: inventoryItems[0]?.id ?? "",
-                      quantity_consumed: "1",
-                    },
-                  ])
-                }
-                className="h-7 px-2 text-[11px]"
+                onClick={() => {
+                  if (quickInvOpen) {
+                    setQuickInvOpen(false);
+                  } else {
+                    resetQuickInvForm();
+                    setQuickInvOpen(true);
+                  }
+                }}
+                className="h-8 px-2.5 text-[11px]"
               >
-                <Plus className="mr-1 h-3 w-3" />
-                Adicionar Insumo
+                <Plus className="mr-1 h-3.5 w-3.5" />
+                Novo Insumo
               </Button>
             </div>
 
-            {inventoryItems.length === 0 ? (
+            {/* Seletor de insumo existente */}
+            {inventoryItems.length > 0 ? (
+              <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+                <select
+                  aria-label="Selecionar insumo para vincular"
+                  value={selectedInventoryToAdd}
+                  onChange={(e) => setSelectedInventoryToAdd(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-gray-800"
+                >
+                  {(() => {
+                    const linkedIds = new Set(
+                      prodRecipeDrafts.map((r) => r.inventory_item_id)
+                    );
+                    const available = inventoryItems.filter(
+                      (it) => !linkedIds.has(it.id)
+                    );
+                    if (available.length === 0) {
+                      return (
+                        <option value="">
+                          Todos os insumos já estão vinculados
+                        </option>
+                      );
+                    }
+                    return (
+                      <>
+                        {!selectedInventoryToAdd ||
+                        linkedIds.has(selectedInventoryToAdd) ? (
+                          <option value="">Selecione um insumo...</option>
+                        ) : null}
+                        {available.map((it) => (
+                          <option key={it.id} value={it.id}>
+                            {it.name} (
+                            {it.unit_type === "UNIT"
+                              ? "unidade"
+                              : `porção ${it.portion_weight_grams ?? 0}g`}
+                            )
+                          </option>
+                        ))}
+                      </>
+                    );
+                  })()}
+                </select>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    !selectedInventoryToAdd ||
+                    prodRecipeDrafts.some(
+                      (r) => r.inventory_item_id === selectedInventoryToAdd
+                    )
+                  }
+                  onClick={handleAddExistingInventoryToProduct}
+                  className="h-9 px-3 text-xs"
+                >
+                  Adicionar
+                </Button>
+              </div>
+            ) : (
               <p className="text-[11px] text-gray-500">
-                Nenhum insumo cadastrado ainda. Cadastre ou gere automaticamente
-                em{" "}
+                Nenhum insumo cadastrado ainda. Clique em{" "}
+                <strong>+ Novo Insumo</strong> acima ou gerencie em{" "}
                 <Link
                   href="/admin/estoque"
                   className="font-semibold text-zinc-900 underline"
@@ -947,7 +1131,174 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                 </Link>
                 .
               </p>
-            ) : prodRecipeDrafts.length === 0 ? (
+            )}
+
+            {/* Sub-bloco rápido para criar novo insumo sem sair do produto */}
+            {quickInvOpen ? (
+              <div className="rounded-xl border border-zinc-300 bg-white p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between border-b border-black/10 pb-2">
+                  <p className="text-xs font-semibold text-gray-900">
+                    Cadastro Rápido de Insumo
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Fechar cadastro rápido"
+                    onClick={() => setQuickInvOpen(false)}
+                    className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {quickInvError ? (
+                  <div className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700">
+                    {quickInvError}
+                  </div>
+                ) : null}
+
+                <div>
+                  <Label htmlFor="quick-inv-name" className="mb-1 block text-xs">
+                    Nome do Insumo *
+                  </Label>
+                  <Input
+                    id="quick-inv-name"
+                    placeholder="Ex: Blend Bovino 150g, Pão Brioche"
+                    value={quickInvName}
+                    onChange={(e) => setQuickInvName(e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <Label
+                      htmlFor="quick-inv-type"
+                      className="mb-1 block text-xs"
+                    >
+                      Tipo de Controle
+                    </Label>
+                    <select
+                      id="quick-inv-type"
+                      value={quickInvUnitType}
+                      onChange={(e) =>
+                        setQuickInvUnitType(e.target.value as InventoryUnitType)
+                      }
+                      className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs"
+                    >
+                      <option value="UNIT">Unidade (un)</option>
+                      <option value="WEIGHT_PORTION">Peso / Porção (g/kg)</option>
+                    </select>
+                  </div>
+
+                  {quickInvUnitType === "WEIGHT_PORTION" ? (
+                    <div>
+                      <Label
+                        htmlFor="quick-inv-portion"
+                        className="mb-1 block text-xs"
+                      >
+                        Peso da Porção (g) *
+                      </Label>
+                      <Input
+                        id="quick-inv-portion"
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        value={quickInvPortionGrams}
+                        onChange={(e) =>
+                          setQuickInvPortionGrams(e.target.value)
+                        }
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <Label
+                      htmlFor="quick-inv-initial"
+                      className="mb-1 block text-xs"
+                    >
+                      Saldo Inicial (opcional)
+                    </Label>
+                    <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
+                      <Input
+                        id="quick-inv-initial"
+                        type="number"
+                        step="0.001"
+                        min="0"
+                        value={quickInvInitialQty}
+                        onChange={(e) => setQuickInvInitialQty(e.target.value)}
+                        className="h-9 text-xs"
+                      />
+                      {quickInvUnitType === "WEIGHT_PORTION" ? (
+                        <select
+                          aria-label="Unidade do saldo inicial"
+                          value={quickInvInputUnit}
+                          onChange={(e) =>
+                            setQuickInvInputUnit(
+                              e.target.value as InventoryMovementInputUnit
+                            )
+                          }
+                          className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-xs"
+                        >
+                          <option value="KG">kg</option>
+                          <option value="G">g</option>
+                          <option value="PORTION">porções</option>
+                        </select>
+                      ) : (
+                        <span className="flex h-9 items-center rounded-lg border border-zinc-200 bg-gray-50 px-2.5 text-[11px] text-gray-600">
+                          un
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <Label
+                      htmlFor="quick-inv-min"
+                      className="mb-1 block text-xs"
+                    >
+                      Mínimo p/ Alerta (
+                      {quickInvUnitType === "UNIT" ? "un" : "g"})
+                    </Label>
+                    <Input
+                      id="quick-inv-min"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={quickInvMinQty}
+                      onChange={(e) => setQuickInvMinQty(e.target.value)}
+                      className="h-9 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setQuickInvOpen(false)}
+                    className="h-8 text-xs"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={quickInvSaving}
+                    onClick={handleQuickCreateInventory}
+                    className="h-8 text-xs"
+                  >
+                    {quickInvSaving ? "Salvando..." : "Salvar e Vincular"}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Lista de insumos vinculados */}
+            {prodRecipeDrafts.length === 0 ? (
               <p className="text-[11px] text-amber-700">
                 Este produto ainda não possui insumos vinculados na ficha
                 técnica.
@@ -961,7 +1312,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                   const unitHint =
                     inv?.unit_type === "WEIGHT_PORTION"
                       ? `porções (${inv.portion_weight_grams ?? 0}g)`
-                      : "un";
+                      : "unidades";
 
                   return (
                     <div
