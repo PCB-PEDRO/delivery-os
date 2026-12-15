@@ -3,7 +3,7 @@ import { CashClosingReceipt } from "@/components/admin/cash-closing-receipt";
 import { getStaffSession } from "@/lib/auth/server-admin";
 import { calculateCashRegisterSummary } from "@/lib/domain/cash-register";
 import { SupabaseCashRegisterRepository } from "@/lib/orders/supabase-cash-register-repository";
-import { getStorefrontData } from "@/lib/supabase/storefront";
+import { getPublicStoreSettings } from "@/lib/supabase/store-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +23,9 @@ export default async function CashRegisterClosingReceiptPage({
   const { autoprint } = await searchParams;
   const repo = new SupabaseCashRegisterRepository();
 
-  const [register, storefront] = await Promise.all([
+  const [register, storeSettings] = await Promise.all([
     repo.getRegisterById(id),
-    getStorefrontData(),
+    getPublicStoreSettings(),
   ]);
 
   if (!register) {
@@ -55,7 +55,7 @@ export default async function CashRegisterClosingReceiptPage({
     <CashClosingReceipt
       register={register}
       summary={summary}
-      settings={storefront.settings}
+      settings={storeSettings}
       openedByName={
         (register.opened_by && namesMap[register.opened_by]) || "Admin"
       }

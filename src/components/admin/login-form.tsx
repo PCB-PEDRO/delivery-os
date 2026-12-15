@@ -18,7 +18,15 @@ import type { Profile } from "@/types/database";
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
-export function AdminLoginForm() {
+interface AdminLoginFormProps {
+  storeName?: string;
+  storeLogoUrl?: string;
+}
+
+export function AdminLoginForm({
+  storeName,
+  storeLogoUrl,
+}: AdminLoginFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next") || "/admin";
@@ -104,11 +112,20 @@ export function AdminLoginForm() {
   return (
     <div className="w-full max-w-md rounded-2xl border border-black/10 bg-white p-6 shadow-sm sm:p-8">
       <div className="mb-6 flex flex-col items-center text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white shadow-xs">
-          <Lock className="h-5 w-5" />
-        </div>
+        {storeLogoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={storeLogoUrl}
+            alt={storeName ?? "Logo da loja"}
+            className="h-14 w-14 rounded-xl border border-black/10 bg-white object-cover shadow-xs"
+          />
+        ) : (
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white shadow-xs">
+            <Lock className="h-5 w-5" />
+          </div>
+        )}
         <h1 className="mt-3 text-xl font-semibold text-gray-900">
-          Painel do Gestor
+          {storeName ? `${storeName} — Painel` : "Painel do Gestor"}
         </h1>
         <p className="mt-1 text-xs text-gray-500">
           Entre com sua conta administrativa para acessar KDS, cardápio e
@@ -135,7 +152,7 @@ export function AdminLoginForm() {
             id="admin-email"
             type="email"
             autoComplete="email"
-            placeholder="admin@delisburger.com.br"
+            placeholder="seu-email@loja.com.br"
             {...register("email")}
           />
           {errors.email ? (

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
 import { getStaffSession } from "@/lib/auth/server-admin";
-import { getStorefrontData } from "@/lib/supabase/storefront";
+import { getPublicStoreSettings } from "@/lib/supabase/store-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -21,12 +21,13 @@ export default async function AdminPanelLayout({
     redirect(`/admin/login${query}`);
   }
 
-  const { settings } = await getStorefrontData();
+  const settings = await getPublicStoreSettings();
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#F4F5F7] text-gray-900 lg:flex-row">
       <AdminSidebar
         storeName={settings.name}
+        storeLogoUrl={settings.logo_url}
         adminName={session.profile.full_name}
         userRole={session.profile.role}
       />

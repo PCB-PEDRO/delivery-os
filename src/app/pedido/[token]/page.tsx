@@ -1,13 +1,37 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertCircle, ArrowLeft } from "lucide-react";
 import { OrderTrackingClient } from "@/components/store/order-tracking-client";
 import { StoreThemeProvider } from "@/components/store/theme-provider";
 import { Button } from "@/components/ui/button";
 import { getSanitizedOrderTrackingByToken } from "@/lib/orders/tracking-service";
-import { getStorefrontData } from "@/lib/supabase/storefront";
+import { getPublicStoreSettings } from "@/lib/supabase/store-settings";
+import { getContrastTextColor } from "@/lib/utils/theme";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}): Promise<Metadata> {
+  const { token } = await params;
+  const [result, settings] = await Promise.all([
+    getSanitizedOrderTrackingByToken(token),
+    getPublicStoreSettings(),
+  ]);
+
+  if (!result.ok) {
+    return {
+      title: `Acompanhar Pedido — ${settings.name}`,
+    };
+  }
+
+  return {
+    title: `Pedido #${result.data.orderNumber} — ${result.data.store.name}`,
+  };
+}
 
 export default async function PublicOrderTrackingPage({
   params,
@@ -15,11 +39,12 @@ export default async function PublicOrderTrackingPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
-  const result = await getSanitizedOrderTrackingByToken(token);
+  const [result, settings] = await Promise.all([
+    getSanitizedOrderTrackingByToken(token),
+    getPublicStoreSettings(),
+  ]);
 
   if (!result.ok) {
-    const { settings } = await getStorefrontData();
-
     return (
       <StoreThemeProvider theme={settings.theme_json}>
         <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col items-center justify-center bg-[var(--brand-bg)] px-6 text-center shadow-sm">
@@ -47,10 +72,12 @@ export default async function PublicOrderTrackingPage({
     );
   }
 
-  const { settings } = await getStorefrontData();
+  const primaryColor =
+    result.data.store.primaryColor || settings.theme_json.primary_color;
   const mergedTheme = {
     ...settings.theme_json,
-    primary_color: result.data.store.primaryColor || settings.theme_json.primary_color,
+    primary_color: primaryColor,
+    primary_contrast_color: getContrastTextColor(primaryColor),
     secondary_color:
       result.data.store.secondaryColor || settings.theme_json.secondary_color,
     background_color:

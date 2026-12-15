@@ -21,7 +21,7 @@ export function FeaturedSection({
   return (
     <section aria-label="Destaques" className="pt-4">
       <div className="mb-2.5 px-3">
-        <h2 className="text-xl font-semibold leading-7 text-gray-800">
+        <h2 className="text-xl font-semibold leading-7 text-[var(--brand-text)]">
           Destaques
         </h2>
       </div>
@@ -35,12 +35,14 @@ export function FeaturedSection({
             className="flex w-44 shrink-0 snap-start flex-col rounded-lg border border-black/[0.06] bg-white p-2 text-left shadow-xs transition active:scale-[0.99] cursor-pointer"
           >
             <div className="relative h-36 w-full overflow-hidden rounded-lg bg-gray-100">
-              <Image
-                src={product.image_url}
-                alt={product.name}
-                fill
-                className="object-cover object-center"
-              />
+              {product.image_url ? (
+                <Image
+                  src={product.image_url}
+                  alt={product.name}
+                  fill
+                  className="object-cover object-center"
+                />
+              ) : null}
               <span
                 className="absolute left-2 top-2 rounded px-1.5 py-0.5 text-[10px] font-medium shadow-xs"
                 style={{

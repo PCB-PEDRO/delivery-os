@@ -1,16 +1,8 @@
-import { redirect } from "next/navigation";
-import { SettingsManager } from "@/components/admin/settings-manager";
-import { getStaffSession } from "@/lib/auth/server-admin";
+import { AdminSettingsPageLoader } from "@/components/admin/settings-page-loader";
 
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function AdminSettingsPage() {
-  const session = await getStaffSession();
-  if (!session.allowed) {
-    redirect("/admin/login");
-  }
-  if (session.profile.role !== "ADMIN") {
-    redirect("/admin");
-  }
-  return <SettingsManager />;
+  return <AdminSettingsPageLoader />;
 }

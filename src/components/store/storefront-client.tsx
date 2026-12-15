@@ -237,10 +237,10 @@ export function StorefrontClient({
               className="scroll-mt-28"
             >
               <div className="mb-2.5 flex items-baseline justify-between">
-                <h2 className="text-xl font-semibold leading-7 text-gray-800">
+                <h2 className="text-xl font-semibold leading-7 text-[var(--brand-text)]">
                   {category.name}
                 </h2>
-                <span className="text-xs font-normal text-gray-400">
+                <span className="text-xs font-normal opacity-60">
                   {categoryProducts.length}{" "}
                   {categoryProducts.length === 1 ? "item" : "itens"}
                 </span>
@@ -278,12 +278,18 @@ export function StorefrontClient({
         ) : null}
       </main>
 
-      <footer className="mt-8 border-t border-black/10 px-4 py-6 text-center text-xs text-gray-500">
-        <p className="font-medium text-gray-700">
-          {settings.features_json.footer_message}
-        </p>
-        <p className="mt-1">{settings.address_text}</p>
-      </footer>
+      {settings.features_json.footer_message || settings.address_text ? (
+        <footer className="mt-8 border-t border-black/10 px-4 py-6 text-center text-xs opacity-75">
+          {settings.features_json.footer_message ? (
+            <p className="font-medium text-[var(--brand-text)]">
+              {settings.features_json.footer_message}
+            </p>
+          ) : null}
+          {settings.address_text ? (
+            <p className="mt-1">{settings.address_text}</p>
+          ) : null}
+        </footer>
+      ) : null}
 
       <ProductModal
         product={selectedProduct}
@@ -300,7 +306,11 @@ export function StorefrontClient({
           <Link
             href={`/pedido/${activeTrackedOrder.trackingToken}`}
             data-testid="active-order-floating-link"
-            className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-black/10 bg-gray-900 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition hover:bg-gray-800"
+            style={{
+              backgroundColor: "var(--brand-secondary)",
+              color: "var(--brand-secondary-foreground)",
+            }}
+            className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-black/10 px-3.5 py-2 text-xs font-semibold shadow-lg transition hover:opacity-95"
           >
             <span className="flex items-center gap-2">
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]">

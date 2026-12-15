@@ -1,9 +1,31 @@
 import { z } from "zod";
+import { isSafeAssetUrl, isSafeExternalUrl } from "@/lib/domain/store-settings";
 
 const hexColorSchema = z
   .string()
   .trim()
-  .regex(/^#[0-9a-fA-F]{6}$/, "Informe uma cor hex válida (#RRGGBB).");
+  .regex(/^#[0-9a-fA-F]{6}$/, "Informe uma cor hex válida (#RRGGBB).")
+  .transform((val) => val.toUpperCase());
+
+const safeAssetUrlSchema = z
+  .string()
+  .trim()
+  .max(500, "URL de imagem muito longa.")
+  .default("")
+  .refine(
+    isSafeAssetUrl,
+    "URL de imagem inválida. Use um caminho interno (/...) ou endereço http(s)://."
+  );
+
+const safeExternalUrlSchema = z
+  .string()
+  .trim()
+  .max(300, "URL muito longa.")
+  .default("")
+  .refine(
+    isSafeExternalUrl,
+    "URL inválida. Use um endereço seguro começando com http:// ou https://."
+  );
 
 const timeHHmmSchema = z
   .string()
@@ -119,11 +141,11 @@ export const storeSettingsUpdateSchema = z
   .object({
     name: z.string().trim().min(2, "Nome da loja obrigatório.").max(100),
     description: z.string().trim().max(300).default(""),
-    logo_url: z.string().trim().max(500).default(""),
-    banner_url: z.string().trim().max(500).default(""),
-    favicon_url: z.string().trim().max(500).default(""),
+    logo_url: safeAssetUrlSchema,
+    banner_url: safeAssetUrlSchema,
+    favicon_url: safeAssetUrlSchema,
     whatsapp: z.string().trim().min(8, "WhatsApp inválido.").max(25),
-    instagram_url: z.string().trim().max(300).default(""),
+    instagram_url: safeExternalUrlSchema,
     address_text: z.string().trim().max(300).default(""),
     is_open: z.boolean(),
     manual_override: z.enum(["AUTO", "FORCE_OPEN", "FORCE_CLOSED"]),
@@ -170,13 +192,14 @@ export const storeSettingsUpdateSchema = z
       promo_banners: z
         .array(
           z.object({
-            id: z.string(),
-            title: z.string().trim().min(1),
-            subtitle: z.string().trim().default(""),
-            badge: z.string().optional(),
-            highlight: z.string().optional(),
+            id: z.string().trim().min(1).max(60),
+            title: z.string().trim().min(1, "Título do banner obrigatório.").max(100),
+            subtitle: z.string().trim().max(200).default(""),
+            badge: z.string().trim().max(40).optional(),
+            highlight: z.string().trim().max(40).optional(),
           })
         )
+        .max(10)
         .default([]),
     }),
     features_json: z.object({

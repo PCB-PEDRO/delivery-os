@@ -3,7 +3,7 @@ import { ThermalReceipt } from "@/components/admin/thermal-receipt";
 import { getStaffSession } from "@/lib/auth/server-admin";
 import { parseReceiptItemIds, parseReceiptType } from "@/lib/domain/receipt";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getStorefrontData } from "@/lib/supabase/storefront";
+import { getPublicStoreSettings } from "@/lib/supabase/store-settings";
 import type { Order, OrderItem } from "@/types/database";
 
 export const dynamic = "force-dynamic";
@@ -30,10 +30,10 @@ export default async function OrderThermalReceiptPage({
   const requestedItemIds = parseReceiptItemIds(itemIds);
   const admin = createAdminClient();
 
-  const [orderRes, itemsRes, storefront] = await Promise.all([
+  const [orderRes, itemsRes, storeSettings] = await Promise.all([
     admin.from("orders").select("*").eq("id", id).maybeSingle(),
     admin.from("order_items").select("*").eq("order_id", id),
-    getStorefrontData(),
+    getPublicStoreSettings(),
   ]);
 
   if (orderRes.error || !orderRes.data) {
@@ -85,7 +85,7 @@ export default async function OrderThermalReceiptPage({
     <ThermalReceipt
       order={order}
       items={items}
-      settings={storefront.settings}
+      settings={storeSettings}
       autoPrint={autoprint === "1"}
       receiptType={receiptType}
       isAddition={isAddition}

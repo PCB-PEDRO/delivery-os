@@ -23,12 +23,14 @@ export function ProductCard({
         className="flex h-full flex-col overflow-hidden rounded-lg border border-black/[0.06] bg-white p-2 text-left shadow-xs transition hover:bg-gray-50/70 active:scale-[0.99] cursor-pointer"
       >
         <div className="relative h-32 w-full overflow-hidden rounded-lg bg-gray-100">
-          <Image
-            src={product.image_url}
-            alt={product.name}
-            fill
-            className="object-cover object-center"
-          />
+          {product.image_url ? (
+            <Image
+              src={product.image_url}
+              alt={product.name}
+              fill
+              className="object-cover object-center"
+            />
+          ) : null}
           {product.is_featured ? (
             <span
               className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
@@ -92,14 +94,16 @@ export function ProductCard({
         </p>
       </div>
 
-      <div className="relative h-28 w-28 shrink-0 self-center overflow-hidden rounded-lg bg-gray-100">
-        <Image
-          src={product.image_url}
-          alt={product.name}
-          fill
-          className="object-cover object-center"
-        />
-      </div>
+      {product.image_url ? (
+        <div className="relative h-28 w-28 shrink-0 self-center overflow-hidden rounded-lg bg-gray-100">
+          <Image
+            src={product.image_url}
+            alt={product.name}
+            fill
+            className="object-cover object-center"
+          />
+        </div>
+      ) : null}
     </button>
   );
 }

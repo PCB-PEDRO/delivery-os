@@ -60,6 +60,7 @@ import type {
 
 interface WaiterAppProps {
   storeName: string;
+  storeLogoUrl?: string;
   operatorName: string;
 }
 
@@ -81,7 +82,11 @@ interface WaiterReadyBannerAlert {
   alertedAtMs: number;
 }
 
-export function WaiterApp({ storeName, operatorName }: WaiterAppProps) {
+export function WaiterApp({
+  storeName,
+  storeLogoUrl,
+  operatorName,
+}: WaiterAppProps) {
   const [activeTab, setActiveTab] = React.useState<WaiterTab>("new_order");
   const [orders, setOrders] = React.useState<OrderWithItems[]>([]);
   const [payLaterOrders, setPayLaterOrders] = React.useState<OrderWithItems[]>(
@@ -616,11 +621,21 @@ export function WaiterApp({ storeName, operatorName }: WaiterAppProps) {
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-black/10 bg-zinc-950 px-3.5 py-3 text-white">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold">{storeName}</p>
-            <p className="truncate text-[11px] text-zinc-400">
-              Garçom • {operatorName}
-            </p>
+          <div className="flex min-w-0 items-center gap-2">
+            {storeLogoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={storeLogoUrl}
+                alt={storeName}
+                className="h-8 w-8 shrink-0 rounded-full border border-white/15 bg-white object-cover"
+              />
+            ) : null}
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold">{storeName}</p>
+              <p className="truncate text-[11px] text-zinc-400">
+                Garçom • {operatorName}
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5">

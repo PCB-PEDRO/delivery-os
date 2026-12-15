@@ -3,7 +3,7 @@ import {
   sanitizeOrderTrackingPayload,
   type PublicOrderTrackingData,
 } from "@/lib/domain/tracking";
-import { mockStoreSettings } from "@/lib/mock-data";
+import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAdminSupabaseEnv } from "@/lib/supabase/config";
 import type {
@@ -163,18 +163,17 @@ export async function getSanitizedOrderTrackingByToken(
       : Promise.resolve({ data: null, error: null }),
   ]);
 
-  const rawStore = storeRes.data as Partial<StoreSettings> | null;
+  const normalizedStore = normalizeStoreSettings(
+    (storeRes.data ?? null) as Record<string, unknown> | null
+  );
   const storeForTracking: Pick<
     StoreSettings,
     "name" | "logo_url" | "whatsapp" | "theme_json"
   > = {
-    name: rawStore?.name ?? mockStoreSettings.name,
-    logo_url: rawStore?.logo_url ?? mockStoreSettings.logo_url,
-    whatsapp: rawStore?.whatsapp ?? mockStoreSettings.whatsapp,
-    theme_json: {
-      ...mockStoreSettings.theme_json,
-      ...(rawStore?.theme_json ?? {}),
-    },
+    name: normalizedStore.name,
+    logo_url: normalizedStore.logo_url,
+    whatsapp: normalizedStore.whatsapp,
+    theme_json: normalizedStore.theme_json,
   };
 
   const payload = sanitizeOrderTrackingPayload({

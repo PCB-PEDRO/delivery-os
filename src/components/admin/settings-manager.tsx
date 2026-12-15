@@ -1,23 +1,42 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, Loader2, RefreshCw, Save, Sparkles, Upload } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { DEFAULT_STORE_SETTINGS } from "@/lib/domain/store-settings";
 import type { IfoodConfigStatus } from "@/lib/ifood/config";
 import type { NinetyNineFoodConfigStatus } from "@/lib/integrations/99food/config";
-import { mockStoreSettings } from "@/lib/mock-data";
 import { formatBRL } from "@/lib/utils/currency";
-import { buildThemeCssVariables } from "@/lib/utils/theme";
+import { buildThemeCssVariables, getContrastTextColor } from "@/lib/utils/theme";
 import type {
   ManualOverride,
   PaymentMethod,
+  PromoBanner,
   StoreSettings,
 } from "@/types/database";
+
+interface SettingsManagerProps {
+  initialSettings?: StoreSettings;
+  initialIfoodConfig?: IfoodConfigStatus | null;
+  initialNinetyNineFoodConfig?: NinetyNineFoodConfigStatus | null;
+  initialError?: string | null;
+}
 
 const DAY_LABELS = [
   "Domingo",
@@ -29,19 +48,31 @@ const DAY_LABELS = [
   "Sábado",
 ];
 
-export function SettingsManager() {
-  const [settings, setSettings] =
-    React.useState<StoreSettings>(mockStoreSettings);
-  const [loading, setLoading] = React.useState(true);
+export function SettingsManager({
+  initialSettings,
+  initialIfoodConfig = null,
+  initialNinetyNineFoodConfig = null,
+  initialError = null,
+}: SettingsManagerProps) {
+  const router = useRouter();
+  const [settings, setSettings] = React.useState<StoreSettings>(
+    initialSettings ?? DEFAULT_STORE_SETTINGS
+  );
+  const [cardBrandsInput, setCardBrandsInput] = React.useState<string>(() =>
+    (initialSettings ?? DEFAULT_STORE_SETTINGS).features_json.card_brands.join(
+      ", "
+    )
+  );
+  const [loading, setLoading] = React.useState(!initialSettings);
   const [saving, setSaving] = React.useState(false);
+  const savingRef = React.useRef(false);
   const [uploadingField, setUploadingField] = React.useState<string | null>(
     null
   );
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(initialError);
   const [savedNotice, setSavedNotice] = React.useState(false);
-  const [ifoodConfig, setIfoodConfig] = React.useState<IfoodConfigStatus | null>(
-    null
-  );
+  const [ifoodConfig, setIfoodConfig] =
+    React.useState<IfoodConfigStatus | null>(initialIfoodConfig);
   const [ifoodSyncing, setIfoodSyncing] = React.useState(false);
   const [ifoodSimulating, setIfoodSimulating] = React.useState(false);
   const [ifoodFeedback, setIfoodFeedback] = React.useState<{
@@ -49,7 +80,9 @@ export function SettingsManager() {
     message: string;
   } | null>(null);
   const [ninetyNineFoodConfig, setNinetyNineFoodConfig] =
-    React.useState<NinetyNineFoodConfigStatus | null>(null);
+    React.useState<NinetyNineFoodConfigStatus | null>(
+      initialNinetyNineFoodConfig
+    );
   const [nnfSimulating, setNnfSimulating] = React.useState(false);
   const [nnfFeedback, setNnfFeedback] = React.useState<{
     ok: boolean;
@@ -62,18 +95,21 @@ export function SettingsManager() {
     if (typeof window !== "undefined") {
       setWebhookUrl(`${window.location.origin}/api/99food/webhook`);
     }
+    let active = true;
     (async () => {
       try {
         const res = await fetch("/api/admin/settings", { cache: "no-store" });
-        const data = (await res.json()) as {
+        const data = (await res.json().catch(() => ({}))) as {
           settings?: StoreSettings;
           ifoodConfig?: IfoodConfigStatus;
           ninetyNineFoodConfig?: NinetyNineFoodConfigStatus;
           error?: string;
         };
+        if (!active) return;
         if (res.ok && data.settings) {
           setSettings(data.settings);
-        } else if (data.error) {
+          setCardBrandsInput(data.settings.features_json.card_brands.join(", "));
+        } else if (!initialSettings && data.error) {
           setError(data.error);
         }
         if (data.ifoodConfig) {
@@ -82,11 +118,18 @@ export function SettingsManager() {
         if (data.ninetyNineFoodConfig) {
           setNinetyNineFoodConfig(data.ninetyNineFoodConfig);
         }
+      } catch {
+        if (active && !initialSettings) {
+          setError("Erro de conexão ao carregar configurações da loja.");
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     })();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [initialSettings]);
 
   const handleSyncIfood = async () => {
     setIfoodSyncing(true);
@@ -201,9 +244,56 @@ export function SettingsManager() {
         return;
       }
       setSettings((prev) => ({ ...prev, [field]: data.url! }));
+    } catch {
+      setError("Erro de conexão ao enviar a imagem.");
     } finally {
       setUploadingField(null);
     }
+  };
+
+  const handleAddPromoBanner = () => {
+    const newBanner: PromoBanner = {
+      id: `promo-${Date.now()}`,
+      badge: "",
+      title: "Nova promoção",
+      subtitle: "",
+    };
+    setSettings((prev) => ({
+      ...prev,
+      theme_json: {
+        ...prev.theme_json,
+        promo_banners: [...prev.theme_json.promo_banners, newBanner],
+      },
+    }));
+  };
+
+  const handleUpdatePromoBanner = (
+    index: number,
+    patch: Partial<PromoBanner>
+  ) => {
+    setSettings((prev) => {
+      const next = [...prev.theme_json.promo_banners];
+      next[index] = { ...next[index], ...patch };
+      return {
+        ...prev,
+        theme_json: {
+          ...prev.theme_json,
+          promo_banners: next,
+        },
+      };
+    });
+  };
+
+  const handleRemovePromoBanner = (index: number) => {
+    setSettings((prev) => ({
+      ...prev,
+      theme_json: {
+        ...prev.theme_json,
+        promo_banners: prev.theme_json.promo_banners.filter(
+          (_, idx) => idx !== index
+        ),
+      },
+    }));
   };
 
   const togglePaymentMethod = (method: PaymentMethod) => {
@@ -224,13 +314,41 @@ export function SettingsManager() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     setSavedNotice(false);
 
+    const parsedCardBrands = cardBrandsInput
+      .split(",")
+      .map((b) => b.trim())
+      .filter(Boolean);
+
+    const primaryHex = settings.theme_json.primary_color.trim().toUpperCase();
+    const normalizedThemePayload = {
+      ...settings.theme_json,
+      primary_color: primaryHex,
+      primary_contrast_color: getContrastTextColor(primaryHex),
+      secondary_color: settings.theme_json.secondary_color.trim().toUpperCase(),
+      background_color: settings.theme_json.background_color
+        .trim()
+        .toUpperCase(),
+      text_color: settings.theme_json.text_color.trim().toUpperCase(),
+      promo_banners: settings.theme_json.promo_banners
+        .filter((b) => b.title.trim().length > 0)
+        .map((b) => ({
+          id: b.id,
+          title: b.title.trim(),
+          subtitle: b.subtitle.trim(),
+          ...(b.badge?.trim() ? { badge: b.badge.trim() } : {}),
+          ...(b.highlight?.trim() ? { highlight: b.highlight.trim() } : {}),
+        })),
+    };
+
     try {
       const res = await fetch("/api/admin/settings", {
-        method: "PUT",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: settings.name,
@@ -250,8 +368,16 @@ export function SettingsManager() {
               ? Number(settings.free_delivery_min_value)
               : null,
           auto_accept_ifood: settings.auto_accept_ifood,
-          theme_json: settings.theme_json,
-          features_json: settings.features_json,
+          ninety_nine_food_enabled: Boolean(settings.ninety_nine_food_enabled),
+          ninety_nine_food_store_id: settings.ninety_nine_food_store_id ?? null,
+          ninety_nine_food_auto_accept: Boolean(
+            settings.ninety_nine_food_auto_accept
+          ),
+          theme_json: normalizedThemePayload,
+          features_json: {
+            ...settings.features_json,
+            card_brands: parsedCardBrands,
+          },
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -262,10 +388,17 @@ export function SettingsManager() {
         setError(data.error ?? "Erro ao salvar personalização.");
         return;
       }
-      if (data.settings) setSettings(data.settings);
+      if (data.settings) {
+        setSettings(data.settings);
+        setCardBrandsInput(data.settings.features_json.card_brands.join(", "));
+      }
       setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 3000);
+      router.refresh();
+      setTimeout(() => setSavedNotice(false), 3500);
+    } catch {
+      setError("Erro de conexão ao salvar personalização.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -314,8 +447,20 @@ export function SettingsManager() {
       </div>
 
       {error ? (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
+        >
           {error}
+        </div>
+      ) : null}
+
+      {savedNotice ? (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800"
+        >
+          Personalização salva e aplicada na vitrine, cardápio QR e rastreamento!
         </div>
       ) : null}
 
@@ -482,14 +627,19 @@ export function SettingsManager() {
               </div>
             </div>
 
-            {(["logo_url", "banner_url"] as const).map((field) => (
+            {(
+              [
+                ["logo_url", "Logo da Loja"],
+                ["banner_url", "Banner de Capa"],
+                ["favicon_url", "Favicon (Ícone da Aba do Navegador)"],
+              ] as const
+            ).map(([field, label]) => (
               <div key={field}>
-                <Label className="mb-1">
-                  {field === "logo_url" ? "Logo da Loja" : "Banner de Capa"}
-                </Label>
+                <Label className="mb-1">{label}</Label>
                 <div className="flex gap-2">
                   <Input
                     value={settings[field]}
+                    placeholder="https://... ou /images/..."
                     onChange={(e) =>
                       setSettings((p) => ({ ...p, [field]: e.target.value }))
                     }
@@ -503,11 +653,14 @@ export function SettingsManager() {
                     Upload
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      disabled={uploadingField !== null}
                       className="hidden"
-                      onChange={(e) =>
-                        handleUploadAsset(field, e.target.files?.[0])
-                      }
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        void handleUploadAsset(field, file);
+                      }}
                     />
                   </label>
                 </div>
@@ -536,28 +689,44 @@ export function SettingsManager() {
                     <input
                       type="color"
                       value={settings.theme_json[key]}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextHex = e.target.value.toUpperCase();
                         setSettings((p) => ({
                           ...p,
                           theme_json: {
                             ...p.theme_json,
-                            [key]: e.target.value.toUpperCase(),
+                            [key]: nextHex,
+                            ...(key === "primary_color"
+                              ? {
+                                  primary_contrast_color:
+                                    getContrastTextColor(nextHex),
+                                }
+                              : {}),
                           },
-                        }))
-                      }
+                        }));
+                      }}
                       className="h-10 w-10 shrink-0 rounded border border-gray-200 p-0.5 cursor-pointer"
                     />
                     <Input
                       value={settings.theme_json[key]}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
                         setSettings((p) => ({
                           ...p,
                           theme_json: {
                             ...p.theme_json,
-                            [key]: e.target.value,
+                            [key]: nextVal,
+                            ...(key === "primary_color" &&
+                            /^#[0-9a-fA-F]{6}$/.test(nextVal.trim())
+                              ? {
+                                  primary_contrast_color: getContrastTextColor(
+                                    nextVal.trim()
+                                  ),
+                                }
+                              : {}),
                           },
-                        }))
-                      }
+                        }));
+                      }}
                       className="min-h-[40px] px-2 font-mono text-xs"
                     />
                   </div>
@@ -642,6 +811,94 @@ export function SettingsManager() {
                 Exibir banners promocionais
               </label>
             </div>
+
+            {settings.theme_json.show_promo_banners ? (
+              <div className="space-y-2.5 rounded-xl border border-gray-200 bg-gray-50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-gray-700">
+                    Banners Promocionais ({settings.theme_json.promo_banners.length})
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAddPromoBanner}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Adicionar banner
+                  </Button>
+                </div>
+
+                {settings.theme_json.promo_banners.length === 0 ? (
+                  <p className="text-xs text-gray-500">
+                    Nenhum banner configurado. Clique em &quot;Adicionar banner&quot;
+                    para exibir avisos de promoção ou frete grátis.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {settings.theme_json.promo_banners.map((banner, idx) => (
+                      <div
+                        key={banner.id}
+                        className="rounded-lg border border-gray-200 bg-white p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase text-gray-500">
+                            Banner {idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePromoBanner(idx)}
+                            aria-label={`Remover banner ${idx + 1}`}
+                            className="rounded p-1 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div>
+                            <Label className="mb-1 text-[11px]">
+                              Selo / Destaque (ex: FRETE GRÁTIS)
+                            </Label>
+                            <Input
+                              value={banner.badge ?? ""}
+                              onChange={(e) =>
+                                handleUpdatePromoBanner(idx, {
+                                  badge: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <Label className="mb-1 text-[11px]">
+                              Título *
+                            </Label>
+                            <Input
+                              value={banner.title}
+                              onChange={(e) =>
+                                handleUpdatePromoBanner(idx, {
+                                  title: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <Label className="mb-1 text-[11px]">Subtítulo</Label>
+                          <Input
+                            value={banner.subtitle}
+                            onChange={(e) =>
+                              handleUpdatePromoBanner(idx, {
+                                subtitle: e.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
           </section>
 
           {/* Commercial Rules & Features */}
@@ -782,6 +1039,17 @@ export function SettingsManager() {
             </div>
 
             <div>
+              <Label className="mb-1">
+                Bandeiras de Cartão Aceitas (separadas por vírgula)
+              </Label>
+              <Input
+                value={cardBrandsInput}
+                placeholder="Visa, Mastercard, Elo, Hipercard"
+                onChange={(e) => setCardBrandsInput(e.target.value)}
+              />
+            </div>
+
+            <div>
               <Label className="mb-1">Chave PIX</Label>
               <Input
                 value={settings.features_json.pix_key}
@@ -807,6 +1075,23 @@ export function SettingsManager() {
                     features_json: {
                       ...p.features_json,
                       closed_message: e.target.value,
+                    },
+                  }))
+                }
+              />
+            </div>
+
+            <div>
+              <Label className="mb-1">Mensagem de Rodapé da Vitrine</Label>
+              <Input
+                value={settings.features_json.footer_message}
+                placeholder="Ex: Delis Burger & Grill • Maceió - AL"
+                onChange={(e) =>
+                  setSettings((p) => ({
+                    ...p,
+                    features_json: {
+                      ...p.features_json,
+                      footer_message: e.target.value,
                     },
                   }))
                 }
@@ -1153,16 +1438,41 @@ export function SettingsManager() {
                     />
                   ) : null}
                 </div>
-                <p className="mt-1.5 text-sm font-semibold">{settings.name}</p>
-                <p className="text-[11px] font-semibold text-emerald-600">
+                <p className="mt-1.5 text-sm font-semibold">
+                  {settings.name || "Nome da Loja"}
+                </p>
+                {settings.description ? (
+                  <p className="mt-0.5 line-clamp-2 text-[10px] opacity-75">
+                    {settings.description}
+                  </p>
+                ) : null}
+                <p className="mt-1 text-[11px] font-semibold text-emerald-600">
                   {settings.is_open ? "Aberto agora" : "Fechado"}
                 </p>
-                <p className="mt-1 text-[10px] opacity-75">
+                <p className="mt-0.5 text-[10px] opacity-75">
                   Mín. {formatBRL(settings.min_order_value)}
                 </p>
               </div>
 
               <div className="p-2.5 space-y-2">
+                {settings.theme_json.show_promo_banners &&
+                settings.theme_json.promo_banners.length > 0 ? (
+                  <div
+                    className="rounded-lg p-2 text-left"
+                    style={{
+                      backgroundColor: "var(--brand-secondary)",
+                      color: "var(--brand-secondary-foreground)",
+                    }}
+                  >
+                    <p className="text-[10px] font-bold uppercase opacity-80">
+                      {settings.theme_json.promo_banners[0].badge || "Promoção"}
+                    </p>
+                    <p className="text-xs font-semibold">
+                      {settings.theme_json.promo_banners[0].title}
+                    </p>
+                  </div>
+                ) : null}
+
                 <div
                   className={
                     settings.theme_json.layout_mode === "grid"
@@ -1176,7 +1486,7 @@ export function SettingsManager() {
                       className="rounded-lg border border-black/[0.06] bg-white p-2 text-left text-gray-800"
                     >
                       <p className="text-xs font-medium">
-                        Burger Exemplo {n}
+                        Produto Exemplo {n}
                       </p>
                       <p className="mt-1 text-xs">R$ 29,90</p>
                     </div>
@@ -1193,6 +1503,12 @@ export function SettingsManager() {
                   <span>Ver sacola</span>
                   <span>R$ 29,90</span>
                 </div>
+
+                {settings.features_json.footer_message ? (
+                  <p className="pt-1 text-center text-[10px] opacity-70">
+                    {settings.features_json.footer_message}
+                  </p>
+                ) : null}
               </div>
             </div>
           </div>

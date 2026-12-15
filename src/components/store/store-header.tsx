@@ -9,8 +9,9 @@ import {
   ShoppingBag,
   Sparkles,
 } from "lucide-react";
-import { formatBRL } from "@/lib/utils/currency";
+import { isSafeExternalUrl } from "@/lib/domain/store-settings";
 import type { StoreOpenStatus } from "@/lib/domain/store-hours";
+import { formatBRL } from "@/lib/utils/currency";
 import type { Neighborhood, StoreSettings } from "@/types/database";
 
 interface StoreHeaderProps {
@@ -35,18 +36,34 @@ export function StoreHeader({
       : 50;
 
   const isDarkHeader = settings.theme_json.header_style === "dark";
+  const hasInstagram =
+    Boolean(settings.instagram_url.trim()) &&
+    isSafeExternalUrl(settings.instagram_url);
+  const storeInitial = settings.name.trim().charAt(0).toUpperCase() || "L";
 
   return (
     <header className="relative pb-1">
       {/* Cover banner (Oxe Menu 160px mobile height) */}
-      <div className="relative h-40 w-full overflow-hidden bg-gray-200">
-        <Image
-          src={settings.banner_url}
-          alt={`Capa ${settings.name}`}
-          fill
-          priority
-          className="object-cover object-center"
-        />
+      <div
+        className="relative h-40 w-full overflow-hidden bg-gray-200"
+        style={
+          !settings.banner_url
+            ? {
+                background:
+                  "linear-gradient(135deg, var(--brand-primary), var(--brand-secondary))",
+              }
+            : undefined
+        }
+      >
+        {settings.banner_url ? (
+          <Image
+            src={settings.banner_url}
+            alt={`Capa ${settings.name}`}
+            fill
+            priority
+            className="object-cover object-center"
+          />
+        ) : null}
         <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/10" />
       </div>
 
@@ -58,25 +75,34 @@ export function StoreHeader({
       >
         {/* Centered circular 80x80 logo */}
         <div
-          className="relative -mt-10 h-20 w-20 shrink-0 overflow-hidden rounded-full ring-2 ring-white shadow"
+          className="relative -mt-10 flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full ring-2 ring-white shadow"
           style={{
             background:
               "linear-gradient(to top, #ffffff, var(--brand-header, var(--brand-primary)))",
           }}
         >
-          <Image
-            src={settings.logo_url}
-            alt={settings.name}
-            fill
-            priority
-            className="object-cover"
-          />
+          {settings.logo_url ? (
+            <Image
+              src={settings.logo_url}
+              alt={settings.name}
+              fill
+              priority
+              className="object-cover"
+            />
+          ) : (
+            <span
+              className="text-2xl font-bold"
+              style={{ color: "var(--brand-primary-foreground)" }}
+            >
+              {storeInitial}
+            </span>
+          )}
         </div>
 
         {/* Store Name */}
         <h1
           className={`mt-2 text-center text-xl font-semibold leading-7 ${
-            isDarkHeader ? "text-white" : "text-gray-800"
+            isDarkHeader ? "text-white" : "text-[var(--brand-text)]"
           }`}
         >
           {settings.name}
@@ -88,12 +114,14 @@ export function StoreHeader({
             isDarkHeader ? "text-zinc-300" : "text-gray-600"
           }`}
         >
-          <span className="inline-flex items-center gap-1 text-center">
-            <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--brand-primary)]" />
-            <span className="line-clamp-1">{settings.address_text}</span>
-          </span>
+          {settings.address_text ? (
+            <span className="inline-flex items-center gap-1 text-center">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--brand-primary)]" />
+              <span className="line-clamp-1">{settings.address_text}</span>
+            </span>
+          ) : null}
 
-          {settings.instagram_url ? (
+          {hasInstagram ? (
             <a
               href={settings.instagram_url}
               target="_blank"

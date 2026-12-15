@@ -26,6 +26,7 @@ import type { UserRole } from "@/types/database";
 
 interface AdminSidebarProps {
   storeName: string;
+  storeLogoUrl?: string;
   adminName: string;
   userRole: UserRole;
 }
@@ -72,6 +73,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AdminSidebar({
   storeName,
+  storeLogoUrl,
   adminName,
   userRole,
 }: AdminSidebarProps) {
@@ -117,10 +119,22 @@ export function AdminSidebar({
             {roleLabel}
           </span>
         </div>
-        <p className="mt-0.5 truncate text-sm font-semibold text-white">
-          {storeName}
-        </p>
-        <p className="mt-0.5 truncate text-[11px] text-zinc-400">{adminName}</p>
+        <div className="mt-1 flex items-center gap-2">
+          {storeLogoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={storeLogoUrl}
+              alt={storeName}
+              className="h-7 w-7 shrink-0 rounded-full border border-white/15 bg-white object-cover"
+            />
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-white">
+              {storeName}
+            </p>
+            <p className="truncate text-[11px] text-zinc-400">{adminName}</p>
+          </div>
+        </div>
       </div>
 
       <nav
@@ -170,7 +184,7 @@ export function AdminSidebar({
 
         {!isAttendant ? (
           <Link
-            href="/admin/configuracoes"
+            href="/admin/personalizacao"
             onClick={() => setMobileOpen(false)}
             title="Personalização"
             aria-label="Personalização"
@@ -213,21 +227,31 @@ export function AdminSidebar({
     <>
       {/* Mobile Top Bar */}
       <div className="sticky top-0 z-30 flex items-center justify-between border-b border-black/10 bg-zinc-950 px-4 py-3 text-white lg:hidden">
-        <div>
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold">{storeName}</p>
-            <span
-              className={cn(
-                "rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase",
-                isAttendant
-                  ? "bg-sky-500/20 text-sky-300"
-                  : "bg-amber-500/20 text-amber-300"
-              )}
-            >
-              {roleLabel}
-            </span>
+        <div className="flex min-w-0 items-center gap-2.5">
+          {storeLogoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={storeLogoUrl}
+              alt={storeName}
+              className="h-8 w-8 shrink-0 rounded-full border border-white/15 bg-white object-cover"
+            />
+          ) : null}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <p className="truncate text-sm font-semibold">{storeName}</p>
+              <span
+                className={cn(
+                  "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase",
+                  isAttendant
+                    ? "bg-sky-500/20 text-sky-300"
+                    : "bg-amber-500/20 text-amber-300"
+                )}
+              >
+                {roleLabel}
+              </span>
+            </div>
+            <p className="truncate text-[11px] text-zinc-400">{adminName}</p>
           </div>
-          <p className="text-[11px] text-zinc-400">{adminName}</p>
         </div>
         <button
           type="button"

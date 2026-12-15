@@ -2,10 +2,12 @@
 
 import * as React from "react";
 import Image from "next/image";
-import { ChevronRight, MapPin, Search, X } from "lucide-react";
+import { ChevronRight, Instagram, MapPin, Search, X } from "lucide-react";
+import { PromoBanners } from "@/components/store/promo-banners";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
+import { isSafeExternalUrl } from "@/lib/domain/store-settings";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
 import { formatBRL } from "@/lib/utils/currency";
 import type { Category, ProductWithAddons, StoreSettings } from "@/types/database";
@@ -67,6 +69,10 @@ export function PublicQrMenu({
   }, [categories, activeCategoryId, filteredProducts]);
 
   const isDarkHeader = settings.theme_json.header_style === "dark";
+  const layoutMode = settings.theme_json.layout_mode;
+  const hasInstagram =
+    Boolean(settings.instagram_url.trim()) &&
+    isSafeExternalUrl(settings.instagram_url);
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col pb-12">
@@ -119,19 +125,40 @@ export function PublicQrMenu({
                 {settings.description}
               </p>
             ) : null}
-            {settings.address_text ? (
-              <p
-                className={`mt-1 flex items-center gap-1 text-[11px] ${
+            {settings.address_text || hasInstagram ? (
+              <div
+                className={`mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${
                   isDarkHeader ? "text-zinc-400" : "text-zinc-500"
                 }`}
               >
-                <MapPin className="h-3 w-3 shrink-0" />
-                <span className="truncate">{settings.address_text}</span>
-              </p>
+                {settings.address_text ? (
+                  <p className="flex items-center gap-1">
+                    <MapPin className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{settings.address_text}</span>
+                  </p>
+                ) : null}
+                {hasInstagram ? (
+                  <a
+                    href={settings.instagram_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 hover:underline"
+                    style={{ color: "var(--brand-primary)" }}
+                  >
+                    <Instagram className="h-3 w-3 shrink-0" />
+                    <span>Instagram</span>
+                  </a>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </div>
       </header>
+
+      <PromoBanners
+        banners={settings.theme_json.promo_banners}
+        show={settings.theme_json.show_promo_banners}
+      />
 
       {/* Search + Sticky Categories */}
       <div className="sticky top-0 z-20 border-b border-black/10 bg-white/95 px-4 py-3 backdrop-blur-sm">
@@ -163,7 +190,7 @@ export function PublicQrMenu({
               activeCategoryId === "ALL"
                 ? {
                     backgroundColor: "var(--brand-primary)",
-                    color: "var(--brand-primary-contrast)",
+                    color: "var(--brand-primary-foreground)",
                   }
                 : undefined
             }
@@ -184,7 +211,7 @@ export function PublicQrMenu({
                 activeCategoryId === cat.id
                   ? {
                       backgroundColor: "var(--brand-primary)",
-                      color: "var(--brand-primary-contrast)",
+                      color: "var(--brand-primary-foreground)",
                     }
                   : undefined
               }
@@ -209,11 +236,17 @@ export function PublicQrMenu({
         ) : (
           sections.map(({ category, items }) => (
             <section key={category.id} className="space-y-3">
-              <h2 className="text-base font-bold text-zinc-900">
+              <h2 className="text-base font-bold text-[var(--brand-text)]">
                 {category.name}
               </h2>
 
-              <div className="space-y-2.5">
+              <div
+                className={
+                  layoutMode === "grid"
+                    ? "grid grid-cols-2 gap-2.5"
+                    : "space-y-2.5"
+                }
+              >
                 {items.map((product) => {
                   const availableGroups = product.addon_groups.filter(
                     (g) => g.items.some((it) => it.available)
@@ -223,10 +256,20 @@ export function PublicQrMenu({
                       key={product.id}
                       type="button"
                       onClick={() => setInspectProduct(product)}
-                      className="flex w-full items-start gap-3 rounded-xl border border-black/10 bg-white p-3 text-left shadow-xs transition hover:border-black/25 cursor-pointer"
+                      className={
+                        layoutMode === "grid"
+                          ? "flex h-full flex-col gap-2 rounded-xl border border-black/10 bg-white p-2.5 text-left shadow-xs transition hover:border-black/25 cursor-pointer"
+                          : "flex w-full items-start gap-3 rounded-xl border border-black/10 bg-white p-3 text-left shadow-xs transition hover:border-black/25 cursor-pointer"
+                      }
                     >
                       {product.image_url ? (
-                        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-zinc-100">
+                        <div
+                          className={
+                            layoutMode === "grid"
+                              ? "relative h-28 w-full overflow-hidden rounded-lg bg-zinc-100"
+                              : "relative h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-zinc-100"
+                          }
+                        >
                           <Image
                             src={product.image_url}
                             alt={product.name}
@@ -276,7 +319,7 @@ export function PublicQrMenu({
         )}
       </main>
 
-      <footer className="mt-8 px-4 text-center text-[11px] text-zinc-500">
+      <footer className="mt-8 px-4 text-center text-[11px] text-[var(--brand-text)] opacity-75">
         {settings.features_json.footer_message ||
           "Cardápio digital — faça seu pedido com nossa equipe."}
       </footer>

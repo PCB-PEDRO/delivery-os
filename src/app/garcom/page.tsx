@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { WaiterApp } from "@/components/waiter/waiter-app";
 import { getStaffSession } from "@/lib/auth/server-admin";
-import { getStorefrontData } from "@/lib/supabase/storefront";
+import { getPublicStoreSettings } from "@/lib/supabase/store-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -11,11 +11,12 @@ export default async function WaiterPage() {
     redirect("/admin/login?next=/garcom");
   }
 
-  const { settings } = await getStorefrontData();
+  const settings = await getPublicStoreSettings();
 
   return (
     <WaiterApp
       storeName={settings.name}
+      storeLogoUrl={settings.logo_url}
       operatorName={session.profile.full_name}
     />
   );

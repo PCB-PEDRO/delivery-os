@@ -3,6 +3,7 @@ import {
   applyLinkedProductAvailability,
   evaluateMenuStockAvailability,
 } from "@/lib/domain/inventory";
+import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import {
   getProductsWithAddons,
   mockCategories,
@@ -115,28 +116,8 @@ export const getStorefrontData = cache(
         );
       }
 
-      const rawSettings = settingsRes.data;
-      const settings: StoreSettings = {
-        ...mockStoreSettings,
-        ...rawSettings,
-        min_order_value: Number(rawSettings.min_order_value ?? 0),
-        free_delivery_min_value:
-          rawSettings.free_delivery_min_value !== null &&
-          rawSettings.free_delivery_min_value !== undefined
-            ? Number(rawSettings.free_delivery_min_value)
-            : null,
-        opening_hours_json: Array.isArray(rawSettings.opening_hours_json)
-          ? rawSettings.opening_hours_json
-          : mockStoreSettings.opening_hours_json,
-        theme_json: {
-          ...mockStoreSettings.theme_json,
-          ...(rawSettings.theme_json ?? {}),
-        },
-        features_json: {
-          ...mockStoreSettings.features_json,
-          ...(rawSettings.features_json ?? {}),
-        },
-      };
+      const rawSettings = settingsRes.data as Record<string, unknown>;
+      const settings: StoreSettings = normalizeStoreSettings(rawSettings);
 
       const neighborhoods: Neighborhood[] = (neighborhoodsRes.data ?? []).map(
         (nb) => ({
