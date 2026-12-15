@@ -501,6 +501,7 @@ export function WaiterApp({ storeName, operatorName }: WaiterAppProps) {
     : null;
 
   const handleSendToKitchen = async () => {
+    if (submitting) return;
     setError(null);
     setSuccessMsg(null);
 

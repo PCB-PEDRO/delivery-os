@@ -480,6 +480,7 @@ export function PosOrderModal({
   }, [canUseOpenTab, payLater]);
 
   const submitOrder = async (printAfter: boolean) => {
+    if (submitting) return;
     if (!isCashRegisterOpen) {
       setError("Abra o caixa antes de lançar pedidos.");
       return;

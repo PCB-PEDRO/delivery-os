@@ -42,6 +42,7 @@ export function TeamManager({
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [togglingId, setTogglingId] = React.useState<string | null>(null);
 
   // Create modal
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -107,6 +108,7 @@ export function TeamManager({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -128,6 +130,8 @@ export function TeamManager({
       }
       setCreateOpen(false);
       await loadTeam();
+    } catch {
+      setError("Erro de conexão ao cadastrar membro.");
     } finally {
       setSaving(false);
     }
@@ -135,7 +139,7 @@ export function TeamManager({
 
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -157,24 +161,34 @@ export function TeamManager({
       }
       setEditing(null);
       await loadTeam();
+    } catch {
+      setError("Erro de conexão ao atualizar membro.");
     } finally {
       setSaving(false);
     }
   };
 
   const handleQuickToggleActive = async (member: TeamMemberRecord) => {
+    if (togglingId) return;
+    setTogglingId(member.id);
     setError(null);
-    const res = await fetch(`/api/admin/team/${member.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ active: !member.active }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) {
-      setError(data.error ?? "Não foi possível alterar o status.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/team/${member.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: !member.active }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(data.error ?? "Não foi possível alterar o status.");
+        return;
+      }
+      await loadTeam();
+    } catch {
+      setError("Erro de conexão ao alterar status do membro.");
+    } finally {
+      setTogglingId(null);
     }
-    await loadTeam();
   };
 
   const filteredMembers =
@@ -336,7 +350,7 @@ export function TeamManager({
                           type="button"
                           variant="outline"
                           size="sm"
-                          disabled={isSelf}
+                          disabled={isSelf || togglingId === member.id}
                           title={
                             isSelf
                               ? "Não é possível desativar sua própria conta"
@@ -372,7 +386,10 @@ export function TeamManager({
         onOpenChange={setCreateOpen}
         title="Novo Membro da Equipe"
       >
-        <form onSubmit={handleCreate} className="space-y-3.5 p-5">
+        <form
+          onSubmit={handleCreate}
+          className="max-h-[85dvh] space-y-3.5 overflow-y-auto p-5"
+        >
           <h3 className="text-base font-semibold text-gray-900">
             Novo Membro da Equipe
           </h3>
@@ -465,7 +482,10 @@ export function TeamManager({
         title={editing ? `Editar: ${editing.full_name}` : "Editar Membro"}
       >
         {editing ? (
-          <form onSubmit={handleEdit} className="space-y-3.5 p-5">
+          <form
+            onSubmit={handleEdit}
+            className="max-h-[85dvh] space-y-3.5 overflow-y-auto p-5"
+          >
             <div className="pr-8">
               <h3 className="text-base font-semibold text-gray-900">
                 Editar Membro

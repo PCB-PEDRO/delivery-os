@@ -46,7 +46,12 @@ export const createOrderRequestSchema = z.object({
       reference: z.string().trim().max(120).optional(),
     })
     .optional(),
-  couponCode: z.string().trim().max(40).optional(),
+  couponCode: z
+    .string()
+    .trim()
+    .max(40)
+    .regex(/^[A-Za-z0-9_-]*$/, "Código de cupom inválido.")
+    .optional(),
   paymentMethod: z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]),
   changeFor: z.number().positive().nullable().optional(),
   items: z
@@ -54,11 +59,15 @@ export const createOrderRequestSchema = z.object({
       z.object({
         productId: z.string().trim().min(1, "Produto inválido."),
         quantity: z.number().int().min(1).max(99),
-        selectedAddonItemIds: z.array(z.string().trim().min(1)).default([]),
+        selectedAddonItemIds: z
+          .array(z.string().trim().min(1))
+          .max(50, "Limite de adicionais excedido.")
+          .default([]),
         notes: z.string().trim().max(200).optional(),
       })
     )
-    .min(1, "Seu carrinho está vazio."),
+    .min(1, "Seu carrinho está vazio.")
+    .max(100, "Limite de itens por pedido excedido."),
 });
 
 export type CreateOrderServiceResult =

@@ -38,7 +38,10 @@ import type {
 export const posOrderItemSchema = z.object({
   productId: z.string().trim().min(1, "Produto inválido."),
   quantity: z.number().int().min(1).max(99),
-  selectedAddonItemIds: z.array(z.string().trim().min(1)).default([]),
+  selectedAddonItemIds: z
+    .array(z.string().trim().min(1))
+    .max(50, "Limite de adicionais excedido.")
+    .default([]),
   notes: z.string().trim().max(300).optional(),
 });
 
@@ -69,7 +72,8 @@ export const createPosOrderSchema = z
     paymentNotes: z.string().trim().max(300).optional(),
     items: z
       .array(posOrderItemSchema)
-      .min(1, "Adicione ao menos 1 item ao pedido."),
+      .min(1, "Adicione ao menos 1 item ao pedido.")
+      .max(100, "Limite de itens por pedido excedido."),
   })
   .superRefine((data, ctx) => {
     const canUseOpenTab = data.deliveryType === "COUNTER";
@@ -126,7 +130,8 @@ export const createPosOrderSchema = z
 export const appendOrderItemsSchema = z.object({
   items: z
     .array(posOrderItemSchema)
-    .min(1, "Selecione ao menos 1 item para adicionar."),
+    .min(1, "Selecione ao menos 1 item para adicionar.")
+    .max(100, "Limite de itens por pedido excedido."),
 });
 
 export const settleOrderPaymentSchema = z.object({

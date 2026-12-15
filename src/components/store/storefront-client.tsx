@@ -185,7 +185,7 @@ export function StorefrontClient({
     process.env.NODE_ENV === "development" && dataSource === "mock";
 
   return (
-    <div className="min-h-dvh pb-20">
+    <div className="min-h-dvh overflow-x-hidden pb-20">
       {showDevMockBanner ? (
         <div
           data-testid="mock-fallback-notice"

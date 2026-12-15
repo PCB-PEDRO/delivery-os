@@ -56,6 +56,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [busyActionId, setBusyActionId] = React.useState<string | null>(null);
 
   // Category modal state
   const [catModalOpen, setCatModalOpen] = React.useState(false);
@@ -183,6 +184,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
 
   const saveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -206,22 +208,32 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       }
       setCatModalOpen(false);
       await loadMenu();
+    } catch {
+      setError("Erro de conexão ao salvar categoria.");
     } finally {
       setSaving(false);
     }
   };
 
   const deleteCategory = async (id: string) => {
+    if (busyActionId) return;
+    setBusyActionId(id);
     setError(null);
-    const res = await fetch(`/api/admin/categories/${id}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Erro ao excluir categoria.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/categories/${id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao excluir categoria.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao excluir categoria.");
+    } finally {
+      setBusyActionId(null);
     }
-    await loadMenu();
   };
 
   const openNewProduct = () => {
@@ -411,6 +423,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
 
   const saveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -481,36 +494,58 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
 
       setProdModalOpen(false);
       await loadMenu();
+    } catch {
+      setError("Erro de conexão ao salvar produto.");
     } finally {
       setSaving(false);
     }
   };
 
   const toggleProductAvailable = async (prod: Product) => {
+    if (busyActionId) return;
+    setBusyActionId(prod.id);
     setError(null);
-    const res = await fetch(`/api/admin/products/${prod.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ available: !prod.available }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Erro ao alterar disponibilidade do produto.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/products/${prod.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ available: !prod.available }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao alterar disponibilidade do produto.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao atualizar produto.");
+    } finally {
+      setBusyActionId(null);
     }
-    await loadMenu();
   };
 
   const deleteProduct = async (id: string) => {
-    const res = await fetch(`/api/admin/products/${id}`, { method: "DELETE" });
-    if (res.ok) {
+    if (busyActionId) return;
+    setBusyActionId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/products/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao excluir produto.");
+        return;
+      }
       await loadMenu();
+    } catch {
+      setError("Erro de conexão ao excluir produto.");
+    } finally {
+      setBusyActionId(null);
     }
   };
 
   const createAddonGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!addonProduct) return;
+    if (!addonProduct || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -535,50 +570,75 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       }
       setNewGroupName("");
       await loadMenu();
+    } catch {
+      setError("Erro de conexão ao criar grupo.");
     } finally {
       setSaving(false);
     }
   };
 
   const deleteAddonGroup = async (groupId: string) => {
-    await fetch(`/api/admin/addon-groups/${groupId}`, { method: "DELETE" });
-    await loadMenu();
+    if (busyActionId) return;
+    setBusyActionId(groupId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/addon-groups/${groupId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao excluir grupo de adicionais.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao excluir grupo.");
+    } finally {
+      setBusyActionId(null);
+    }
   };
 
   const createAddonItem = async (groupId: string) => {
     const draft = newItemDrafts[groupId];
-    if (!draft || !draft.name.trim()) return;
+    if (!draft || !draft.name.trim() || busyActionId) return;
+    setBusyActionId(groupId);
     setError(null);
-    const payload: Record<string, unknown> = {
-      group_id: groupId,
-      name: draft.name.trim(),
-      price: Number((draft.price || "0").replace(",", ".")) || 0,
-      available: true,
-      linked_product_id: draft.linkedProductId || null,
-    };
-    if (!isAttendant && draft.externalCode.trim()) {
-      payload.external_code = draft.externalCode.trim();
+    try {
+      const payload: Record<string, unknown> = {
+        group_id: groupId,
+        name: draft.name.trim(),
+        price: Number((draft.price || "0").replace(",", ".")) || 0,
+        available: true,
+        linked_product_id: draft.linkedProductId || null,
+      };
+      if (!isAttendant && draft.externalCode.trim()) {
+        payload.external_code = draft.externalCode.trim();
+      }
+      const res = await fetch("/api/admin/addon-items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao criar opção.");
+        return;
+      }
+      setNewItemDrafts((prev) => ({
+        ...prev,
+        [groupId]: {
+          name: "",
+          price: "0",
+          linkedProductId: "",
+          externalCode: "",
+        },
+      }));
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao criar opção.");
+    } finally {
+      setBusyActionId(null);
     }
-    const res = await fetch("/api/admin/addon-items", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Erro ao criar opção.");
-      return;
-    }
-    setNewItemDrafts((prev) => ({
-      ...prev,
-      [groupId]: {
-        name: "",
-        price: "0",
-        linkedProductId: "",
-        externalCode: "",
-      },
-    }));
-    await loadMenu();
   };
 
   const updateAddonItemExternalCode = async (
@@ -586,57 +646,96 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     rawCode: string
   ) => {
     const nextCode = rawCode.trim() || null;
-    if ((item.external_code ?? null) === nextCode) return;
+    if ((item.external_code ?? null) === nextCode || busyActionId) return;
+    setBusyActionId(item.id);
     setError(null);
-    const res = await fetch(`/api/admin/addon-items/${item.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ external_code: nextCode }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Erro ao atualizar código externo do adicional.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/addon-items/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ external_code: nextCode }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao atualizar código externo do adicional.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao atualizar código externo.");
+    } finally {
+      setBusyActionId(null);
     }
-    await loadMenu();
   };
 
   const updateAddonItemLinkedProduct = async (
     itemId: string,
     linkedProductId: string | null
   ) => {
+    if (busyActionId) return;
+    setBusyActionId(itemId);
     setError(null);
-    const res = await fetch(`/api/admin/addon-items/${itemId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ linked_product_id: linkedProductId || null }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Erro ao vincular produto ao adicional.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/addon-items/${itemId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ linked_product_id: linkedProductId || null }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao vincular produto ao adicional.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao vincular produto.");
+    } finally {
+      setBusyActionId(null);
     }
-    await loadMenu();
   };
 
   const toggleAddonItemAvailable = async (item: AddonItem) => {
+    if (busyActionId) return;
+    setBusyActionId(item.id);
     setError(null);
-    const res = await fetch(`/api/admin/addon-items/${item.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ available: !item.available }),
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Erro ao alterar disponibilidade do adicional.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/addon-items/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ available: !item.available }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao alterar disponibilidade do adicional.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao atualizar adicional.");
+    } finally {
+      setBusyActionId(null);
     }
-    await loadMenu();
   };
 
   const deleteAddonItem = async (itemId: string) => {
-    await fetch(`/api/admin/addon-items/${itemId}`, { method: "DELETE" });
-    await loadMenu();
+    if (busyActionId) return;
+    setBusyActionId(itemId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/addon-items/${itemId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao excluir adicional.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao excluir adicional.");
+    } finally {
+      setBusyActionId(null);
+    }
   };
 
   const visibleProducts =

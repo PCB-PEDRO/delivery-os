@@ -7,6 +7,7 @@ import { syncStatusToNinetyNineFood } from "@/lib/integrations/99food/service";
 import { safeRestoreInventoryForCanceledOrder } from "@/lib/orders/inventory-service";
 import { safeNotifyOrderStatusChange } from "@/lib/orders/tracking-service";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isSafeUuid } from "@/lib/utils/security";
 import type {
   DeliveryType,
   OrderDeliveryType,
@@ -21,6 +22,12 @@ export async function PATCH(
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
+  if (!isSafeUuid(id)) {
+    return NextResponse.json(
+      { error: "ID de pedido inválido." },
+      { status: 400 }
+    );
+  }
 
   let rawBody: unknown;
   try {
@@ -102,14 +109,25 @@ export async function PATCH(
     );
   }
 
-  const { data: updated, error: updateError } = await admin
-    .from("orders")
-    .update(updatePayload)
-    .eq("id", id)
+  let updateQuery = admin.from("orders").update(updatePayload).eq("id", id);
+  if (parsed.data.status !== undefined) {
+    updateQuery = updateQuery.eq("status", currentOrder.status);
+  }
+
+  const { data: updated, error: updateError } = await updateQuery
     .select("*")
     .single();
 
-  if (updateError) {
+  if (updateError || !updated) {
+    if (updateError?.code === "PGRST116" || (!updateError && !updated)) {
+      return NextResponse.json(
+        {
+          error:
+            "O status do pedido foi alterado por outra ação. Atualize a tela.",
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       { error: "Erro ao atualizar pedido." },
       { status: 500 }

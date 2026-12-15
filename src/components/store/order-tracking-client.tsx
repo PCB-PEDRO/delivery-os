@@ -391,7 +391,7 @@ export function OrderTrackingClient({
     : null;
 
   return (
-    <div className="min-h-dvh pb-8">
+    <div className="min-h-dvh overflow-x-hidden pb-8">
       {/* Header */}
       <header
         className="px-4 py-4 shadow-xs"

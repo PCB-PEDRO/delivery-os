@@ -591,6 +591,7 @@ describe("POST /api/courier/location and live location privacy cleanup", () => {
     expect(deleteEqMock).toHaveBeenCalledWith("order_id", "ord-1");
 
     // 2) Staff/Admin cancels order -> also clears order_live_locations
+    const cancelOrderUuid = "550e8400-e29b-41d4-a716-446655440999";
     deleteEqMock.mockClear();
     mockRequireStaffApi.mockResolvedValue({
       ok: true,
@@ -604,7 +605,7 @@ describe("POST /api/courier/location and live location privacy cleanup", () => {
             eq: () => ({
               maybeSingle: async () => ({
                 data: {
-                  id: "ord-2",
+                  id: cancelOrderUuid,
                   status: "DISPATCHED",
                   delivery_type: "DELIVERY",
                   courier_id: "courier-1",
@@ -618,17 +619,19 @@ describe("POST /api/courier/location and live location privacy cleanup", () => {
           }),
           update: () => ({
             eq: () => ({
-              select: () => ({
-                single: async () => ({
-                  data: {
-                    id: "ord-2",
-                    origin: "OWN_MENU",
-                    external_id: null,
-                    delivery_type: "DELIVERY",
-                    status: "CANCELLED",
-                    tracking_token: "tok-2",
-                  },
-                  error: null,
+              eq: () => ({
+                select: () => ({
+                  single: async () => ({
+                    data: {
+                      id: cancelOrderUuid,
+                      origin: "OWN_MENU",
+                      external_id: null,
+                      delivery_type: "DELIVERY",
+                      status: "CANCELLED",
+                      tracking_token: "tok-2",
+                    },
+                    error: null,
+                  }),
                 }),
               }),
             }),
@@ -646,15 +649,18 @@ describe("POST /api/courier/location and live location privacy cleanup", () => {
     });
 
     const adminCancelRes = await patchAdminOrderRoute(
-      new Request("http://localhost:3000/api/admin/orders/ord-2", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "CANCELLED" }),
-      }),
-      { params: Promise.resolve({ id: "ord-2" }) }
+      new Request(
+        `http://localhost:3000/api/admin/orders/${cancelOrderUuid}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "CANCELLED" }),
+        }
+      ),
+      { params: Promise.resolve({ id: cancelOrderUuid }) }
     );
     expect(adminCancelRes.status).toBe(200);
-    expect(deleteEqMock).toHaveBeenCalledWith("order_id", "ord-2");
+    expect(deleteEqMock).toHaveBeenCalledWith("order_id", cancelOrderUuid);
   });
 });
 

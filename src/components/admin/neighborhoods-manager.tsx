@@ -17,6 +17,7 @@ export function NeighborhoodsManager() {
   const [modalOpen, setModalOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<Neighborhood | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
 
   const [name, setName] = React.useState("");
   const [deliveryFee, setDeliveryFee] = React.useState("5");
@@ -37,6 +38,8 @@ export function NeighborhoodsManager() {
         return;
       }
       setNeighborhoods(data.neighborhoods ?? []);
+    } catch {
+      setError("Erro de conexão ao carregar bairros.");
     } finally {
       setLoading(false);
     }
@@ -68,6 +71,7 @@ export function NeighborhoodsManager() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -93,14 +97,32 @@ export function NeighborhoodsManager() {
       }
       setModalOpen(false);
       await loadData();
+    } catch {
+      setError("Erro de conexão ao salvar bairro.");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    await fetch(`/api/admin/neighborhoods/${id}`, { method: "DELETE" });
-    await loadData();
+    if (deletingId) return;
+    setDeletingId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/neighborhoods/${id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao excluir bairro.");
+        return;
+      }
+      await loadData();
+    } catch {
+      setError("Erro de conexão ao excluir bairro.");
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
@@ -174,6 +196,7 @@ export function NeighborhoodsManager() {
                         type="button"
                         variant="ghost"
                         size="sm"
+                        disabled={deletingId === nb.id}
                         onClick={() => handleDelete(nb.id)}
                         className="text-rose-600"
                       >
@@ -193,7 +216,10 @@ export function NeighborhoodsManager() {
         onOpenChange={setModalOpen}
         title={editing ? "Editar Bairro" : "Novo Bairro"}
       >
-        <form onSubmit={handleSave} className="space-y-3.5 p-5">
+        <form
+          onSubmit={handleSave}
+          className="max-h-[85dvh] space-y-3.5 overflow-y-auto p-5"
+        >
           <h3 className="text-base font-semibold text-gray-900">
             {editing ? "Editar Bairro" : "Novo Bairro"}
           </h3>

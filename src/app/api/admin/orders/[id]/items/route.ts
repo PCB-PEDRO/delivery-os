@@ -4,6 +4,7 @@ import {
   appendOrderItemsServerSide,
   SupabasePosOrderRepository,
 } from "@/lib/orders/pos-order";
+import { isSafeUuid } from "@/lib/utils/security";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,12 @@ export async function POST(
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
+  if (!isSafeUuid(id)) {
+    return NextResponse.json(
+      { error: "ID de pedido inválido." },
+      { status: 400, headers: NO_STORE }
+    );
+  }
 
   let rawBody: unknown;
   try {

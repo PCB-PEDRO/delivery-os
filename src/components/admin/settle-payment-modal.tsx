@@ -35,7 +35,7 @@ export function SettlePaymentModal({
   }, [order]);
 
   const handleConfirm = async () => {
-    if (!order) return;
+    if (!order || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -70,7 +70,7 @@ export function SettlePaymentModal({
       }
     >
       {order ? (
-        <div className="space-y-4 p-5">
+        <div className="max-h-[85dvh] space-y-4 overflow-y-auto p-5">
           <div className="pr-8">
             <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">
               Fechamento de Comanda (Consumo no Local)

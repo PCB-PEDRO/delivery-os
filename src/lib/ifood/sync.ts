@@ -16,6 +16,7 @@ import {
   safeRestoreInventoryForCanceledOrder,
 } from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
+import { safeNotifyOrderStatusChange } from "@/lib/orders/tracking-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { DeliveryType, OrderStatus, SelectedAddon } from "@/types/database";
 
@@ -200,6 +201,21 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
     externalId: string,
     status: OrderStatus
   ): Promise<void> {
+    const { data: currentOrder } = await this.admin
+      .from("orders")
+      .select("id, status, tracking_token")
+      .eq("external_id", externalId)
+      .maybeSingle();
+
+    if (!currentOrder) return;
+    if (
+      currentOrder.status === status ||
+      currentOrder.status === "CANCELLED" ||
+      currentOrder.status === "CONCLUDED"
+    ) {
+      return;
+    }
+
     const update: Record<string, unknown> = { status };
     if (status === "CONCLUDED") {
       update.delivered_at = new Date().toISOString();
@@ -207,13 +223,25 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
     const { data: updatedOrder } = await this.admin
       .from("orders")
       .update(update)
-      .eq("external_id", externalId)
-      .select("id")
+      .eq("id", currentOrder.id)
+      .eq("status", currentOrder.status)
+      .select("id, tracking_token")
       .maybeSingle();
 
-    if (status === "CANCELLED" && updatedOrder?.id) {
+    if (!updatedOrder?.id) return;
+
+    if (status === "CANCELLED") {
       await safeRestoreInventoryForCanceledOrder(String(updatedOrder.id));
     }
+
+    await safeNotifyOrderStatusChange({
+      id: String(updatedOrder.id),
+      status,
+      tracking_token:
+        typeof updatedOrder.tracking_token === "string"
+          ? updatedOrder.tracking_token
+          : null,
+    });
   }
 }
 

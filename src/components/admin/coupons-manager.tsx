@@ -25,6 +25,7 @@ export function CouponsManager({ userRole = "ADMIN" }: CouponsManagerProps) {
   const [modalOpen, setModalOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<Coupon | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
 
   const [code, setCode] = React.useState("");
   const [discountType, setDiscountType] =
@@ -45,6 +46,8 @@ export function CouponsManager({ userRole = "ADMIN" }: CouponsManagerProps) {
         return;
       }
       setCoupons(data.coupons ?? []);
+    } catch {
+      setError("Erro de conexão ao carregar cupons.");
     } finally {
       setLoading(false);
     }
@@ -94,7 +97,7 @@ export function CouponsManager({ userRole = "ADMIN" }: CouponsManagerProps) {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnly) return;
+    if (isReadOnly || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -124,20 +127,30 @@ export function CouponsManager({ userRole = "ADMIN" }: CouponsManagerProps) {
       }
       setModalOpen(false);
       await loadData();
+    } catch {
+      setError("Erro de conexão ao salvar cupom.");
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (isReadOnly) return;
-    const res = await fetch(`/api/admin/coupons/${id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(body.error ?? "Erro ao excluir cupom.");
-      return;
+    if (isReadOnly || deletingId) return;
+    setDeletingId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/coupons/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao excluir cupom.");
+        return;
+      }
+      await loadData();
+    } catch {
+      setError("Erro de conexão ao excluir cupom.");
+    } finally {
+      setDeletingId(null);
     }
-    await loadData();
   };
 
   return (
@@ -258,6 +271,7 @@ export function CouponsManager({ userRole = "ADMIN" }: CouponsManagerProps) {
                             type="button"
                             variant="ghost"
                             size="sm"
+                            disabled={deletingId === c.id}
                             onClick={() => handleDelete(c.id)}
                             className="text-rose-600"
                           >
@@ -280,7 +294,10 @@ export function CouponsManager({ userRole = "ADMIN" }: CouponsManagerProps) {
           onOpenChange={setModalOpen}
           title={editing ? "Editar Cupom" : "Novo Cupom"}
         >
-          <form onSubmit={handleSave} className="space-y-3.5 p-5">
+          <form
+            onSubmit={handleSave}
+            className="max-h-[85dvh] space-y-3.5 overflow-y-auto p-5"
+          >
             <h3 className="text-base font-semibold text-gray-900">
               {editing ? "Editar Cupom" : "Novo Cupom"}
             </h3>

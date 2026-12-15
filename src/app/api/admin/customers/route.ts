@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
-  const query = searchParams.get("q")?.trim() ?? "";
+  const query = (searchParams.get("q")?.trim() ?? "").slice(0, 80);
 
   if (query.length < 2) {
     return NextResponse.json({ customers: [] });

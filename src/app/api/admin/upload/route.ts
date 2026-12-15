@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/auth/server-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-const ALLOWED_MIME = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "image/svg+xml",
-]);
+const MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -40,9 +39,10 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!ALLOWED_MIME.has(file.type)) {
+  const safeExt = MIME_TO_EXT[file.type];
+  if (!safeExt) {
     return NextResponse.json(
-      { error: "Formato não suportado. Envie JPG, PNG, WebP, GIF ou SVG." },
+      { error: "Formato não suportado. Envie JPG, PNG, WebP ou GIF." },
       { status: 400 }
     );
   }
@@ -54,8 +54,6 @@ export async function POST(request: Request) {
     );
   }
 
-  const extension = file.name.split(".").pop()?.toLowerCase() || "png";
-  const safeExt = /^[a-z0-9]+$/.test(extension) ? extension : "png";
   const filePath = `${folder}/${Date.now()}-${Math.random()
     .toString(36)
     .slice(2, 8)}.${safeExt}`;

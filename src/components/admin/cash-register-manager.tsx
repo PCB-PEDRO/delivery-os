@@ -89,6 +89,7 @@ export function CashRegisterManager() {
 
   const handleOpenRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const openingBalance = Number(openingBalanceStr.replace(",", "."));
     if (Number.isNaN(openingBalance) || openingBalance < 0) {
       setError("Informe um valor válido para o fundo de troco.");
@@ -123,7 +124,7 @@ export function CashRegisterManager() {
 
   const handleRecordMovement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!movementType) return;
+    if (!movementType || submitting) return;
     const amount = Number(movementAmountStr.replace(",", "."));
     if (Number.isNaN(amount) || amount <= 0) {
       setError("Informe um valor maior que zero.");
@@ -160,6 +161,7 @@ export function CashRegisterManager() {
 
   const handleCloseRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const countedCash = Number(countedCashStr.replace(",", "."));
     if (Number.isNaN(countedCash) || countedCash < 0) {
       setError("Informe o valor conferido na gaveta.");
@@ -678,7 +680,10 @@ export function CashRegisterManager() {
             : "Registrar Sangria (-)"
         }
       >
-        <form onSubmit={handleRecordMovement} className="space-y-4 p-5">
+        <form
+          onSubmit={handleRecordMovement}
+          className="max-h-[85dvh] space-y-4 overflow-y-auto p-5"
+        >
           <div className="pr-8">
             <h3 className="text-base font-bold text-gray-900">
               {movementType === "SUPPLY"
@@ -742,7 +747,10 @@ export function CashRegisterManager() {
         onOpenChange={setCloseModalOpen}
         title="Conferência de Fechamento de Caixa"
       >
-        <form onSubmit={handleCloseRegister} className="space-y-4 p-5">
+        <form
+          onSubmit={handleCloseRegister}
+          className="max-h-[85dvh] space-y-4 overflow-y-auto p-5"
+        >
           <div className="pr-8">
             <h3 className="text-base font-bold text-gray-900">
               Fechar Caixa do Turno

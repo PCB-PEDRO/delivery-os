@@ -11,6 +11,7 @@ import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-regi
 import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
 import type { OrderRepository, PersistOrderInput } from "@/lib/orders/types";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { escapeLikePattern } from "@/lib/utils/security";
 import type {
   AddonGroup,
   AddonInventoryRecipe,
@@ -172,7 +173,7 @@ export class SupabaseOrderRepository implements OrderRepository {
   }
 
   async getCouponByCode(code: string): Promise<Coupon | null> {
-    const normalized = code.trim().toUpperCase();
+    const normalized = escapeLikePattern(code.trim().toUpperCase());
     const { data, error } = await this.client
       .from("coupons")
       .select("*")

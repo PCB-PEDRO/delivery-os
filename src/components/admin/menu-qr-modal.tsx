@@ -5,6 +5,7 @@ import { Check, Copy, Download, ExternalLink, Printer, QrCode } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { generateQrMatrix, renderQrSvgString } from "@/lib/utils/qrcode";
+import { escapeHtml } from "@/lib/utils/security";
 
 interface MenuQrModalProps {
   open: boolean;
@@ -86,6 +87,7 @@ export function MenuQrModal({ open, onOpenChange }: MenuQrModalProps) {
   const handlePrintPoster = () => {
     if (!menuUrl || typeof window === "undefined") return;
     const svgMarkup = renderQrSvgString(menuUrl, { size: 320, margin: 2 });
+    const safeUrl = escapeHtml(menuUrl);
     const popup = window.open("", "_blank", "width=520,height=720");
     if (!popup) return;
 
@@ -126,7 +128,7 @@ export function MenuQrModal({ open, onOpenChange }: MenuQrModalProps) {
     <h1>CARDÁPIO DIGITAL</h1>
     <p>Aponte a câmera do seu celular para o QR Code abaixo e confira nossos itens e preços.</p>
     <div class="qr">${svgMarkup}</div>
-    <div class="url">${menuUrl}</div>
+    <div class="url">${safeUrl}</div>
   </div>
   <script>
     window.addEventListener("load", function () {
@@ -144,7 +146,7 @@ export function MenuQrModal({ open, onOpenChange }: MenuQrModalProps) {
       onOpenChange={onOpenChange}
       title="QR Code do Cardápio"
     >
-      <div className="space-y-4 p-5">
+      <div className="max-h-[85dvh] space-y-4 overflow-y-auto p-5">
         <div className="flex items-center gap-2.5 pr-8">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-900 text-white">
             <QrCode className="h-4 w-4" />

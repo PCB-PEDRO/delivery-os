@@ -7,6 +7,7 @@ import {
   type CustomerUpsertInput,
 } from "@/lib/domain/customers";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { sanitizePostgrestSearchTerm } from "@/lib/utils/security";
 import type { Customer } from "@/types/database";
 
 function isMissingCustomersTableError(error: unknown): boolean {
@@ -32,10 +33,6 @@ function mapCustomerRow(
     orders_count: Number(rest.orders_count ?? 1),
     neighborhood_name: neighborhoods?.name ?? null,
   };
-}
-
-function sanitizePostgrestToken(value: string): string {
-  return value.replace(/[,()%*\\]/g, " ").trim();
 }
 
 export class SupabaseCustomerRepository implements CustomerRepository {
@@ -86,8 +83,9 @@ export class SupabaseCustomerRepository implements CustomerRepository {
   }
 
   async search(query: string, limit = 8): Promise<Customer[]> {
-    const cleanText = sanitizePostgrestToken(query);
-    const digits = normalizePhone(query);
+    const cleanText = sanitizePostgrestSearchTerm(query, 80);
+    const digits = normalizePhone(query).slice(0, 20);
+    const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 20);
 
     if (cleanText.length < 2 && digits.length < 2) {
       return [];
@@ -106,7 +104,7 @@ export class SupabaseCustomerRepository implements CustomerRepository {
       .select("*, neighborhoods(name)")
       .or(filters.join(","))
       .order("last_order_at", { ascending: false })
-      .limit(limit);
+      .limit(safeLimit);
 
     if (error) {
       if (isMissingCustomersTableError(error)) {
