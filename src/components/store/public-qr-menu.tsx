@@ -448,41 +448,65 @@ export function PublicQrMenu({
           if (!open) setInspectProduct(null);
         }}
         title={inspectProduct ? inspectProduct.name : "Detalhes do item"}
+        hideDefaultClose
+        className="max-h-[90dvh] sm:max-w-xl"
       >
         {inspectProduct ? (
-          <div className="max-h-[82dvh] overflow-y-auto p-5 space-y-4">
-            {inspectProduct.image_url ? (
-              <div className="relative h-44 w-full overflow-hidden rounded-xl bg-zinc-100">
-                <Image
-                  src={inspectProduct.image_url}
-                  alt={inspectProduct.name}
-                  fill
-                  className="object-cover"
-                />
-              </div>
-            ) : null}
-
-            <div>
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="text-lg font-bold text-zinc-900">
-                  {inspectProduct.name}
-                </h3>
-                <span
-                  style={{
-                    backgroundColor: "var(--brand-primary)",
-                    color: "var(--brand-primary-foreground)",
-                  }}
-                  className="rounded-md px-2 py-0.5 text-sm font-bold"
-                >
-                  {formatBRL(inspectProduct.base_price)}
-                </span>
-              </div>
-              {inspectProduct.description ? (
-                <p className="mt-1 text-sm text-zinc-600">
-                  {inspectProduct.description}
-                </p>
-              ) : null}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              style={{
+                backgroundColor: "var(--brand-surface, #ffffff)",
+                borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
+                color: "var(--brand-text, #1f2937)",
+              }}
+              className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5"
+            >
+              <h3 className="truncate text-base font-bold">
+                {inspectProduct.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInspectProduct(null)}
+                aria-label="Fechar detalhes do item"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:bg-black/5 hover:opacity-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {inspectProduct.image_url ? (
+                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-zinc-100">
+                  <Image
+                    src={inspectProduct.image_url}
+                    alt={inspectProduct.name}
+                    fill
+                    className="object-cover object-center"
+                  />
+                </div>
+              ) : null}
+
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                    Valor base
+                  </span>
+                  <span
+                    style={{
+                      backgroundColor: "var(--brand-primary)",
+                      color: "var(--brand-primary-foreground)",
+                    }}
+                    className="rounded-md px-2.5 py-0.5 text-sm font-bold"
+                  >
+                    {formatBRL(inspectProduct.base_price)}
+                  </span>
+                </div>
+                {inspectProduct.description ? (
+                  <p className="mt-2 text-sm leading-relaxed text-zinc-600">
+                    {inspectProduct.description}
+                  </p>
+                ) : null}
+              </div>
 
             {inspectProduct.addon_groups.length > 0 ? (
               <div className="space-y-3 border-t border-zinc-200 pt-3">
@@ -527,6 +551,7 @@ export function PublicQrMenu({
                 })}
               </div>
             ) : null}
+            </div>
           </div>
         ) : null}
       </BottomSheetModal>

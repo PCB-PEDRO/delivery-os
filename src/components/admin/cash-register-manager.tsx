@@ -23,7 +23,7 @@ import {
   formatMaceioDateTime,
   getOrderStatusLabel,
 } from "@/lib/domain/order-status";
-import { formatBRL } from "@/lib/utils/currency";
+import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   CashMovementType,
   CashRegister,
@@ -98,10 +98,16 @@ export function CashRegisterManager() {
     fetchCashRegister();
   }, [fetchCashRegister]);
 
+  const parseCurrencyInput = (raw: string): number => {
+    const normalized = raw.trim().replace(",", ".");
+    if (!normalized) return Number.NaN;
+    return roundCurrency(Number(normalized));
+  };
+
   const handleOpenRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    const openingBalance = Number(openingBalanceStr.replace(",", "."));
+    const openingBalance = parseCurrencyInput(openingBalanceStr);
     if (Number.isNaN(openingBalance) || openingBalance < 0) {
       setError("Informe um valor válido para o fundo de troco.");
       return;
@@ -136,9 +142,18 @@ export function CashRegisterManager() {
   const handleRecordMovement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!movementType || submitting) return;
-    const amount = Number(movementAmountStr.replace(",", "."));
+    const amount = parseCurrencyInput(movementAmountStr);
     if (Number.isNaN(amount) || amount <= 0) {
       setError("Informe um valor maior que zero.");
+      return;
+    }
+    if (
+      movementType === "WITHDRAWAL" &&
+      amount > availableDrawerCash + 0.001
+    ) {
+      setError(
+        `Valor excede o saldo disponível em caixa (${formatBRL(availableDrawerCash)}).`
+      );
       return;
     }
 
@@ -173,7 +188,7 @@ export function CashRegisterManager() {
   const handleCloseRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    const countedCash = Number(countedCashStr.replace(",", "."));
+    const countedCash = parseCurrencyInput(countedCashStr);
     if (Number.isNaN(countedCash) || countedCash < 0) {
       setError("Informe o valor conferido na gaveta.");
       return;
@@ -236,6 +251,16 @@ export function CashRegisterManager() {
   const movements = data?.movements ?? [];
   const recentClosed = data?.history ?? data?.recentClosed ?? [];
   const names = data?.operatorNames ?? {};
+  const availableDrawerCash = Math.max(
+    0,
+    roundCurrency(live?.drawer.expected_cash ?? openReg?.opening_balance ?? 0)
+  );
+  const parsedMovementAmount = parseCurrencyInput(movementAmountStr);
+  const withdrawalExceedsBalance =
+    movementType === "WITHDRAWAL" &&
+    (availableDrawerCash <= 0 ||
+      (!Number.isNaN(parsedMovementAmount) &&
+        parsedMovementAmount > availableDrawerCash + 0.001));
 
   return (
     <div className="space-y-6">
@@ -308,8 +333,9 @@ export function CashRegisterManager() {
                 </label>
                 <Input
                   type="number"
+                  inputMode="decimal"
                   min="0"
-                  step="0.50"
+                  step="0.01"
                   required
                   value={openingBalanceStr}
                   onChange={(e) => setOpeningBalanceStr(e.target.value)}
@@ -363,27 +389,35 @@ export function CashRegisterManager() {
                   type="button"
                   variant="outline"
                   size="sm"
+                  title="Adicionar dinheiro ao caixa"
+                  aria-label="Adicionar dinheiro ao caixa"
                   onClick={() => {
                     setError(null);
+                    setMovementAmountStr("");
+                    setMovementReason("");
                     setMovementType("SUPPLY");
                   }}
                   className="min-h-[40px] border-emerald-300 text-emerald-800 hover:bg-emerald-50"
                 >
                   <ArrowUpCircle className="h-4 w-4" />
-                  Suprimento (+)
+                  Adicionar
                 </Button>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
+                  title="Retirar dinheiro do caixa"
+                  aria-label="Retirar dinheiro do caixa"
                   onClick={() => {
                     setError(null);
+                    setMovementAmountStr("");
+                    setMovementReason("");
                     setMovementType("WITHDRAWAL");
                   }}
                   className="min-h-[40px] border-rose-300 text-rose-700 hover:bg-rose-50"
                 >
                   <ArrowDownCircle className="h-4 w-4" />
-                  Sangria (-)
+                  Retirar
                 </Button>
                 <a
                   href={`/admin/caixa/${openReg.id}/cupom`}
@@ -494,14 +528,16 @@ export function CashRegisterManager() {
 
                   <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
                     <p className="text-[11px] font-medium text-gray-500">
-                      Suprimentos / Sangrias
+                      Entradas / Retiradas
                     </p>
-                    <p className="mt-1 text-sm font-bold text-emerald-700">
-                      + {formatBRL(live.drawer.total_supplies)} (
+                    <p className="mt-1 flex items-center gap-1 text-sm font-bold text-emerald-700">
+                      <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
+                      +{formatBRL(live.drawer.total_supplies)} (
                       {live.movements.supplies_count})
                     </p>
-                    <p className="text-sm font-bold text-rose-700">
-                      - {formatBRL(live.drawer.total_withdrawals)} (
+                    <p className="flex items-center gap-1 text-sm font-bold text-rose-700">
+                      <ArrowDownCircle className="h-3.5 w-3.5 shrink-0" />
+                      -{formatBRL(live.drawer.total_withdrawals)} (
                       {live.movements.withdrawals_count})
                     </p>
                   </div>
@@ -596,20 +632,25 @@ export function CashRegisterManager() {
                       key={mov.id}
                       className="flex items-center justify-between py-2"
                     >
-                      <div>
+                      <div className="flex items-center gap-2">
                         <span
-                          className={`mr-2 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                             mov.type === "SUPPLY"
                               ? "bg-emerald-100 text-emerald-800"
                               : "bg-rose-100 text-rose-800"
                           }`}
                         >
-                          {mov.type === "SUPPLY" ? "Suprimento" : "Sangria"}
+                          {mov.type === "SUPPLY" ? (
+                            <ArrowUpCircle className="h-3 w-3" />
+                          ) : (
+                            <ArrowDownCircle className="h-3 w-3" />
+                          )}
+                          {mov.type === "SUPPLY" ? "Entrada" : "Retirada"}
                         </span>
                         <span className="font-medium text-gray-800">
                           {mov.reason}
                         </span>
-                        <span className="ml-2 text-[11px] text-gray-400">
+                        <span className="text-[11px] text-gray-400">
                           {formatMaceioDateTime(mov.created_at)}
                         </span>
                       </div>
@@ -725,26 +766,57 @@ export function CashRegisterManager() {
         }}
         title={
           movementType === "SUPPLY"
-            ? "Registrar Suprimento (+)"
-            : "Registrar Sangria (-)"
+            ? "Adicionar dinheiro ao caixa"
+            : "Retirar dinheiro do caixa"
         }
       >
         <form
           onSubmit={handleRecordMovement}
           className="max-h-[85dvh] space-y-4 overflow-y-auto p-5"
         >
-          <div className="pr-8">
-            <h3 className="text-base font-bold text-gray-900">
-              {movementType === "SUPPLY"
-                ? "Suprimento de Caixa (+)"
-                : "Sangria / Retirada (-)"}
-            </h3>
-            <p className="text-xs text-gray-500">
-              {movementType === "SUPPLY"
-                ? "Entrada avulsa de dinheiro na gaveta (ex: reforço de troco)."
-                : "Retirada de dinheiro da gaveta (ex: pagamento fornecedor, depósito)."}
-            </p>
+          <div className="flex items-start gap-2.5 pr-8">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                movementType === "SUPPLY"
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-rose-100 text-rose-700"
+              }`}
+            >
+              {movementType === "SUPPLY" ? (
+                <ArrowUpCircle className="h-5 w-5" />
+              ) : (
+                <ArrowDownCircle className="h-5 w-5" />
+              )}
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-gray-900">
+                {movementType === "SUPPLY"
+                  ? "Adicionar dinheiro ao caixa"
+                  : "Retirar dinheiro do caixa"}
+              </h3>
+              <p className="text-xs text-gray-500">
+                {movementType === "SUPPLY"
+                  ? "Entrada avulsa de dinheiro na gaveta (ex: reforço de troco)."
+                  : "Retirada de dinheiro da gaveta (ex: pagamento fornecedor, depósito)."}
+              </p>
+            </div>
           </div>
+
+          {movementType === "WITHDRAWAL" ? (
+            <div className="flex items-center justify-between rounded-lg border border-black/10 bg-gray-50 px-3 py-2 text-xs">
+              <span className="text-gray-600">Saldo disponível em caixa</span>
+              <strong
+                data-testid="available-drawer-cash"
+                className={
+                  availableDrawerCash <= 0
+                    ? "text-rose-700"
+                    : "text-emerald-700"
+                }
+              >
+                {formatBRL(availableDrawerCash)}
+              </strong>
+            </div>
+          ) : null}
 
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">
@@ -752,8 +824,12 @@ export function CashRegisterManager() {
             </label>
             <Input
               type="number"
+              inputMode="decimal"
               min="0.01"
-              step="0.50"
+              max={
+                movementType === "WITHDRAWAL" ? availableDrawerCash : undefined
+              }
+              step="0.01"
               required
               value={movementAmountStr}
               onChange={(e) => setMovementAmountStr(e.target.value)}
@@ -761,6 +837,17 @@ export function CashRegisterManager() {
               className="h-10 text-sm font-semibold"
             />
           </div>
+
+          {withdrawalExceedsBalance ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
+            >
+              {availableDrawerCash <= 0
+                ? "Não há saldo disponível em dinheiro no caixa para retirada."
+                : `Valor excede o saldo disponível em caixa (${formatBRL(availableDrawerCash)}).`}
+            </div>
+          ) : null}
 
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">
@@ -778,14 +865,18 @@ export function CashRegisterManager() {
 
           <Button
             type="submit"
-            disabled={submitting}
-            className={`min-h-[44px] w-full text-sm font-semibold text-white ${
+            disabled={submitting || withdrawalExceedsBalance}
+            className={`min-h-[44px] w-full text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${
               movementType === "SUPPLY"
                 ? "bg-emerald-700 hover:bg-emerald-800"
                 : "bg-rose-700 hover:bg-rose-800"
             }`}
           >
-            {submitting ? "Salvando..." : "Confirmar Movimentação"}
+            {submitting
+              ? "Salvando..."
+              : movementType === "SUPPLY"
+              ? "Confirmar Entrada"
+              : "Confirmar Retirada"}
           </Button>
         </form>
       </BottomSheetModal>
@@ -820,11 +911,11 @@ export function CashRegisterManager() {
                 <span>{formatBRL(live.drawer.cash_sales_paid)}</span>
               </div>
               <div className="flex justify-between">
-                <span>(+) Suprimentos</span>
+                <span>(+) Entradas</span>
                 <span>{formatBRL(live.drawer.total_supplies)}</span>
               </div>
               <div className="flex justify-between">
-                <span>(-) Sangrias</span>
+                <span>(-) Retiradas</span>
                 <span>-{formatBRL(live.drawer.total_withdrawals)}</span>
               </div>
               <div className="flex justify-between border-t border-gray-200 pt-1.5 text-sm font-bold text-gray-900">
@@ -840,8 +931,9 @@ export function CashRegisterManager() {
             </label>
             <Input
               type="number"
+              inputMode="decimal"
               min="0"
-              step="0.50"
+              step="0.01"
               required
               value={countedCashStr}
               onChange={(e) => setCountedCashStr(e.target.value)}

@@ -197,11 +197,11 @@ export function CashClosingReceipt({
             <span>{formatBRL(summary.drawer.cash_sales_paid)}</span>
           </div>
           <div className="flex justify-between">
-            <span>(+) Suprimentos ({summary.movements.supplies_count})</span>
+            <span>(+) Entradas ({summary.movements.supplies_count})</span>
             <span>{formatBRL(summary.drawer.total_supplies)}</span>
           </div>
           <div className="flex justify-between">
-            <span>(-) Sangrias ({summary.movements.withdrawals_count})</span>
+            <span>(-) Retiradas ({summary.movements.withdrawals_count})</span>
             <span>-{formatBRL(summary.drawer.total_withdrawals)}</span>
           </div>
           <div className="flex justify-between border-t border-black pt-1 font-bold">

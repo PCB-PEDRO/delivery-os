@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { roundCurrency } from "@/lib/utils/currency";
+import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   CashMovementType,
   CashRegister,
@@ -368,6 +368,19 @@ export async function openCashRegisterService(
   return { ok: true, status: 201, data: { register } };
 }
 
+export function calculateAvailableDrawerCash(params: {
+  openingBalance: number;
+  orders: Parameters<typeof calculateCashRegisterSummary>[0]["orders"];
+  movements: Pick<CashRegisterMovement, "type" | "amount">[];
+}): number {
+  const summary = calculateCashRegisterSummary({
+    openingBalance: params.openingBalance,
+    orders: params.orders,
+    movements: params.movements,
+  });
+  return roundCurrency(summary.drawer.expected_cash);
+}
+
 export async function recordCashMovementService(
   rawBody: unknown,
   userId: string,
@@ -395,10 +408,43 @@ export async function recordCashMovementService(
     };
   }
 
+  const amount = roundCurrency(parsed.data.amount);
+  if (amount <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: "O valor da movimentação deve ser maior que zero.",
+    };
+  }
+
+  if (parsed.data.type === "WITHDRAWAL") {
+    const [orders, movements] = await Promise.all([
+      repo.getRegisterOrders(openRegister.id),
+      repo.getRegisterMovements(openRegister.id),
+    ]);
+
+    const availableCash = Math.max(
+      0,
+      calculateAvailableDrawerCash({
+        openingBalance: openRegister.opening_balance,
+        orders,
+        movements,
+      })
+    );
+
+    if (amount > availableCash + 0.001) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Valor excede o saldo disponível em caixa (${formatBRL(availableCash)}).`,
+      };
+    }
+  }
+
   const movement = await repo.insertMovement({
     cash_register_id: openRegister.id,
     type: parsed.data.type,
-    amount: roundCurrency(parsed.data.amount),
+    amount,
     reason: parsed.data.reason.trim(),
     created_by: userId,
   });

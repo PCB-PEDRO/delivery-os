@@ -142,15 +142,15 @@ export function ProductModal({
       hideDefaultClose
       className={
         hasImage
-          ? "max-h-[90dvh] md:max-w-3xl"
-          : "max-h-[90dvh] md:max-w-xl"
+          ? "max-h-[90dvh] md:max-w-3xl lg:max-w-4xl"
+          : "max-h-[90dvh] md:max-w-lg"
       }
     >
       <div
         className={
           hasImage
-            ? "flex min-h-0 flex-1 flex-col md:grid md:max-h-[85dvh] md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"
-            : "flex min-h-0 flex-1 flex-col md:max-h-[85dvh]"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:h-[min(660px,85dvh)] md:grid-cols-12"
+            : "flex min-h-0 flex-1 flex-col overflow-hidden max-h-[85dvh]"
         }
       >
         {/* Desktop Left Column: Product Hero Image */}
@@ -160,21 +160,25 @@ export function ProductModal({
               backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
               borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
             }}
-            className="hidden items-center justify-center border-r p-6 md:flex"
+            className="hidden md:relative md:block md:col-span-5 md:h-full md:w-full md:overflow-hidden md:border-r"
           >
-            <div className="relative aspect-square w-full max-w-[280px] overflow-hidden rounded-xl">
-              <Image
-                src={product.image_url}
-                alt={product.name}
-                fill
-                className="object-contain object-center"
-              />
-            </div>
+            <Image
+              src={product.image_url}
+              alt={product.name}
+              fill
+              className="object-cover object-center"
+            />
           </div>
         ) : null}
 
         {/* Right Column (or Full Column on mobile / no image) */}
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          className={
+            hasImage
+              ? "flex min-h-0 h-full flex-1 flex-col overflow-hidden md:col-span-7"
+              : "flex min-h-0 h-full flex-1 flex-col overflow-hidden"
+          }
+        >
           {/* Sticky Top Header */}
           <div
             style={{
@@ -182,14 +186,14 @@ export function ProductModal({
               borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
               color: "var(--brand-text, #1f2937)",
             }}
-            className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b px-4 py-3 shadow-xs"
+            className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5 shadow-xs"
           >
-            <h2 className="truncate text-base font-medium">{product.name}</h2>
+            <h2 className="truncate text-base font-semibold">{product.name}</h2>
             <button
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="Fechar produto"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:bg-black/5 hover:opacity-100 cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
@@ -206,7 +210,7 @@ export function ProductModal({
             {/* Mobile Hero Image */}
             {hasImage ? (
               <div
-                className="relative h-52 w-full md:hidden"
+                className="relative h-52 w-full overflow-hidden md:hidden"
                 style={{
                   backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
                 }}
@@ -215,20 +219,23 @@ export function ProductModal({
                   src={product.image_url}
                   alt={product.name}
                   fill
-                  className="object-contain object-center"
+                  className="object-cover object-center"
                 />
               </div>
             ) : null}
 
-            {/* Product Summary */}
-            <div className="px-4 py-4">
-              <h3 className="text-lg font-semibold">{product.name}</h3>
+            {/* Product Summary (without duplicating title) */}
+            <div className="px-5 py-4">
               {product.description ? (
-                <p className="mt-1.5 text-sm font-light leading-relaxed opacity-75">
+                <p className="text-sm font-light leading-relaxed opacity-80">
                   {product.description}
                 </p>
               ) : null}
-              <p className="mt-2.5 text-base font-semibold">
+              <p
+                className={`${
+                  product.description ? "mt-2.5" : ""
+                } text-base font-semibold`}
+              >
                 {formatBRL(product.base_price)}
               </p>
             </div>
@@ -251,7 +258,7 @@ export function ProductModal({
                         borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
                         color: "var(--brand-text, #1f2937)",
                       }}
-                      className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y px-4 py-3.5"
+                      className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y px-5 py-3.5"
                     >
                       <div>
                         <h4 className="text-sm font-medium leading-5">
@@ -325,7 +332,7 @@ export function ProductModal({
                               disabled={disabledSingle}
                               onClick={() => handleToggleSingleOption(group, item)}
                               aria-pressed={isChecked}
-                              className="flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-black/[0.03] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                              className="flex min-h-[54px] w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-black/[0.03] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               <div className="min-w-0 flex-1">
                                 <p className="text-sm font-normal leading-5">
@@ -370,7 +377,7 @@ export function ProductModal({
                         return (
                           <div
                             key={item.id}
-                            className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-3"
+                            className="flex min-h-[58px] w-full items-center justify-between gap-3 px-5 py-3"
                           >
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-normal leading-5">
@@ -441,7 +448,7 @@ export function ProductModal({
               style={{
                 borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
               }}
-              className="border-t px-4 py-4"
+              className="border-t px-5 py-4"
             >
               <div className="mb-2 flex items-center justify-between">
                 <label htmlFor="product-notes" className="text-sm font-medium">
@@ -474,7 +481,7 @@ export function ProductModal({
               borderColor: "var(--brand-border, rgba(0,0,0,0.1))",
               color: "var(--brand-text, #1f2937)",
             }}
-            className="border-t px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]"
+            className="shrink-0 border-t px-5 py-3.5 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]"
           >
             {!validation.isValid ? (
               <div

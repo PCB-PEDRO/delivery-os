@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  calculateAvailableDrawerCash,
   calculateCashRegisterSummary,
   classifySalesChannel,
   closeCashRegisterService,
   openCashRegisterService,
+  recordCashMovementService,
   type CashRegisterRepository,
 } from "@/lib/domain/cash-register";
 import {
@@ -507,6 +509,171 @@ describe("cash register summary & lifecycle", () => {
     if (okClose.ok) {
       expect(okClose.data.register.status).toBe("CLOSED");
       expect(okClose.data.register.expected_cash).toBe(140);
+    }
+  });
+
+  it("supports arbitrary decimal cents on open/movements/close and enforces withdrawal limit <= available drawer cash", async () => {
+    let currentOpen: CashRegister | null = {
+      id: "cash-dec-1",
+      status: "OPEN",
+      opened_by: "admin-1",
+      opened_at: "2026-12-15T12:00:00.000Z",
+      opening_balance: 50.13,
+      closed_by: null,
+      closed_at: null,
+      expected_cash: null,
+      counted_cash: null,
+      cash_difference: null,
+      summary_json: null,
+      notes: null,
+    };
+
+    const orders: Order[] = [
+      makeOrder({
+        id: "o-cash-1",
+        payment_method: "CASH",
+        payment_status: "PAID",
+        total: 30.25,
+      }),
+      makeOrder({
+        id: "o-pix-1",
+        payment_method: "PIX",
+        payment_status: "PAID",
+        total: 100, // PIX must NOT increase drawer cash available for withdrawal
+      }),
+    ];
+    const movements: CashRegisterMovement[] = [];
+    let insertCalls = 0;
+
+    const repo: CashRegisterRepository = {
+      async getOpenRegister() {
+        return currentOpen;
+      },
+      async createOpenRegister(input) {
+        currentOpen = {
+          id: "cash-dec-new",
+          status: "OPEN",
+          opened_by: input.opened_by,
+          opened_at: "2026-12-15T12:00:00.000Z",
+          opening_balance: input.opening_balance,
+          closed_by: null,
+          closed_at: null,
+          expected_cash: null,
+          counted_cash: null,
+          cash_difference: null,
+          summary_json: null,
+          notes: input.notes,
+        };
+        return currentOpen;
+      },
+      async insertMovement(input) {
+        insertCalls += 1;
+        const mov: CashRegisterMovement = {
+          id: `mov-${movements.length + 1}`,
+          ...input,
+          created_at: "2026-12-15T13:00:00.000Z",
+        };
+        movements.push(mov);
+        return mov;
+      },
+      async getRegisterOrders() {
+        return orders;
+      },
+      async getBlockingOrders() {
+        return orders;
+      },
+      async getRegisterMovements() {
+        return movements;
+      },
+      async closeRegister(_id, payload) {
+        return {
+          ...currentOpen!,
+          status: "CLOSED",
+          closed_by: payload.closed_by,
+          closed_at: payload.closed_at,
+          expected_cash: payload.expected_cash,
+          counted_cash: payload.counted_cash,
+          cash_difference: payload.cash_difference,
+          summary_json: payload.summary_json,
+          notes: payload.notes,
+        };
+      },
+    };
+
+    // 1. Add SUPPLY with broken cents: 2.37 -> available cash = 50.13 + 30.25 + 2.37 = 82.75
+    const supplyRes = await recordCashMovementService(
+      { type: "SUPPLY", amount: 2.37, reason: "Moedas troco" },
+      "admin-1",
+      repo
+    );
+    expect(supplyRes.ok).toBe(true);
+    if (supplyRes.ok) {
+      expect(supplyRes.data.movement.amount).toBe(2.37);
+    }
+
+    expect(
+      calculateAvailableDrawerCash({
+        openingBalance: currentOpen.opening_balance,
+        orders,
+        movements,
+      })
+    ).toBe(82.75);
+
+    // 2. Attempt WITHDRAWAL exceeding available cash (82.76 > 82.75) -> blocked 400
+    const beforeCalls = insertCalls;
+    const overWithdraw = await recordCashMovementService(
+      { type: "WITHDRAWAL", amount: 82.76, reason: "Fornecedor" },
+      "admin-1",
+      repo
+    );
+    expect(overWithdraw.ok).toBe(false);
+    if (!overWithdraw.ok) {
+      expect(overWithdraw.status).toBe(400);
+      expect(overWithdraw.error).toContain("Valor excede o saldo disponível em caixa");
+      expect(overWithdraw.error).toContain("82,75");
+    }
+    expect(insertCalls).toBe(beforeCalls);
+
+    // 3. Withdraw broken cents 15.99 <= 82.75 -> allowed 201 (remaining = 66.76)
+    const validWithdraw = await recordCashMovementService(
+      { type: "WITHDRAWAL", amount: 15.99, reason: "Compra de gelo" },
+      "admin-1",
+      repo
+    );
+    expect(validWithdraw.ok).toBe(true);
+    if (validWithdraw.ok) {
+      expect(validWithdraw.data.movement.amount).toBe(15.99);
+    }
+
+    // 4. Withdraw exact remaining balance 66.76 -> allowed 201 (remaining = 0.00)
+    const exactWithdraw = await recordCashMovementService(
+      { type: "WITHDRAWAL", amount: 66.76, reason: "Fechamento parcial" },
+      "admin-1",
+      repo
+    );
+    expect(exactWithdraw.ok).toBe(true);
+
+    // 5. Withdraw 0.01 when balance is 0.00 -> blocked 400
+    const zeroBalanceWithdraw = await recordCashMovementService(
+      { type: "WITHDRAWAL", amount: 0.01, reason: "Qualquer" },
+      "admin-1",
+      repo
+    );
+    expect(zeroBalanceWithdraw.ok).toBe(false);
+    if (!zeroBalanceWithdraw.ok) {
+      expect(zeroBalanceWithdraw.status).toBe(400);
+    }
+
+    // 6. Close with broken cents (0.05 counted vs 0.00 expected)
+    const closeRes = await closeCashRegisterService(
+      { countedCash: 0.05 },
+      "admin-1",
+      repo
+    );
+    expect(closeRes.ok).toBe(true);
+    if (closeRes.ok) {
+      expect(closeRes.data.register.counted_cash).toBe(0.05);
+      expect(closeRes.data.register.cash_difference).toBe(0.05);
     }
   });
 });
