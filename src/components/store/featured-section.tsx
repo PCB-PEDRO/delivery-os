@@ -20,8 +20,8 @@ export function FeaturedSection({
   if (!show || featured.length === 0) return null;
 
   return (
-    <section aria-label="Destaques" className="pt-4">
-      <div className="mb-2.5 flex items-center gap-2 px-3">
+    <section aria-label="Destaques" className="pt-4 lg:pt-5">
+      <div className="mb-2.5 flex items-center gap-2 px-3 lg:px-0">
         <span
           className="h-5 w-1.5 rounded-full"
           style={{ backgroundColor: "var(--brand-primary)" }}
@@ -31,7 +31,7 @@ export function FeaturedSection({
         </h2>
       </div>
 
-      <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto px-3 pb-1">
+      <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto px-3 pb-1 lg:grid lg:grid-cols-3 lg:gap-3 lg:overflow-visible lg:px-0 lg:pb-0">
         {featured.map((product) => (
           <button
             key={product.id}
@@ -42,7 +42,7 @@ export function FeaturedSection({
               borderColor: "var(--brand-border)",
               color: "var(--brand-text)",
             }}
-            className="flex w-44 shrink-0 snap-start flex-col rounded-lg border p-2 text-left shadow-xs transition active:scale-[0.99] cursor-pointer"
+            className="flex w-44 shrink-0 snap-start flex-col rounded-lg border p-2 text-left shadow-xs transition active:scale-[0.99] cursor-pointer lg:w-full lg:p-3 lg:hover:opacity-95"
           >
             <div
               className="relative h-36 w-full overflow-hidden rounded-lg"

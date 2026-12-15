@@ -6,12 +6,16 @@ import { Bike, ChevronRight, Instagram, MessageCircle } from "lucide-react";
 import { CartBar } from "@/components/store/cart-bar";
 import { CartDrawer } from "@/components/store/cart-drawer";
 import { CategoryNav } from "@/components/store/category-nav";
+import { DesktopCartSidebar } from "@/components/store/desktop-cart-sidebar";
 import { FeaturedSection } from "@/components/store/featured-section";
 import { ProductCard } from "@/components/store/product-card";
 import { ProductModal } from "@/components/store/product-modal";
 import { PromoBanners } from "@/components/store/promo-banners";
 import { StoreHeader } from "@/components/store/store-header";
-import { normalizeInstagramInput } from "@/lib/domain/store-settings";
+import {
+  formatInstagramDisplayLabel,
+  normalizeInstagramInput,
+} from "@/lib/domain/store-settings";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
 import {
   isTerminalOrderStatus,
@@ -194,7 +198,7 @@ export function StorefrontClient({
     process.env.NODE_ENV === "development" && dataSource === "mock";
 
   return (
-    <div className="min-h-dvh overflow-x-hidden pb-20">
+    <div className="min-h-dvh overflow-x-clip pb-20 lg:mx-auto lg:max-w-7xl lg:px-6 lg:pb-12">
       {showDevMockBanner ? (
         <div
           data-testid="mock-fallback-notice"
@@ -211,94 +215,105 @@ export function StorefrontClient({
         neighborhoods={neighborhoods}
       />
 
-      <PromoBanners
-        banners={settings.theme_json.promo_banners}
-        show={settings.theme_json.show_promo_banners}
-      />
+      <div className="lg:mt-6 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0">
+          <PromoBanners
+            banners={settings.theme_json.promo_banners}
+            show={settings.theme_json.show_promo_banners}
+          />
 
-      <CategoryNav
-        categories={activeCategories}
-        activeCategoryId={activeCategoryId}
-        onSelectCategory={handleSelectCategory}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-      />
+          <CategoryNav
+            categories={activeCategories}
+            activeCategoryId={activeCategoryId}
+            onSelectCategory={handleSelectCategory}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+          />
 
-      {!normalizedQuery ? (
-        <FeaturedSection
-          products={products}
-          show={settings.theme_json.show_featured}
-          onSelectProduct={handleOpenProduct}
-        />
-      ) : null}
+          {!normalizedQuery ? (
+            <FeaturedSection
+              products={products}
+              show={settings.theme_json.show_featured}
+              onSelectProduct={handleOpenProduct}
+            />
+          ) : null}
 
-      <main className="space-y-5 px-3 pt-4">
-        {activeCategories.map((category) => {
-          const categoryProducts = filteredProducts.filter(
-            (p) => p.category_id === category.id
-          );
-          if (categoryProducts.length === 0) return null;
+          <main className="space-y-5 px-3 pt-4 lg:px-0 lg:pt-5">
+            {activeCategories.map((category) => {
+              const categoryProducts = filteredProducts.filter(
+                (p) => p.category_id === category.id
+              );
+              if (categoryProducts.length === 0) return null;
 
-          return (
-            <section
-              key={category.id}
-              id={`category-${category.id}`}
-              className="scroll-mt-28"
-            >
-              <div className="mb-2.5 flex items-baseline justify-between">
-                <h2 className="text-xl font-semibold leading-7 text-[var(--brand-text)]">
-                  {category.name}
-                </h2>
-                <span
-                  style={{
-                    backgroundColor: "var(--brand-secondary)",
-                    color: "var(--brand-secondary-foreground)",
-                  }}
-                  className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+              return (
+                <section
+                  key={category.id}
+                  id={`category-${category.id}`}
+                  className="scroll-mt-28 lg:scroll-mt-32"
                 >
-                  {categoryProducts.length}{" "}
-                  {categoryProducts.length === 1 ? "item" : "itens"}
-                </span>
-              </div>
+                  <div className="mb-2.5 flex items-baseline justify-between">
+                    <h2 className="text-xl font-semibold leading-7 text-[var(--brand-text)]">
+                      {category.name}
+                    </h2>
+                    <span
+                      style={{
+                        backgroundColor: "var(--brand-secondary)",
+                        color: "var(--brand-secondary-foreground)",
+                      }}
+                      className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                    >
+                      {categoryProducts.length}{" "}
+                      {categoryProducts.length === 1 ? "item" : "itens"}
+                    </span>
+                  </div>
 
+                  <div
+                    className={
+                      layoutMode === "grid"
+                        ? "grid grid-cols-2 gap-2 lg:gap-3.5"
+                        : "flex flex-col gap-2 lg:gap-3"
+                    }
+                  >
+                    {categoryProducts.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        layoutMode={layoutMode}
+                        onSelect={handleOpenProduct}
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+
+            {filteredProducts.length === 0 ? (
               <div
-                className={
-                  layoutMode === "grid"
-                    ? "grid grid-cols-2 gap-2"
-                    : "flex flex-col gap-2"
-                }
+                style={{
+                  backgroundColor: "var(--brand-surface)",
+                  borderColor: "var(--brand-border)",
+                  color: "var(--brand-text)",
+                }}
+                className="rounded-lg border p-8 text-center"
               >
-                {categoryProducts.map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    layoutMode={layoutMode}
-                    onSelect={handleOpenProduct}
-                  />
-                ))}
+                <p className="text-sm font-medium">
+                  Nenhum produto encontrado
+                </p>
+                <p className="mt-1 text-xs font-light opacity-75">
+                  Tente buscar por outro nome ou limpe o filtro acima.
+                </p>
               </div>
-            </section>
-          );
-        })}
+            ) : null}
+          </main>
+        </div>
 
-        {filteredProducts.length === 0 ? (
-          <div
-            style={{
-              backgroundColor: "var(--brand-surface)",
-              borderColor: "var(--brand-border)",
-              color: "var(--brand-text)",
-            }}
-            className="rounded-lg border p-8 text-center"
-          >
-            <p className="text-sm font-medium">
-              Nenhum produto encontrado
-            </p>
-            <p className="mt-1 text-xs font-light opacity-75">
-              Tente buscar por outro nome ou limpe o filtro acima.
-            </p>
-          </div>
-        ) : null}
-      </main>
+        <DesktopCartSidebar
+          settings={settings}
+          storeStatus={storeStatus}
+          activeTrackedOrder={activeTrackedOrder}
+          onOpenCheckout={() => setIsCartOpen(true)}
+        />
+      </div>
 
       {settings.features_json.footer_message ||
       settings.address_text ||
@@ -345,7 +360,7 @@ export function StorefrontClient({
                     className="h-3.5 w-3.5"
                     style={{ color: "var(--brand-secondary)" }}
                   />
-                  Instagram
+                  {formatInstagramDisplayLabel(instagramUrl)}
                 </a>
               ) : null}
             </div>
@@ -361,7 +376,7 @@ export function StorefrontClient({
 
       {activeTrackedOrder ? (
         <div
-          className={`fixed inset-x-0 z-30 mx-auto w-full max-w-[430px] px-3 transition-all ${
+          className={`fixed inset-x-0 z-30 mx-auto w-full max-w-[430px] px-3 transition-all lg:hidden ${
             cartHasHydrated && cartItemsCount > 0 ? "bottom-16" : "bottom-3"
           }`}
         >

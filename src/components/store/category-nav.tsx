@@ -25,9 +25,9 @@ export function CategoryNav({
         borderColor: "var(--brand-border)",
         color: "var(--brand-text)",
       }}
-      className="sticky top-0 z-30 border-b shadow-xs"
+      className="sticky top-0 z-30 border-b shadow-xs lg:top-3 lg:rounded-xl lg:border"
     >
-      <div className="px-3 pt-2.5">
+      <div className="px-3 pt-2.5 lg:px-4 lg:pt-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 opacity-50" />
           <input
@@ -58,7 +58,7 @@ export function CategoryNav({
 
       <nav
         aria-label="Categorias do cardápio"
-        className="no-scrollbar flex gap-2 overflow-x-auto px-3 py-2"
+        className="no-scrollbar flex gap-2 overflow-x-auto px-3 py-2 lg:px-4"
       >
         {categories.map((category) => {
           const isActive = category.id === activeCategoryId;

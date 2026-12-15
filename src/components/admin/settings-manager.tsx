@@ -26,6 +26,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   DEFAULT_STORE_SETTINGS,
+  formatInstagramDisplayLabel,
   normalizeInstagramInput,
 } from "@/lib/domain/store-settings";
 import type { IfoodConfigStatus } from "@/lib/ifood/config";
@@ -1582,29 +1583,25 @@ export function SettingsManager({
                   </p>
                 ) : null}
                 {previewWhatsappUrl || previewInstagramUrl ? (
-                  <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                  <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] font-medium">
                     {previewWhatsappUrl ? (
-                      <span
-                        style={{
-                          backgroundColor: "var(--brand-primary)",
-                          color: "var(--brand-primary-foreground)",
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                      >
-                        <MessageCircle className="h-2.5 w-2.5" />
-                        WhatsApp
+                      <span className="inline-flex items-center gap-1">
+                        <MessageCircle
+                          className="h-3 w-3 shrink-0"
+                          style={{ color: "var(--brand-primary)" }}
+                        />
+                        <span>WhatsApp</span>
                       </span>
                     ) : null}
                     {previewInstagramUrl ? (
-                      <span
-                        style={{
-                          backgroundColor: "var(--brand-secondary)",
-                          color: "var(--brand-secondary-foreground)",
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                      >
-                        <Instagram className="h-2.5 w-2.5" />
-                        Instagram
+                      <span className="inline-flex items-center gap-1">
+                        <Instagram
+                          className="h-3 w-3 shrink-0"
+                          style={{ color: "var(--brand-secondary)" }}
+                        />
+                        <span>
+                          {formatInstagramDisplayLabel(previewInstagramUrl)}
+                        </span>
                       </span>
                     ) : null}
                   </div>

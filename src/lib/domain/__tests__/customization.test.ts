@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  formatInstagramDisplayLabel,
   isSafeAssetUrl,
   isSafeInstagramUrl,
   normalizeInstagramInput,
@@ -169,6 +170,10 @@ describe("Store customization & white-label persistence", () => {
     expect(normalizeInstagramInput("javascript:alert(1)").ok).toBe(false);
     expect(normalizeInstagramInput("data:text/html,<script>").ok).toBe(false);
     expect(normalizeInstagramInput("//evil.com/phish").ok).toBe(false);
+    expect(formatInstagramDisplayLabel("https://instagram.com/minhaloja.al")).toBe(
+      "@minhaloja.al"
+    );
+    expect(formatInstagramDisplayLabel("@delis_maceio")).toBe("@delis_maceio");
   });
 
   it("rejects invalid hex colors and unsafe URLs with 400 and fieldErrors", async () => {

@@ -14,7 +14,10 @@ import { PromoBanners } from "@/components/store/promo-banners";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
-import { normalizeInstagramInput } from "@/lib/domain/store-settings";
+import {
+  formatInstagramDisplayLabel,
+  normalizeInstagramInput,
+} from "@/lib/domain/store-settings";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
 import { formatBRL } from "@/lib/utils/currency";
 import { buildWhatsAppContactUrl } from "@/lib/utils/whatsapp";
@@ -81,19 +84,16 @@ export function PublicQrMenu({
   const instagramResult = normalizeInstagramInput(settings.instagram_url);
   const instagramUrl =
     instagramResult.ok && instagramResult.value ? instagramResult.value : null;
+  const instagramLabel = instagramUrl
+    ? formatInstagramDisplayLabel(instagramUrl)
+    : "Instagram";
   const whatsappUrl = buildWhatsAppContactUrl(
     settings.whatsapp,
     `Olá! Estou vendo o cardápio digital de ${settings.name}.`
   );
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col pb-12">
-      {/* Top accent strip */}
-      <div
-        className="h-1.5 w-full"
-        style={{ backgroundColor: "var(--brand-primary)" }}
-      />
-
+    <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col pb-12 lg:max-w-6xl lg:px-6">
       {/* Header */}
       <header
         style={
@@ -105,12 +105,17 @@ export function PublicQrMenu({
                 color: "var(--brand-text)",
               }
         }
-        className={`relative border-b ${
+        className={`relative border-b lg:overflow-hidden lg:rounded-b-2xl lg:border-x lg:shadow-xs ${
           isDarkHeader ? "border-white/10 bg-zinc-950 text-white" : ""
         }`}
       >
+        <div
+          className="h-1.5 w-full"
+          style={{ backgroundColor: "var(--brand-primary)" }}
+        />
+
         {settings.banner_url ? (
-          <div className="relative h-28 w-full overflow-hidden sm:h-36">
+          <div className="relative h-28 w-full overflow-hidden sm:h-36 lg:h-48">
             <Image
               src={settings.banner_url}
               alt={settings.name}
@@ -122,9 +127,9 @@ export function PublicQrMenu({
           </div>
         ) : null}
 
-        <div className="flex items-start gap-3 px-4 py-4">
+        <div className="flex items-start gap-3 px-4 py-4 lg:items-center lg:gap-5 lg:px-6 lg:py-5">
           {settings.logo_url ? (
-            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-white shadow-xs">
+            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-white shadow-xs lg:h-16 lg:w-16">
               <Image
                 src={settings.logo_url}
                 alt={settings.name}
@@ -136,7 +141,7 @@ export function PublicQrMenu({
 
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h1 className="text-lg font-bold tracking-tight sm:text-xl">
+              <h1 className="text-lg font-bold tracking-tight sm:text-xl lg:text-2xl">
                 {settings.name}
               </h1>
               <Badge variant={openStatus.isOpen ? "success" : "neutral"}>
@@ -144,50 +149,53 @@ export function PublicQrMenu({
               </Badge>
             </div>
             {settings.description ? (
-              <p className="mt-1 text-xs opacity-80">{settings.description}</p>
-            ) : null}
-            {settings.address_text ? (
-              <p className="mt-1 flex items-center gap-1 text-[11px] opacity-70">
-                <MapPin
-                  className="h-3 w-3 shrink-0"
-                  style={{ color: "var(--brand-primary)" }}
-                />
-                <span className="truncate">{settings.address_text}</span>
+              <p className="mt-1 text-xs opacity-80 lg:text-sm">
+                {settings.description}
               </p>
             ) : null}
 
-            {whatsappUrl || instagramUrl ? (
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {/* Clean Meta & Social Links Row (icon + text, zero bubbles) */}
+            {settings.address_text || whatsappUrl || instagramUrl ? (
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-medium lg:text-xs">
+                {settings.address_text ? (
+                  <span className="inline-flex items-center gap-1 opacity-75">
+                    <MapPin
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: "var(--brand-primary)" }}
+                    />
+                    <span className="truncate">{settings.address_text}</span>
+                  </span>
+                ) : null}
+
                 {whatsappUrl ? (
                   <a
                     href={whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="qr-whatsapp-link"
-                    style={{
-                      backgroundColor: "var(--brand-primary)",
-                      color: "var(--brand-primary-foreground)",
-                    }}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-xs transition hover:opacity-90"
+                    className="inline-flex items-center gap-1.5 hover:underline"
                   >
-                    <MessageCircle className="h-3 w-3" />
-                    WhatsApp
+                    <MessageCircle
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: "var(--brand-primary)" }}
+                    />
+                    <span>WhatsApp</span>
                   </a>
                 ) : null}
+
                 {instagramUrl ? (
                   <a
                     href={instagramUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="qr-instagram-link"
-                    style={{
-                      backgroundColor: "var(--brand-secondary)",
-                      color: "var(--brand-secondary-foreground)",
-                    }}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-xs transition hover:opacity-90"
+                    className="inline-flex items-center gap-1.5 hover:underline"
                   >
-                    <Instagram className="h-3 w-3" />
-                    Instagram
+                    <Instagram
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: "var(--brand-secondary)" }}
+                    />
+                    <span>{instagramLabel}</span>
                   </a>
                 ) : null}
               </div>
@@ -196,10 +204,12 @@ export function PublicQrMenu({
         </div>
       </header>
 
-      <PromoBanners
-        banners={settings.theme_json.promo_banners}
-        show={settings.theme_json.show_promo_banners}
-      />
+      <div className="lg:mt-4">
+        <PromoBanners
+          banners={settings.theme_json.promo_banners}
+          show={settings.theme_json.show_promo_banners}
+        />
+      </div>
 
       {/* Search + Sticky Categories */}
       <div
@@ -208,9 +218,9 @@ export function PublicQrMenu({
           borderColor: "var(--brand-border)",
           color: "var(--brand-text)",
         }}
-        className="sticky top-0 z-20 border-b px-4 py-3 backdrop-blur-sm"
+        className="sticky top-0 z-20 border-b px-4 py-3 backdrop-blur-sm lg:top-3 lg:mt-4 lg:flex lg:items-center lg:justify-between lg:gap-4 lg:rounded-xl lg:border lg:shadow-xs"
       >
-        <div className="relative">
+        <div className="relative lg:w-72 lg:shrink-0">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 opacity-50" />
           <Input
             value={search}
@@ -230,7 +240,7 @@ export function PublicQrMenu({
           ) : null}
         </div>
 
-        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
+        <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1 lg:mt-0 lg:flex-1 lg:pb-0">
           <button
             type="button"
             onClick={() => setActiveCategoryId("ALL")}
@@ -274,7 +284,7 @@ export function PublicQrMenu({
       </div>
 
       {/* Menu Sections */}
-      <main className="flex-1 space-y-6 px-4 pt-5">
+      <main className="flex-1 space-y-6 px-4 pt-5 lg:px-0">
         {sections.length === 0 ? (
           <div
             style={{
@@ -290,7 +300,7 @@ export function PublicQrMenu({
           sections.map(({ category, items }) => (
             <section key={category.id} className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-[var(--brand-text)]">
+                <h2 className="text-base font-bold text-[var(--brand-text)] lg:text-lg">
                   {category.name}
                 </h2>
                 <span
@@ -307,8 +317,8 @@ export function PublicQrMenu({
               <div
                 className={
                   layoutMode === "grid"
-                    ? "grid grid-cols-2 gap-2.5"
-                    : "space-y-2.5"
+                    ? "grid grid-cols-2 gap-2.5 lg:grid-cols-3 lg:gap-4"
+                    : "space-y-2.5 lg:grid lg:grid-cols-2 lg:gap-3.5 lg:space-y-0"
                 }
               >
                 {items.map((product) => {
@@ -327,8 +337,8 @@ export function PublicQrMenu({
                       }}
                       className={
                         layoutMode === "grid"
-                          ? "flex h-full flex-col gap-2 rounded-xl border p-2.5 text-left shadow-xs transition hover:opacity-95 cursor-pointer"
-                          : "flex w-full items-start gap-3 rounded-xl border p-3 text-left shadow-xs transition hover:opacity-95 cursor-pointer"
+                          ? "flex h-full flex-col gap-2 rounded-xl border p-2.5 text-left shadow-xs transition hover:opacity-95 cursor-pointer lg:p-3.5"
+                          : "flex w-full items-start gap-3 rounded-xl border p-3 text-left shadow-xs transition hover:opacity-95 cursor-pointer lg:p-3.5"
                       }
                     >
                       {product.image_url ? (
@@ -338,8 +348,8 @@ export function PublicQrMenu({
                           }}
                           className={
                             layoutMode === "grid"
-                              ? "relative h-28 w-full overflow-hidden rounded-lg"
-                              : "relative h-20 w-20 shrink-0 overflow-hidden rounded-lg"
+                              ? "relative h-28 w-full overflow-hidden rounded-lg lg:h-36"
+                              : "relative h-20 w-20 shrink-0 overflow-hidden rounded-lg lg:h-24 lg:w-24"
                           }
                         >
                           <Image
@@ -398,7 +408,7 @@ export function PublicQrMenu({
             "Cardápio digital — faça seu pedido com nossa equipe."}
         </p>
         {whatsappUrl || instagramUrl ? (
-          <div className="flex flex-wrap items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-4">
             {whatsappUrl ? (
               <a
                 href={whatsappUrl}
@@ -424,7 +434,7 @@ export function PublicQrMenu({
                   className="h-3.5 w-3.5"
                   style={{ color: "var(--brand-secondary)" }}
                 />
-                Instagram
+                {instagramLabel}
               </a>
             ) : null}
           </div>

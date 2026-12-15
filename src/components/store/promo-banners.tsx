@@ -12,12 +12,15 @@ export function PromoBanners({ banners, show }: PromoBannersProps) {
   if (!show || banners.length === 0) return null;
 
   return (
-    <section aria-label="Destaques e promoções" className="px-4 pt-3">
-      <div className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1">
+    <section
+      aria-label="Destaques e promoções"
+      className="px-4 pt-3 lg:px-0 lg:pt-0 lg:pb-4"
+    >
+      <div className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 lg:grid lg:grid-cols-2 lg:overflow-visible lg:pb-0">
         {banners.map((banner, index) => (
           <div
             key={banner.id}
-            className="min-w-[82%] snap-start rounded-2xl p-3.5 shadow-xs"
+            className="min-w-[82%] snap-start rounded-2xl p-3.5 shadow-xs lg:min-w-0"
             style={
               index === 0
                 ? {

@@ -146,6 +146,8 @@ export function ProductModal({
     onOpenChange(false);
   };
 
+  const hasImage = Boolean(product.image_url);
+
   return (
     <BottomSheetModal
       open={open}
@@ -153,255 +155,328 @@ export function ProductModal({
       title={product.name}
       description={product.description}
       hideDefaultClose
+      className={
+        hasImage
+          ? "max-h-[90dvh] md:max-w-3xl"
+          : "max-h-[90dvh] md:max-w-xl"
+      }
     >
-      {/* Oxe Menu sticky top header */}
       <div
-        style={{
-          backgroundColor: "var(--brand-surface, #ffffff)",
-          borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
-          color: "var(--brand-text, #1f2937)",
-        }}
-        className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b px-4 py-3 shadow-xs"
+        className={
+          hasImage
+            ? "flex min-h-0 flex-1 flex-col md:grid md:max-h-[85dvh] md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"
+            : "flex min-h-0 flex-1 flex-col md:max-h-[85dvh]"
+        }
       >
-        <h2 className="truncate text-base font-medium">
-          {product.name}
-        </h2>
-        <button
-          type="button"
-          onClick={() => onOpenChange(false)}
-          aria-label="Fechar produto"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 cursor-pointer"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-
-      <div
-        style={{
-          backgroundColor: "var(--brand-surface, #ffffff)",
-          color: "var(--brand-text, #1f2937)",
-        }}
-        className="flex-1 overflow-y-auto"
-      >
-        {/* Hero Image */}
-        {product.image_url ? (
+        {/* Desktop Left Column: Product Hero Image */}
+        {hasImage ? (
           <div
-            className="relative h-52 w-full"
-            style={{ backgroundColor: "var(--brand-surface-muted, #f3f4f6)" }}
+            style={{
+              backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+              borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
+            }}
+            className="hidden items-center justify-center border-r p-6 md:flex"
           >
-            <Image
-              src={product.image_url}
-              alt={product.name}
-              fill
-              className="object-contain object-center"
-            />
+            <div className="relative aspect-square w-full max-w-[280px] overflow-hidden rounded-xl">
+              <Image
+                src={product.image_url}
+                alt={product.name}
+                fill
+                className="object-contain object-center"
+              />
+            </div>
           </div>
         ) : null}
 
-        {/* Product Summary */}
-        <div className="px-4 py-4">
-          <h3 className="text-lg font-semibold">
-            {product.name}
-          </h3>
-          {product.description ? (
-            <p className="mt-1.5 text-sm font-light leading-relaxed opacity-75">
-              {product.description}
-            </p>
-          ) : null}
-          <p className="mt-2.5 text-base font-semibold">
-            {formatBRL(product.base_price)}
-          </p>
-        </div>
-
-        {/* Addon Groups (Oxe Menu sticky gray subheader + flat divided rows) */}
-        <div>
-          {product.addon_groups.map((group) => {
-            const status = validation.groupStatus[group.id];
-            const isRequired = group.min_select > 0;
-            const isGroupSatisfied = status?.isSatisfied ?? false;
-            const selectedCount = status?.selectedCount ?? 0;
-            const targetCount =
-              group.max_select > 0 ? group.max_select : group.min_select;
-
-            return (
-              <section key={group.id}>
-                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y border-gray-200 bg-gray-100 px-4 py-3.5 text-gray-700">
-                  <div>
-                    <h4 className="text-sm font-medium leading-5 text-gray-700">
-                      {group.name}
-                    </h4>
-                    <p className="text-xs font-light leading-4 text-gray-700">
-                      {getGroupRuleLabel(group)}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-1">
-                    {targetCount > 0 ? (
-                      <span
-                        style={
-                          isRequired && isGroupSatisfied
-                            ? undefined
-                            : {
-                                backgroundColor: "var(--brand-secondary)",
-                                color: "var(--brand-secondary-foreground)",
-                              }
-                        }
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold leading-3 ${
-                          isRequired && isGroupSatisfied
-                            ? "bg-green-600 text-white"
-                            : ""
-                        }`}
-                      >
-                        {selectedCount} / {targetCount}
-                      </span>
-                    ) : null}
-
-                    {isRequired && !isGroupSatisfied ? (
-                      <span
-                        style={{
-                          backgroundColor: "var(--brand-secondary)",
-                          color: "var(--brand-secondary-foreground)",
-                        }}
-                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-3"
-                      >
-                        OBRIGATÓRIO
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="divide-y divide-gray-200 bg-white">
-                  {group.items.map((item) => {
-                    const isChecked =
-                      (selections[group.id]?.[item.id] ?? 0) > 0;
-                    const limitReached =
-                      group.max_select > 1 &&
-                      !isChecked &&
-                      selectedCount >= group.max_select;
-
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={limitReached}
-                        onClick={() => handleToggleOption(group, item.id)}
-                        aria-pressed={isChecked}
-                        className="flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-gray-50 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-normal leading-5 text-gray-700">
-                            {item.name}
-                          </p>
-                          {item.price > 0 ? (
-                            <p className="mt-0.5 text-xs font-medium leading-4 text-gray-700">
-                              + {formatBRL(item.price)}
-                            </p>
-                          ) : null}
-                        </div>
-
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center border-2 transition ${
-                            group.max_select === 1 ? "rounded-full" : "rounded"
-                          } ${
-                            isChecked
-                              ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
-                              : "border-gray-400 bg-white"
-                          }`}
-                        >
-                          {isChecked ? (
-                            group.max_select === 1 ? (
-                              <span className="h-2 w-2 rounded-full bg-current" />
-                            ) : (
-                              <Check className="h-3.5 w-3.5" />
-                            )
-                          ) : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-
-        {/* Notes ("Alguma observação?" with 0 / 140 counter) */}
-        <div className="border-t border-gray-200 bg-white px-4 py-4">
-          <div className="mb-2 flex items-center justify-between">
-            <label
-              htmlFor="product-notes"
-              className="text-sm font-medium text-gray-700"
-            >
-              Alguma observação?
-            </label>
-            <span className="text-xs font-light text-gray-500">
-              {notes.length} / 140
-            </span>
-          </div>
-          <Textarea
-            id="product-notes"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Ex: Sem cebola, molho à parte, bem passado..."
-            maxLength={140}
-            className="min-h-[64px] resize-none rounded-md border-black/12 text-base"
-          />
-        </div>
-      </div>
-
-      {/* Sticky Add Footer (Oxe Menu gray-100 stepper + full-height brand CTA) */}
-      <div className="border-t border-black/10 bg-white px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
-        {!validation.isValid ? (
-          <div className="mb-2 flex items-center gap-1.5 rounded-md bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--brand-primary)]" />
-            <span>
-              Selecione{" "}
-              {validation.missingRequiredGroupsCount === 1
-                ? "1 grupo obrigatório"
-                : `${validation.missingRequiredGroupsCount} grupos obrigatórios`}{" "}
-              para continuar.
-            </span>
-          </div>
-        ) : null}
-
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-h-[44px] items-center gap-3 rounded-md bg-gray-100 px-2 py-1 text-sm">
-            <button
-              type="button"
-              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              disabled={quantity <= 1}
-              aria-label="Diminuir quantidade"
-              className="flex h-8 w-8 items-center justify-center rounded text-gray-700 hover:bg-gray-200 disabled:text-gray-300 cursor-pointer"
-            >
-              <Minus className="h-4 w-4" />
-            </button>
-            <span
-              data-testid="modal-quantity"
-              className="w-5 text-center text-sm font-medium text-gray-700"
-            >
-              {quantity}
-            </span>
-            <button
-              type="button"
-              onClick={() => setQuantity((q) => q + 1)}
-              aria-label="Aumentar quantidade"
-              className="flex h-8 w-8 items-center justify-center rounded text-gray-700 hover:bg-gray-200 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
-
-          <Button
-            type="button"
-            variant="brand"
-            disabled={!validation.isValid}
-            onClick={handleAddToCart}
-            data-testid="add-to-cart-btn"
-            className="h-11 flex-1 justify-between rounded-md px-3.5 text-sm font-medium"
+        {/* Right Column (or Full Column on mobile / no image) */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* Sticky Top Header */}
+          <div
+            style={{
+              backgroundColor: "var(--brand-surface, #ffffff)",
+              borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
+              color: "var(--brand-text, #1f2937)",
+            }}
+            className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b px-4 py-3 shadow-xs"
           >
-            <span>Adicionar</span>
-            <span>{formatBRL(totalPrice)}</span>
-          </Button>
+            <h2 className="truncate text-base font-medium">{product.name}</h2>
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              aria-label="Fechar produto"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Scrollable Body */}
+          <div
+            style={{
+              backgroundColor: "var(--brand-surface, #ffffff)",
+              color: "var(--brand-text, #1f2937)",
+            }}
+            className="flex-1 overflow-y-auto"
+          >
+            {/* Mobile Hero Image */}
+            {hasImage ? (
+              <div
+                className="relative h-52 w-full md:hidden"
+                style={{
+                  backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+                }}
+              >
+                <Image
+                  src={product.image_url}
+                  alt={product.name}
+                  fill
+                  className="object-contain object-center"
+                />
+              </div>
+            ) : null}
+
+            {/* Product Summary */}
+            <div className="px-4 py-4">
+              <h3 className="text-lg font-semibold">{product.name}</h3>
+              {product.description ? (
+                <p className="mt-1.5 text-sm font-light leading-relaxed opacity-75">
+                  {product.description}
+                </p>
+              ) : null}
+              <p className="mt-2.5 text-base font-semibold">
+                {formatBRL(product.base_price)}
+              </p>
+            </div>
+
+            {/* Addon Groups */}
+            <div>
+              {product.addon_groups.map((group) => {
+                const status = validation.groupStatus[group.id];
+                const isRequired = group.min_select > 0;
+                const isGroupSatisfied = status?.isSatisfied ?? false;
+                const selectedCount = status?.selectedCount ?? 0;
+                const targetCount =
+                  group.max_select > 0 ? group.max_select : group.min_select;
+
+                return (
+                  <section key={group.id}>
+                    <div
+                      style={{
+                        backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+                        borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
+                        color: "var(--brand-text, #1f2937)",
+                      }}
+                      className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y px-4 py-3.5"
+                    >
+                      <div>
+                        <h4 className="text-sm font-medium leading-5">
+                          {group.name}
+                        </h4>
+                        <p className="text-xs font-light leading-4 opacity-80">
+                          {getGroupRuleLabel(group)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {targetCount > 0 ? (
+                          <span
+                            style={
+                              isRequired && isGroupSatisfied
+                                ? undefined
+                                : {
+                                    backgroundColor: "var(--brand-secondary)",
+                                    color: "var(--brand-secondary-foreground)",
+                                  }
+                            }
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold leading-3 ${
+                              isRequired && isGroupSatisfied
+                                ? "bg-green-600 text-white"
+                                : ""
+                            }`}
+                          >
+                            {selectedCount} / {targetCount}
+                          </span>
+                        ) : null}
+
+                        {isRequired && !isGroupSatisfied ? (
+                          <span
+                            style={{
+                              backgroundColor: "var(--brand-secondary)",
+                              color: "var(--brand-secondary-foreground)",
+                            }}
+                            className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-3"
+                          >
+                            OBRIGATÓRIO
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
+                      }}
+                      className="divide-y"
+                    >
+                      {group.items.map((item) => {
+                        const isChecked =
+                          (selections[group.id]?.[item.id] ?? 0) > 0;
+                        const limitReached =
+                          group.max_select > 1 &&
+                          !isChecked &&
+                          selectedCount >= group.max_select;
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            disabled={limitReached}
+                            onClick={() => handleToggleOption(group, item.id)}
+                            aria-pressed={isChecked}
+                            className="flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-black/[0.03] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-normal leading-5">
+                                {item.name}
+                              </p>
+                              {item.price > 0 ? (
+                                <p className="mt-0.5 text-xs font-medium leading-4 opacity-80">
+                                  + {formatBRL(item.price)}
+                                </p>
+                              ) : null}
+                            </div>
+
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center border-2 transition ${
+                                group.max_select === 1
+                                  ? "rounded-full"
+                                  : "rounded"
+                              } ${
+                                isChecked
+                                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                                  : "border-gray-400 bg-transparent"
+                              }`}
+                            >
+                              {isChecked ? (
+                                group.max_select === 1 ? (
+                                  <span className="h-2 w-2 rounded-full bg-current" />
+                                ) : (
+                                  <Check className="h-3.5 w-3.5" />
+                                )
+                              ) : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+
+            {/* Notes */}
+            <div
+              style={{
+                borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
+              }}
+              className="border-t px-4 py-4"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <label htmlFor="product-notes" className="text-sm font-medium">
+                  Alguma observação?
+                </label>
+                <span className="text-xs font-light opacity-65">
+                  {notes.length} / 140
+                </span>
+              </div>
+              <Textarea
+                id="product-notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Ex: Sem cebola, molho à parte, bem passado..."
+                maxLength={140}
+                style={{
+                  backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+                  borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
+                  color: "var(--brand-text, #1f2937)",
+                }}
+                className="min-h-[64px] resize-none rounded-md text-base"
+              />
+            </div>
+          </div>
+
+          {/* Sticky Add Footer */}
+          <div
+            style={{
+              backgroundColor: "var(--brand-surface, #ffffff)",
+              borderColor: "var(--brand-border, rgba(0,0,0,0.1))",
+              color: "var(--brand-text, #1f2937)",
+            }}
+            className="border-t px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]"
+          >
+            {!validation.isValid ? (
+              <div
+                style={{
+                  backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+                }}
+                className="mb-2 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--brand-primary)]" />
+                <span>
+                  Selecione{" "}
+                  {validation.missingRequiredGroupsCount === 1
+                    ? "1 grupo obrigatório"
+                    : `${validation.missingRequiredGroupsCount} grupos obrigatórios`}{" "}
+                  para continuar.
+                </span>
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-between gap-3">
+              <div
+                style={{
+                  backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+                }}
+                className="flex min-h-[44px] items-center gap-3 rounded-md px-2 py-1 text-sm"
+              >
+                <button
+                  type="button"
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  disabled={quantity <= 1}
+                  aria-label="Diminuir quantidade"
+                  className="flex h-8 w-8 items-center justify-center rounded transition hover:bg-black/10 disabled:opacity-35 cursor-pointer"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <span
+                  data-testid="modal-quantity"
+                  className="w-5 text-center text-sm font-medium"
+                >
+                  {quantity}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQuantity((q) => q + 1)}
+                  aria-label="Aumentar quantidade"
+                  className="flex h-8 w-8 items-center justify-center rounded transition hover:bg-black/10 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+
+              <Button
+                type="button"
+                variant="brand"
+                disabled={!validation.isValid}
+                onClick={handleAddToCart}
+                data-testid="add-to-cart-btn"
+                className="h-11 flex-1 justify-between rounded-md px-3.5 text-sm font-medium"
+              >
+                <span>Adicionar</span>
+                <span>{formatBRL(totalPrice)}</span>
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
     </BottomSheetModal>

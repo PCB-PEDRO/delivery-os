@@ -26,10 +26,10 @@ export function ProductCard({
           borderColor: "var(--brand-border)",
           color: "var(--brand-text)",
         }}
-        className="flex h-full flex-col overflow-hidden rounded-lg border p-2 text-left shadow-xs transition hover:opacity-95 active:scale-[0.99] cursor-pointer"
+        className="flex h-full flex-col overflow-hidden rounded-lg border p-2 text-left shadow-xs transition hover:opacity-95 active:scale-[0.99] cursor-pointer lg:p-3"
       >
         <div
-          className="relative h-32 w-full overflow-hidden rounded-lg"
+          className="relative h-32 w-full overflow-hidden rounded-lg lg:h-40"
           style={{ backgroundColor: "var(--brand-surface-muted)" }}
         >
           {product.image_url ? (
@@ -90,7 +90,7 @@ export function ProductCard({
         borderColor: "var(--brand-border)",
         color: "var(--brand-text)",
       }}
-      className="flex min-h-28 w-full items-stretch justify-between gap-2 rounded-lg border p-2 text-left shadow-xs transition hover:opacity-95 active:scale-[0.995] cursor-pointer"
+      className="flex min-h-28 w-full items-stretch justify-between gap-2 rounded-lg border p-2 text-left shadow-xs transition hover:opacity-95 active:scale-[0.995] cursor-pointer lg:gap-4 lg:p-3"
     >
       <div className="flex min-w-0 flex-1 flex-col justify-between p-1">
         <div>

@@ -177,6 +177,26 @@ export function isSafeInstagramUrl(value: string): boolean {
   return normalizeInstagramInput(value).ok;
 }
 
+export function formatInstagramDisplayLabel(value: string): string {
+  const normalized = normalizeInstagramInput(value);
+  if (!normalized.ok || !normalized.value) return "Instagram";
+  try {
+    const parsed = new URL(normalized.value);
+    const segment = parsed.pathname.split("/").filter(Boolean)[0];
+    if (
+      segment &&
+      !["p", "reel", "reels", "stories", "explore"].includes(
+        segment.toLowerCase()
+      )
+    ) {
+      return `@${segment.replace(/^@+/, "")}`;
+    }
+  } catch {
+    return "Instagram";
+  }
+  return "Instagram";
+}
+
 function asString(value: unknown, fallback: string): string {
   return value !== undefined && value !== null ? String(value) : fallback;
 }

@@ -13,7 +13,7 @@ export default async function StoreLayout({
 
   return (
     <StoreThemeProvider theme={settings.theme_json}>
-      <div className="mx-auto min-h-dvh w-full max-w-[430px] bg-[var(--brand-bg)] shadow-sm">
+      <div className="mx-auto min-h-dvh w-full max-w-[430px] bg-[var(--brand-bg)] shadow-sm lg:max-w-none lg:shadow-none">
         {children}
       </div>
     </StoreThemeProvider>

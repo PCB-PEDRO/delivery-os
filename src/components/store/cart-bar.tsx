@@ -20,7 +20,7 @@ export function CartBar({ onOpenCart }: CartBarProps) {
   const subtotal = items.reduce((sum, item) => sum + item.total_price, 0);
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-[430px]">
+    <div className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-[430px] lg:hidden">
       <button
         type="button"
         onClick={onOpenCart}
