@@ -1147,6 +1147,34 @@ export function SettingsManager({
               />
             </label>
 
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-black/10 bg-gray-50/70 p-3.5 cursor-pointer">
+              <div className="space-y-0.5">
+                <span className="block text-xs font-semibold text-gray-900">
+                  Alertas de &apos;Pedido Pronto&apos; para o Garçom
+                </span>
+                <span className="block text-[11px] leading-relaxed text-gray-500">
+                  Ative apenas se a cozinha utilizar tela/KDS para avisar quando
+                  o prato ficar pronto; desative se a cozinha usa papel e sino
+                  físico.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="enable-waiter-ready-alert-toggle"
+                checked={settings.features_json.enable_waiter_ready_alert}
+                onChange={(e) =>
+                  setSettings((p) => ({
+                    ...p,
+                    features_json: {
+                      ...p.features_json,
+                      enable_waiter_ready_alert: e.target.checked,
+                    },
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+            </label>
+
             <div className="space-y-2">
               <p className="text-xs font-semibold text-gray-600">
                 Formas de Pagamento Aceitas

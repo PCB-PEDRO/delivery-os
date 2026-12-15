@@ -1,3 +1,4 @@
+import { formatSelectedAddonLabel } from "@/lib/domain/addons";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
   AddressData,
@@ -114,9 +115,11 @@ export function buildWhatsAppOrderMessage(
       `• ${item.quantity}x ${item.product_name} — ${formatBRL(item.total_price)}`
     );
     for (const addon of item.selected_addons) {
-      const priceText =
-        addon.price > 0 ? ` (+${formatBRL(addon.price)})` : "";
-      lines.push(`   - ${addon.group_name}: ${addon.item_name}${priceText}`);
+      const addonTotal = addon.price * addon.quantity;
+      const priceText = addonTotal > 0 ? ` (+${formatBRL(addonTotal)})` : "";
+      lines.push(
+        `   - ${addon.group_name}: ${formatSelectedAddonLabel(addon)}${priceText}`
+      );
     }
     if (item.notes.trim()) {
       lines.push(`   _Obs: ${item.notes.trim()}_`);

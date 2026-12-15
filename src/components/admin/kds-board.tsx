@@ -2,13 +2,16 @@
 
 import * as React from "react";
 import {
+  AlertTriangle,
   Bike,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Clock3,
   DollarSign,
   Lock,
   MapPin,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
@@ -23,16 +26,19 @@ import Link from "next/link";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
 import { AddOrderItemsModal } from "@/components/admin/add-order-items-modal";
 import { CourierLiveMapModal } from "@/components/admin/courier-live-map-modal";
+import { EditOrderItemModal } from "@/components/admin/edit-order-item-modal";
 import {
   playOrderChime,
   playUrgentOrderChime,
 } from "@/components/admin/order-sound";
 import { PosOrderModal } from "@/components/admin/pos-order-modal";
 import { SettlePaymentModal } from "@/components/admin/settle-payment-modal";
+import { printUrlViaHiddenIframe } from "@/components/admin/silent-iframe-printer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
+import { formatSelectedAddonLabel } from "@/lib/domain/addons";
 import {
   detectNewOrders,
   findOverduePendingOrders,
@@ -41,6 +47,22 @@ import {
   mapSupabaseChannelStatus,
   type RealtimeConnectionState,
 } from "@/lib/domain/kds-realtime";
+import {
+  buildAdditionPrintEventKey,
+  buildOrderItemFingerprint,
+  buildOrderPrintEventKey,
+  DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS,
+  detectKitchenAutoPrintJobs,
+  KITCHEN_AUTO_PRINT_SETTINGS_KEY,
+  KITCHEN_PRINTED_EVENTS_KEY,
+  parseKitchenAutoPrintSettings,
+  parsePrintedEventsMap,
+  prunePrintedEventsMap,
+  SequentialPrintQueue,
+  type KitchenAutoPrintSettings,
+  type KitchenPrintJob,
+  type KitchenPrintSnapshot,
+} from "@/lib/domain/kitchen-print-queue";
 import {
   formatMaceioDateTime,
   formatMaceioTime,
@@ -79,8 +101,6 @@ const OPERATION_COLUMNS: {
   },
 ];
 
-const AUTO_PRINT_STORAGE_KEY = "delis_kds_auto_print";
-
 function getPaymentShortLabel(method: string): string {
   if (method === "PIX") return "PIX";
   if (method === "CARD_ON_DELIVERY") return "Cartão";
@@ -117,14 +137,16 @@ interface KdsOrderCardProps {
   isOverdue: boolean;
   isCashOpen: boolean;
   requireCourierOnDispatch: boolean;
+  enableWaiterReadyAlert: boolean;
   showFullDate?: boolean;
   onUpdateOrder: (
-    order: Pick<OrderWithItems, "id" | "delivery_type">,
+    order: Pick<OrderWithItems, "id" | "display_number" | "delivery_type">,
     payload: { status?: OrderStatus; courier_id?: string | null }
   ) => void;
   onOpenDetail: (order: OrderWithItems) => void;
   onOpenSettle: (order: OrderWithItems) => void;
   onOpenAddItems: (order: OrderWithItems) => void;
+  onOpenEditOrder: (order: OrderWithItems) => void;
   onOpenLiveMap: (orderId: string) => void;
 }
 
@@ -136,17 +158,28 @@ function KdsOrderCard({
   isOverdue,
   isCashOpen,
   requireCourierOnDispatch,
+  enableWaiterReadyAlert,
   showFullDate = false,
   onUpdateOrder,
   onOpenDetail,
   onOpenSettle,
   onOpenAddItems,
+  onOpenEditOrder,
   onOpenLiveMap,
 }: KdsOrderCardProps) {
   const nextStatus = getNextPrimaryStatus(order.status, order.delivery_type);
   const isPayLater = order.payment_status === "PAY_LATER";
   const isReady = order.status === "READY";
   const canAppendItems = isOrderOpenForItemAppend(order);
+  const canEditOrder =
+    order.status === "PENDING" ||
+    order.status === "PREPARING" ||
+    order.status === "READY";
+  const hideLocalReadyButton =
+    !enableWaiterReadyAlert &&
+    isPayLater &&
+    order.delivery_type !== "DELIVERY" &&
+    order.status === "PREPARING";
   const needsCourierToDispatch =
     requireCourierOnDispatch &&
     order.delivery_type === "DELIVERY" &&
@@ -246,8 +279,23 @@ function KdsOrderCard({
 
         <ul className="space-y-1 rounded-md bg-gray-50 p-2 text-xs text-gray-700">
           {order.items.slice(0, 4).map((item) => (
-            <li key={item.id} className="truncate">
-              <strong>{item.quantity}x</strong> {item.product_name}
+            <li key={item.id} className="space-y-0.5">
+              <div className="truncate">
+                <strong>{item.quantity}x</strong> {item.product_name}
+              </div>
+              {item.addons_json.length > 0 ? (
+                <p className="truncate pl-2 text-[11px] text-gray-500">
+                  +{" "}
+                  {item.addons_json
+                    .map((a) => formatSelectedAddonLabel(a))
+                    .join(", ")}
+                </p>
+              ) : null}
+              {item.notes ? (
+                <p className="truncate pl-2 italic text-[11px] text-amber-800">
+                  Obs: {item.notes}
+                </p>
+              ) : null}
             </li>
           ))}
           {order.items.length > 4 ? (
@@ -344,7 +392,7 @@ function KdsOrderCard({
           </Button>
         ) : null}
 
-        {nextStatus ? (
+        {nextStatus && !hideLocalReadyButton ? (
           <Button
             type="button"
             size="sm"
@@ -356,6 +404,7 @@ function KdsOrderCard({
             }
             onClick={() => onUpdateOrder(order, { status: nextStatus })}
             className={`min-h-[36px] flex-1 text-xs text-white ${
+              enableWaiterReadyAlert &&
               nextStatus === "CONCLUDED" &&
               order.delivery_type !== "DELIVERY" &&
               order.status === "PREPARING"
@@ -368,11 +417,27 @@ function KdsOrderCard({
               ? "Preparar"
               : nextStatus === "DISPATCHED"
               ? "Despachar"
-              : nextStatus === "CONCLUDED" &&
+              : enableWaiterReadyAlert &&
+                nextStatus === "CONCLUDED" &&
                 order.delivery_type !== "DELIVERY" &&
                 order.status === "PREPARING"
               ? "Pronto"
               : "Concluir"}
+          </Button>
+        ) : null}
+
+        {canEditOrder ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={isUpdating}
+            onClick={() => onOpenEditOrder(order)}
+            title="Editar observações ou opcionais"
+            className="min-h-[36px] border-black/15 px-2.5 text-xs font-semibold text-gray-800"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Editar
           </Button>
         ) : null}
 
@@ -435,9 +500,13 @@ function KdsOrderCard({
 
 interface KdsBoardProps {
   requireCourierOnDispatch?: boolean;
+  enableWaiterReadyAlert?: boolean;
 }
 
-export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
+export function KdsBoard({
+  requireCourierOnDispatch = true,
+  enableWaiterReadyAlert = false,
+}: KdsBoardProps) {
   const [orders, setOrders] = React.useState<OrderWithItems[]>([]);
   const [payLaterOrders, setPayLaterOrders] = React.useState<OrderWithItems[]>(
     []
@@ -456,6 +525,10 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
     React.useState<RealtimeConnectionState>("CONNECTING");
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [printToast, setPrintToast] = React.useState<string | null>(null);
+  const [divergenceNotice, setDivergenceNotice] = React.useState<string | null>(
+    null
+  );
   const [updatingOrderId, setUpdatingOrderId] = React.useState<string | null>(
     null
   );
@@ -469,10 +542,17 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
   );
   const [addItemsTarget, setAddItemsTarget] =
     React.useState<OrderWithItems | null>(null);
+  const [editOrderTarget, setEditOrderTarget] =
+    React.useState<OrderWithItems | null>(null);
   const [liveMapOrderId, setLiveMapOrderId] = React.useState<string | null>(
     null
   );
-  const [autoPrintEnabled, setAutoPrintEnabled] = React.useState(true);
+  const [autoPrintSettings, setAutoPrintSettings] =
+    React.useState<KitchenAutoPrintSettings>(() => ({
+      ...DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS,
+    }));
+  const [autoPrintMenuOpen, setAutoPrintMenuOpen] = React.useState(false);
+  const autoPrintBoxRef = React.useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const [openCashRegister, setOpenCashRegister] = React.useState<{
     id: string;
@@ -483,20 +563,37 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
 
   React.useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(AUTO_PRINT_STORAGE_KEY);
-      if (saved === "false") {
-        setAutoPrintEnabled(false);
-      }
+      const saved = window.localStorage.getItem(KITCHEN_AUTO_PRINT_SETTINGS_KEY);
+      setAutoPrintSettings(parseKitchenAutoPrintSettings(saved));
     } catch {
       // Ignore storage errors
     }
   }, []);
 
-  const toggleAutoPrint = () => {
-    setAutoPrintEnabled((prev) => {
-      const next = !prev;
+  React.useEffect(() => {
+    if (!autoPrintMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        autoPrintBoxRef.current &&
+        !autoPrintBoxRef.current.contains(event.target as Node)
+      ) {
+        setAutoPrintMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [autoPrintMenuOpen]);
+
+  const updateAutoPrintSettings = (
+    updater: (prev: KitchenAutoPrintSettings) => KitchenAutoPrintSettings
+  ) => {
+    setAutoPrintSettings((prev) => {
+      const next = updater(prev);
       try {
-        window.localStorage.setItem(AUTO_PRINT_STORAGE_KEY, String(next));
+        window.localStorage.setItem(
+          KITCHEN_AUTO_PRINT_SETTINGS_KEY,
+          JSON.stringify(next)
+        );
       } catch {
         // Ignore storage errors
       }
@@ -505,18 +602,88 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
   };
 
   const seenOrderIdsRef = React.useRef<Set<string> | null>(null);
-  const locallyPrintedOrderIdsRef = React.useRef<Set<string>>(new Set());
+  const kitchenSnapshotRef = React.useRef<KitchenPrintSnapshot | null>(null);
+  const printedEventsRef = React.useRef<Record<string, number>>({});
   const soundEnabledRef = React.useRef(soundEnabled);
-  const autoPrintEnabledRef = React.useRef(autoPrintEnabled);
+  const autoPrintSettingsRef = React.useRef(autoPrintSettings);
   const ordersRef = React.useRef<OrderWithItems[]>(orders);
   const isCashOpenRef = React.useRef(Boolean(openCashRegister));
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  const showPrintToast = React.useCallback((message: string) => {
+    setPrintToast(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setPrintToast(null);
+    }, 4000);
+  }, []);
+
+  const persistPrintedEvents = React.useCallback(
+    (nextMap: Record<string, number>) => {
+      const pruned = prunePrintedEventsMap(nextMap, Date.now());
+      printedEventsRef.current = pruned;
+      try {
+        window.localStorage.setItem(
+          KITCHEN_PRINTED_EVENTS_KEY,
+          JSON.stringify(pruned)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    []
+  );
+
+  React.useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(KITCHEN_PRINTED_EVENTS_KEY);
+      printedEventsRef.current = parsePrintedEventsMap(raw, Date.now());
+    } catch {
+      printedEventsRef.current = {};
+    }
+  }, []);
+
+  const printQueueRef = React.useRef<SequentialPrintQueue<KitchenPrintJob> | null>(
+    null
+  );
+  if (!printQueueRef.current) {
+    printQueueRef.current = new SequentialPrintQueue<KitchenPrintJob>(
+      async (job) => {
+        await printUrlViaHiddenIframe(job.url);
+      },
+      {
+        onJobStart: (job) => {
+          showPrintToast(job.toastMessage);
+        },
+      }
+    );
+  }
+
+  const enqueuePrintJobs = React.useCallback(
+    (jobs: KitchenPrintJob[], options?: { playChime?: boolean }) => {
+      if (jobs.length === 0) return;
+      const updatedMap = { ...printedEventsRef.current };
+      const now = Date.now();
+      for (const job of jobs) {
+        updatedMap[job.eventKey] = now;
+      }
+      persistPrintedEvents(updatedMap);
+      if (options?.playChime && soundEnabledRef.current) {
+        playOrderChime();
+      }
+      printQueueRef.current?.enqueue(jobs);
+    },
+    [persistPrintedEvents]
+  );
 
   React.useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
   React.useEffect(() => {
-    autoPrintEnabledRef.current = autoPrintEnabled;
-  }, [autoPrintEnabled]);
+    autoPrintSettingsRef.current = autoPrintSettings;
+  }, [autoPrintSettings]);
   React.useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
@@ -568,31 +735,28 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
           return;
         }
         const nextOrders = body.orders ?? [];
-        const {
-          nextSeenIds,
-          newlyArrivedPending,
-          newlyArrivedPreparing,
-        } = detectNewOrders(seenOrderIdsRef.current, nextOrders);
+        const { nextSeenIds, newlyArrivedPending } = detectNewOrders(
+          seenOrderIdsRef.current,
+          nextOrders
+        );
         seenOrderIdsRef.current = nextSeenIds;
 
         if (newlyArrivedPending.length > 0 && soundEnabledRef.current) {
           playOrderChime();
         }
 
-        if (
-          autoPrintEnabledRef.current &&
-          newlyArrivedPreparing.length > 0
-        ) {
-          for (const prepOrder of newlyArrivedPreparing) {
-            if (!locallyPrintedOrderIdsRef.current.has(prepOrder.id)) {
-              locallyPrintedOrderIdsRef.current.add(prepOrder.id);
-              window.open(
-                buildReceiptUrl(prepOrder.id, "kitchen", true),
-                "_blank",
-                "width=420,height=680"
-              );
-            }
-          }
+        const printDetection = detectKitchenAutoPrintJobs(
+          kitchenSnapshotRef.current,
+          nextOrders,
+          autoPrintSettingsRef.current,
+          printedEventsRef.current,
+          Date.now()
+        );
+        kitchenSnapshotRef.current = printDetection.nextSnapshot;
+        printedEventsRef.current = printDetection.prunedPrintedEvents;
+
+        if (printDetection.jobs.length > 0) {
+          enqueuePrintJobs(printDetection.jobs, { playChime: true });
         }
 
         setOrders(nextOrders);
@@ -608,7 +772,7 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
         setLoading(false);
       }
     },
-    [dateScope]
+    [dateScope, enqueuePrintJobs]
   );
 
   const fetchOrdersRef = React.useRef(fetchOrders);
@@ -701,7 +865,7 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
           )
           .on(
             "postgres_changes",
-            { event: "INSERT", schema: "public", table: "order_items" },
+            { event: "*", schema: "public", table: "order_items" },
             scheduleSilentRefresh
           )
           .on(
@@ -751,22 +915,17 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
   }, []);
 
   const updateOrder = async (
-    order: Pick<OrderWithItems, "id" | "delivery_type">,
+    order: Pick<OrderWithItems, "id" | "display_number" | "delivery_type">,
     payload: { status?: OrderStatus; courier_id?: string | null }
   ) => {
     if (updatingOrderRef.current === order.id) return;
     updatingOrderRef.current = order.id;
 
-    const autoReceiptType =
-      autoPrintEnabled && payload.status
-        ? getAutoPrintReceiptTypeForTransition(
-            payload.status,
-            order.delivery_type
-          )
-        : null;
-
-    const printPopup = autoReceiptType
-      ? window.open("", "_blank", "width=420,height=680")
+    const autoReceiptType = payload.status
+      ? getAutoPrintReceiptTypeForTransition(
+          payload.status,
+          order.delivery_type
+        )
       : null;
 
     setUpdatingOrderId(order.id);
@@ -782,23 +941,37 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
         ifoodSync?: { synced: boolean; skipped: boolean; error?: string } | null;
       };
       if (!res.ok) {
-        printPopup?.close();
         setError(data.error ?? "Não foi possível atualizar o pedido.");
         return;
       }
       if (data.ifoodSync?.error) {
         setError(`Pedido atualizado no KDS. Aviso iFood: ${data.ifoodSync.error}`);
       }
-      if (printPopup && autoReceiptType) {
-        printPopup.location.href = buildReceiptUrl(
-          order.id,
-          autoReceiptType,
-          true
-        );
+      if (autoReceiptType === "kitchen") {
+        enqueuePrintJobs([
+          {
+            eventKey: buildOrderPrintEventKey(order.id),
+            kind: "NEW_ORDER",
+            orderId: order.id,
+            displayNumber: order.display_number,
+            url: buildReceiptUrl(order.id, "kitchen", false),
+            toastMessage: `Imprimindo cozinha — Pedido #${order.display_number}`,
+          },
+        ]);
+      } else if (autoReceiptType === "delivery") {
+        enqueuePrintJobs([
+          {
+            eventKey: `delivery:${order.id}`,
+            kind: "NEW_ORDER",
+            orderId: order.id,
+            displayNumber: order.display_number,
+            url: buildReceiptUrl(order.id, "delivery", false),
+            toastMessage: `Imprimindo entrega — Pedido #${order.display_number}`,
+          },
+        ]);
       }
       await fetchOrders({ silent: true });
     } catch {
-      printPopup?.close();
       setError("Erro ao atualizar pedido.");
     } finally {
       updatingOrderRef.current = null;
@@ -962,24 +1135,95 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
             Novo Pedido (F2)
           </Button>
 
-          {/* 3 Icon-Only Secondary Controls */}
-          <button
-            type="button"
-            onClick={toggleAutoPrint}
-            title={
-              autoPrintEnabled
-                ? "Auto-impressão ativada (clique para desativar)"
-                : "Auto-impressão desativada (clique para ativar)"
-            }
-            aria-label="Alternar auto-impressão"
-            className={`flex h-9 w-9 items-center justify-center rounded-md border transition cursor-pointer ${
-              autoPrintEnabled
-                ? "border-amber-400 bg-amber-50 text-amber-800"
-                : "border-black/12 bg-white text-gray-500 hover:bg-gray-50"
-            }`}
-          >
-            <Printer className="h-4 w-4" />
-          </button>
+          {/* Kitchen Auto-Print Station Control + Sound + Refresh */}
+          <div ref={autoPrintBoxRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setAutoPrintMenuOpen((prev) => !prev)}
+              data-testid="kitchen-autoprint-trigger"
+              title="Configurar Impressão Automática da Cozinha (PC da impressora)"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition cursor-pointer ${
+                autoPrintSettings.enabled
+                  ? "border-emerald-400 bg-emerald-50 text-emerald-800"
+                  : "border-black/12 bg-white text-gray-600 hover:bg-gray-50"
+              }`}
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Impressão auto. cozinha</span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                  autoPrintSettings.enabled
+                    ? "bg-emerald-600 text-white"
+                    : "bg-gray-200 text-gray-600"
+                }`}
+              >
+                {autoPrintSettings.enabled ? "ON" : "OFF"}
+              </span>
+              <ChevronDown className="h-3 w-3 opacity-60" />
+            </button>
+
+            {autoPrintMenuOpen ? (
+              <div className="absolute right-0 top-11 z-40 w-80 rounded-xl border border-black/15 bg-white p-3.5 shadow-xl space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+                  <div>
+                    <p className="font-bold text-gray-900">
+                      Impressão Automática (80mm)
+                    </p>
+                    <p className="text-[11px] text-gray-500">
+                      Ative apenas no PC ligado à impressora térmica.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="Ativar impressão automática da cozinha"
+                    checked={autoPrintSettings.enabled}
+                    onChange={(e) =>
+                      updateAutoPrintSettings((p) => ({
+                        ...p,
+                        enabled: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 cursor-pointer"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  {(
+                    [
+                      [
+                        "printNewWaiterOrders",
+                        "Pedidos novos do Garçom / Balcão",
+                      ],
+                      ["printAdditions", "Acréscimos em pedidos abertos"],
+                      ["printEdits", "Alterações em pedidos Em Preparo"],
+                      [
+                        "printMarketplaceAutoAccepted",
+                        "Pedidos auto-aceitos (iFood / 99Food)",
+                      ],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label
+                      key={key}
+                      className="flex items-center justify-between gap-2 text-gray-700 cursor-pointer"
+                    >
+                      <span>{label}</span>
+                      <input
+                        type="checkbox"
+                        checked={autoPrintSettings[key]}
+                        onChange={(e) =>
+                          updateAutoPrintSettings((p) => ({
+                            ...p,
+                            [key]: e.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 shrink-0"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           <button
             type="button"
@@ -1130,6 +1374,35 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
         </div>
       ) : null}
 
+      {printToast ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900 shadow-xs"
+        >
+          <Printer className="h-4 w-4 shrink-0 text-emerald-700" />
+          <span>{printToast}</span>
+        </div>
+      ) : null}
+
+      {divergenceNotice ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-950"
+        >
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            {divergenceNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setDivergenceNotice(null)}
+            className="text-[11px] font-bold underline cursor-pointer"
+          >
+            Dispensar
+          </button>
+        </div>
+      ) : null}
+
       {activeGpsCouriers.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2 text-xs">
           <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
@@ -1195,10 +1468,12 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
                           !cashRegisterLoaded || Boolean(openCashRegister)
                         }
                         requireCourierOnDispatch={requireCourierOnDispatch}
+                        enableWaiterReadyAlert={enableWaiterReadyAlert}
                         onUpdateOrder={updateOrder}
                         onOpenDetail={setDetailOrder}
                         onOpenSettle={setSettleTarget}
                         onOpenAddItems={setAddItemsTarget}
+                        onOpenEditOrder={setEditOrderTarget}
                         onOpenLiveMap={setLiveMapOrderId}
                       />
                     ))
@@ -1225,10 +1500,12 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
                 isOverdue={false}
                 isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
                 requireCourierOnDispatch={requireCourierOnDispatch}
+                enableWaiterReadyAlert={enableWaiterReadyAlert}
                 onUpdateOrder={updateOrder}
                 onOpenDetail={setDetailOrder}
                 onOpenSettle={setSettleTarget}
                 onOpenAddItems={setAddItemsTarget}
+                onOpenEditOrder={setEditOrderTarget}
                 onOpenLiveMap={setLiveMapOrderId}
               />
             ))}
@@ -1277,11 +1554,13 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
                   isOverdue={false}
                   isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
                   requireCourierOnDispatch={requireCourierOnDispatch}
+                  enableWaiterReadyAlert={enableWaiterReadyAlert}
                   showFullDate
                   onUpdateOrder={updateOrder}
                   onOpenDetail={setDetailOrder}
                   onOpenSettle={setSettleTarget}
                   onOpenAddItems={setAddItemsTarget}
+                  onOpenEditOrder={setEditOrderTarget}
                   onOpenLiveMap={setLiveMapOrderId}
                 />
               ))}
@@ -1304,11 +1583,13 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
               isOverdue={false}
               isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
               requireCourierOnDispatch={requireCourierOnDispatch}
+              enableWaiterReadyAlert={enableWaiterReadyAlert}
               showFullDate={dateScope === "all"}
               onUpdateOrder={updateOrder}
               onOpenDetail={setDetailOrder}
               onOpenSettle={setSettleTarget}
               onOpenAddItems={setAddItemsTarget}
+              onOpenEditOrder={setEditOrderTarget}
               onOpenLiveMap={setLiveMapOrderId}
             />
           ))}
@@ -1422,7 +1703,8 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
                     <ul className="mt-1 text-gray-600 space-y-0.5">
                       {item.addons_json.map((addon, idx) => (
                         <li key={idx}>
-                          + {addon.group_name}: {addon.item_name}
+                          + {addon.group_name}:{" "}
+                          {formatSelectedAddonLabel(addon)}
                         </li>
                       ))}
                     </ul>
@@ -1464,6 +1746,24 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
             </div>
 
             <div className="flex flex-col gap-2">
+              {detailOrder.status === "PENDING" ||
+              detailOrder.status === "PREPARING" ||
+              detailOrder.status === "READY" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const target = detailOrder;
+                    setDetailOrder(null);
+                    setEditOrderTarget(target);
+                  }}
+                  className="min-h-[44px] w-full border-black/20 text-sm font-semibold text-gray-800 hover:bg-gray-50"
+                >
+                  <Pencil className="h-4 w-4" />
+                  Editar Observações / Opcionais
+                </Button>
+              ) : null}
+
               {isOrderOpenForItemAppend(detailOrder) ? (
                 <Button
                   type="button"
@@ -1528,8 +1828,19 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
         onOpenChange={setPosOpen}
         isCashRegisterOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
         onOrderCreated={() => fetchOrders({ silent: true })}
-        onOrderPrinted={(orderId) => {
-          locallyPrintedOrderIdsRef.current.add(orderId);
+        onPrintKitchenOrder={(orderId, displayNumber) => {
+          enqueuePrintJobs([
+            {
+              eventKey: buildOrderPrintEventKey(orderId),
+              kind: "NEW_ORDER",
+              orderId,
+              displayNumber: displayNumber ?? 0,
+              url: buildReceiptUrl(orderId, "kitchen", false),
+              toastMessage: displayNumber
+                ? `Imprimindo cozinha — Pedido #${displayNumber}`
+                : "Imprimindo cozinha...",
+            },
+          ]);
         }}
       />
 
@@ -1541,7 +1852,89 @@ export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
           if (!open) setAddItemsTarget(null);
         }}
         isCashRegisterOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
+        onAdditionSubmitted={(payload) => {
+          const key = buildAdditionPrintEventKey(
+            payload.orderId,
+            payload.addedItemIds
+          );
+          if (payload.forcePrint) {
+            enqueuePrintJobs([
+              {
+                eventKey: key,
+                kind: "ADDITION",
+                orderId: payload.orderId,
+                displayNumber: payload.displayNumber,
+                url: buildReceiptUrl(
+                  payload.orderId,
+                  "kitchen",
+                  false,
+                  payload.addedItemIds,
+                  "addition"
+                ),
+                toastMessage: `Imprimindo ACRÉSCIMO — #${payload.displayNumber}`,
+              },
+            ]);
+          } else {
+            // Operator explicitly chose "Enviar sem imprimir": mark as seen so Realtime does not double-print
+            persistPrintedEvents({
+              ...printedEventsRef.current,
+              [key]: Date.now(),
+            });
+          }
+        }}
         onItemsAdded={() => fetchOrders({ silent: true })}
+      />
+
+      {/* Edit Order Item Modal */}
+      <EditOrderItemModal
+        order={editOrderTarget}
+        open={Boolean(editOrderTarget)}
+        onOpenChange={(open) => {
+          if (!open) setEditOrderTarget(null);
+        }}
+        onSaved={async (payload) => {
+          if (payload.paymentDivergenceAlert && payload.divergenceMessage) {
+            setDivergenceNotice(
+              `Pedido #${payload.displayNumber}: ${payload.divergenceMessage}`
+            );
+          }
+
+          // Update snapshot entry synchronously so subsequent fetchOrders doesn't re-print or double-print
+          const snapEntry = kitchenSnapshotRef.current?.orders.get(
+            payload.orderId
+          );
+          if (snapEntry) {
+            if (payload.updatedItem) {
+              snapEntry.itemFingerprints.set(
+                payload.itemId,
+                buildOrderItemFingerprint(payload.updatedItem)
+              );
+            }
+            if (payload.updatedOrderNotes !== undefined) {
+              snapEntry.paymentNotes = (payload.updatedOrderNotes ?? "").trim();
+            }
+          }
+
+          if (payload.forcePrint && payload.shouldPrintKitchenEdit) {
+            enqueuePrintJobs([
+              {
+                eventKey: `edit-manual:${payload.orderId}:${payload.itemId}:${Date.now()}`,
+                kind: "EDIT",
+                orderId: payload.orderId,
+                displayNumber: payload.displayNumber,
+                url: buildReceiptUrl(
+                  payload.orderId,
+                  "kitchen",
+                  false,
+                  [payload.itemId],
+                  "edit"
+                ),
+                toastMessage: `Imprimindo ALTERAÇÃO — #${payload.displayNumber}`,
+              },
+            ]);
+          }
+          await fetchOrders({ silent: true });
+        }}
       />
 
       {/* Settle Payment Modal */}

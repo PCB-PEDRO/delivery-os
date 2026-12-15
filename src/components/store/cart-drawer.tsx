@@ -28,6 +28,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SideDrawer } from "@/components/ui/modal-sheet";
 import {
+  expandSelectedAddonIds,
+  formatSelectedAddonLabel,
+} from "@/lib/domain/addons";
+import {
   calculateOrderTotals,
   createCheckoutFormSchema,
   validateCoupon,
@@ -297,7 +301,7 @@ export function CartDrawer({
           items: items.map((item) => ({
             productId: item.product_id,
             quantity: item.quantity,
-            selectedAddonItemIds: item.selected_addons.map((a) => a.item_id),
+            selectedAddonItemIds: expandSelectedAddonIds(item.selected_addons),
             notes: item.notes || undefined,
           })),
         }),
@@ -525,14 +529,14 @@ export function CartDrawer({
                       {item.selected_addons.length > 0 ? (
                         <p className="mt-1 text-xs font-light leading-4 text-gray-600">
                           {item.selected_addons
-                            .map(
-                              (addon) =>
-                                `${addon.item_name}${
-                                  addon.price > 0
-                                    ? ` (+${formatBRL(addon.price)})`
-                                    : ""
-                                }`
-                            )
+                            .map((addon) => {
+                              const addonTotal = addon.price * addon.quantity;
+                              return `${formatSelectedAddonLabel(addon)}${
+                                addonTotal > 0
+                                  ? ` (+${formatBRL(addonTotal)})`
+                                  : ""
+                              }`;
+                            })
                             .join(", ")}
                         </p>
                       ) : null}

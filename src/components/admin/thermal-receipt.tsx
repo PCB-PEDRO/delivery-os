@@ -4,8 +4,13 @@ import * as React from "react";
 import { ArrowLeft, Printer } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { formatSelectedAddonLabel } from "@/lib/domain/addons";
 import { formatMaceioDateTime, formatMaceioTime } from "@/lib/domain/order-status";
-import { buildReceiptUrl, type ReceiptType } from "@/lib/domain/receipt";
+import {
+  buildReceiptUrl,
+  type ReceiptMode,
+  type ReceiptType,
+} from "@/lib/domain/receipt";
 import { formatBRL } from "@/lib/utils/currency";
 import { formatPhoneBR } from "@/lib/utils/whatsapp";
 import type { Order, OrderItem, StoreSettings } from "@/types/database";
@@ -16,6 +21,7 @@ interface ThermalReceiptProps {
   settings: StoreSettings;
   autoPrint: boolean;
   receiptType?: ReceiptType;
+  receiptMode?: ReceiptMode;
   isAddition?: boolean;
 }
 
@@ -49,8 +55,11 @@ export function ThermalReceipt({
   settings,
   autoPrint,
   receiptType = "delivery",
+  receiptMode,
   isAddition = false,
 }: ThermalReceiptProps) {
+  const effectiveMode: ReceiptMode =
+    receiptMode ?? (isAddition ? "addition" : "normal");
   React.useEffect(() => {
     if (!autoPrint) return;
 
@@ -128,11 +137,17 @@ export function ThermalReceipt({
       {receiptType === "kitchen" ? (
         <article className="mx-auto w-[80mm] bg-white p-[3mm] font-mono text-[13px] leading-snug text-black shadow-md print:m-0 print:w-[80mm] print:shadow-none">
           <div className="mb-2 bg-black py-1.5 text-center text-[13px] font-bold tracking-wider text-white">
-            {isAddition
+            {effectiveMode === "edit"
+              ? `*** ALTERAÇÃO DE PEDIDO #${order.display_number} ***`
+              : effectiveMode === "addition"
               ? `*** ACRÉSCIMO NO PEDIDO #${order.display_number} ***`
               : "*** COMANDA COZINHA ***"}
-            {!isAddition && order.origin === "IFOOD" ? " (IFOOD)" : ""}
-            {!isAddition && order.origin === "99FOOD" ? " (99FOOD)" : ""}
+            {effectiveMode === "normal" && order.origin === "IFOOD"
+              ? " (IFOOD)"
+              : ""}
+            {effectiveMode === "normal" && order.origin === "99FOOD"
+              ? " (99FOOD)"
+              : ""}
           </div>
 
           <section className="border-b-2 border-dashed border-black pb-2.5 text-center">
@@ -143,9 +158,19 @@ export function ThermalReceipt({
               {formatDeliveryLabel(order)} • {formatOriginLabel(order.origin)}
             </p>
             <p className="mt-0.5 text-[12px]">
-              Hora: {formatMaceioTime(order.created_at)} •{" "}
-              {order.customer_name}
+              Hora:{" "}
+              {formatMaceioTime(
+                effectiveMode === "edit" && order.updated_at
+                  ? order.updated_at
+                  : order.created_at
+              )}{" "}
+              • {order.customer_name}
             </p>
+            {order.payment_notes ? (
+              <p className="mt-1.5 border border-black px-1.5 py-0.5 text-[12px] font-bold uppercase">
+                OBS PEDIDO: {order.payment_notes}
+              </p>
+            ) : null}
           </section>
 
           <section className="py-2.5">
@@ -155,6 +180,11 @@ export function ThermalReceipt({
                   key={item.id}
                   className="border-b border-dashed border-black/40 pb-2 last:border-b-0 last:pb-0"
                 >
+                  {effectiveMode === "edit" ? (
+                    <p className="mb-0.5 text-[11px] font-black uppercase tracking-wide">
+                      [ITEM ALTERADO]
+                    </p>
+                  ) : null}
                   <p className="text-[16px] font-black leading-tight uppercase">
                     {item.quantity}x {item.product_name}
                   </p>
@@ -162,8 +192,7 @@ export function ThermalReceipt({
                     <div className="mt-1 space-y-0.5 pl-2">
                       {item.addons_json.map((addon, idx) => (
                         <p key={idx} className="text-[13px] font-semibold">
-                          + {addon.item_name}
-                          {addon.quantity > 1 ? ` (x${addon.quantity})` : ""}
+                          + {formatSelectedAddonLabel(addon)}
                         </p>
                       ))}
                     </div>
@@ -262,12 +291,16 @@ export function ThermalReceipt({
                     </span>
                     <span>{formatBRL(item.unit_price * item.quantity)}</span>
                   </div>
-                  {item.addons_json.map((addon, idx) => (
-                    <p key={idx} className="pl-2 text-[11px]">
-                      + {addon.item_name}
-                      {addon.price > 0 ? ` (${formatBRL(addon.price)})` : ""}
-                    </p>
-                  ))}
+                  {item.addons_json.map((addon, idx) => {
+                    const addonTotal =
+                      addon.price * Math.max(1, addon.quantity || 1);
+                    return (
+                      <p key={idx} className="pl-2 text-[11px]">
+                        + {formatSelectedAddonLabel(addon)}
+                        {addonTotal > 0 ? ` (${formatBRL(addonTotal)})` : ""}
+                      </p>
+                    );
+                  })}
                   {item.notes ? (
                     <p className="pl-2 text-[11px] font-bold">
                       Obs: {item.notes}

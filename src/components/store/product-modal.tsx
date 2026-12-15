@@ -2,12 +2,14 @@
 
 import * as React from "react";
 import Image from "next/image";
-import { AlertCircle, Check, Minus, Plus, X } from "lucide-react";
+import { AlertCircle, Minus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { Textarea } from "@/components/ui/textarea";
 import {
   calculateItemPrice,
+  getAddonOptionMaxSelectable,
+  updateAddonSelectionQuantity,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -15,6 +17,7 @@ import { useCartStore } from "@/lib/store/cart-store";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
   AddonGroupWithItems,
+  AddonItem,
   ProductWithAddons,
   SelectedAddon,
 } from "@/types/database";
@@ -89,45 +92,27 @@ export function ProductModal({
     quantity,
   });
 
-  const handleToggleOption = (
+  const handleToggleSingleOption = (
     group: AddonGroupWithItems,
-    itemId: string
+    item: AddonItem
   ) => {
-    setSelections((prev) => {
-      const currentGroup = prev[group.id] ?? {};
+    setSelections((prev) =>
+      updateAddonSelectionQuantity(prev, group, item, 1, {
+        enforceStockCap: true,
+      })
+    );
+  };
 
-      if (group.max_select === 1) {
-        const alreadySelected = (currentGroup[itemId] ?? 0) > 0;
-        if (alreadySelected && group.min_select === 0) {
-          return { ...prev, [group.id]: {} };
-        }
-        return { ...prev, [group.id]: { [itemId]: 1 } };
-      }
-
-      const isSelected = (currentGroup[itemId] ?? 0) > 0;
-      const currentCount = Object.values(currentGroup).reduce(
-        (sum, q) => sum + (q > 0 ? q : 0),
-        0
-      );
-
-      if (isSelected) {
-        const nextGroup = { ...currentGroup };
-        delete nextGroup[itemId];
-        return { ...prev, [group.id]: nextGroup };
-      }
-
-      if (group.max_select > 0 && currentCount >= group.max_select) {
-        return prev;
-      }
-
-      return {
-        ...prev,
-        [group.id]: {
-          ...currentGroup,
-          [itemId]: 1,
-        },
-      };
-    });
+  const handleStepOptionQuantity = (
+    group: AddonGroupWithItems,
+    item: AddonItem,
+    delta: 1 | -1
+  ) => {
+    setSelections((prev) =>
+      updateAddonSelectionQuantity(prev, group, item, delta, {
+        enforceStockCap: true,
+      })
+    );
   };
 
   const handleAddToCart = () => {
@@ -295,6 +280,7 @@ export function ProductModal({
                             }`}
                           >
                             {selectedCount} / {targetCount}
+                            {group.max_select > 1 ? " selecionados" : ""}
                           </span>
                         ) : null}
 
@@ -319,53 +305,129 @@ export function ProductModal({
                       className="divide-y"
                     >
                       {group.items.map((item) => {
-                        const isChecked =
-                          (selections[group.id]?.[item.id] ?? 0) > 0;
-                        const limitReached =
-                          group.max_select > 1 &&
-                          !isChecked &&
-                          selectedCount >= group.max_select;
+                        const itemQty = selections[group.id]?.[item.id] ?? 0;
+                        const isChecked = itemQty > 0;
+
+                        if (group.max_select === 1) {
+                          const maxAllowedSingle = getAddonOptionMaxSelectable({
+                            group,
+                            item,
+                            currentItemQty: itemQty,
+                            currentGroupTotal: selectedCount,
+                            enforceStockCap: true,
+                          });
+                          const disabledSingle = !isChecked && maxAllowedSingle < 1;
+
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              disabled={disabledSingle}
+                              onClick={() => handleToggleSingleOption(group, item)}
+                              aria-pressed={isChecked}
+                              className="flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-black/[0.03] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-normal leading-5">
+                                  {item.name}
+                                </p>
+                                {item.price > 0 ? (
+                                  <p className="mt-0.5 text-xs font-medium leading-4 opacity-80">
+                                    + {formatBRL(item.price)}
+                                  </p>
+                                ) : null}
+                              </div>
+
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
+                                  isChecked
+                                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                                    : "border-gray-400 bg-transparent"
+                                }`}
+                              >
+                                {isChecked ? (
+                                  <span className="h-2 w-2 rounded-full bg-current" />
+                                ) : null}
+                              </span>
+                            </button>
+                          );
+                        }
+
+                        const maxAllowed = getAddonOptionMaxSelectable({
+                          group,
+                          item,
+                          currentItemQty: itemQty,
+                          currentGroupTotal: selectedCount,
+                          enforceStockCap: true,
+                        });
+                        const canIncrement = itemQty < maxAllowed;
+                        const stockCapped =
+                          item.has_stock_tracking &&
+                          item.available_units !== null &&
+                          item.available_units !== undefined &&
+                          itemQty >= item.available_units;
 
                         return (
-                          <button
+                          <div
                             key={item.id}
-                            type="button"
-                            disabled={limitReached}
-                            onClick={() => handleToggleOption(group, item.id)}
-                            aria-pressed={isChecked}
-                            className="flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-black/[0.03] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-3"
                           >
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-normal leading-5">
                                 {item.name}
                               </p>
-                              {item.price > 0 ? (
-                                <p className="mt-0.5 text-xs font-medium leading-4 opacity-80">
-                                  + {formatBRL(item.price)}
-                                </p>
-                              ) : null}
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs">
+                                {item.price > 0 ? (
+                                  <span className="font-medium opacity-80">
+                                    + {formatBRL(item.price)}
+                                  </span>
+                                ) : (
+                                  <span className="opacity-65">Incluso</span>
+                                )}
+                                {stockCapped ? (
+                                  <span className="text-[11px] font-medium text-amber-700">
+                                    Máx. disponível: {item.available_units}
+                                  </span>
+                                ) : null}
+                              </div>
                             </div>
 
-                            <span
-                              className={`flex h-5 w-5 shrink-0 items-center justify-center border-2 transition ${
-                                group.max_select === 1
-                                  ? "rounded-full"
-                                  : "rounded"
-                              } ${
-                                isChecked
-                                  ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
-                                  : "border-gray-400 bg-transparent"
-                              }`}
+                            <div
+                              style={{
+                                backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+                              }}
+                              className="flex shrink-0 items-center gap-2 rounded-md px-1.5 py-1"
                             >
-                              {isChecked ? (
-                                group.max_select === 1 ? (
-                                  <span className="h-2 w-2 rounded-full bg-current" />
-                                ) : (
-                                  <Check className="h-3.5 w-3.5" />
-                                )
-                              ) : null}
-                            </span>
-                          </button>
+                              <button
+                                type="button"
+                                disabled={itemQty <= 0}
+                                onClick={() =>
+                                  handleStepOptionQuantity(group, item, -1)
+                                }
+                                aria-label={`Diminuir ${item.name}`}
+                                className="flex h-8 w-8 items-center justify-center rounded transition hover:bg-black/10 disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span
+                                data-testid={`addon-qty-${item.id}`}
+                                className="w-5 text-center text-sm font-semibold tabular-nums"
+                              >
+                                {itemQty}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!canIncrement}
+                                onClick={() =>
+                                  handleStepOptionQuantity(group, item, 1)
+                                }
+                                aria-label={`Aumentar ${item.name}`}
+                                className="flex h-8 w-8 items-center justify-center rounded transition hover:bg-black/10 disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         );
                       })}
                     </div>

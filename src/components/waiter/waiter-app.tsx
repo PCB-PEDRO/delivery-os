@@ -3,12 +3,12 @@
 import * as React from "react";
 import {
   BellRing,
-  Check,
   ChefHat,
   Clock3,
   LayoutDashboard,
   Lock,
   Minus,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -21,12 +21,16 @@ import {
 import Link from "next/link";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
 import { AddOrderItemsModal } from "@/components/admin/add-order-items-modal";
+import { AdminAddonGroupsPicker } from "@/components/admin/admin-addon-groups-picker";
+import { EditOrderItemModal } from "@/components/admin/edit-order-item-modal";
 import { playOrderReadyChime } from "@/components/admin/order-sound";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   calculateItemPrice,
+  expandSelectedAddonIds,
+  formatSelectedAddonLabel,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -62,6 +66,7 @@ interface WaiterAppProps {
   storeName: string;
   storeLogoUrl?: string;
   operatorName: string;
+  enableWaiterReadyAlert?: boolean;
 }
 
 type WaiterTab = "new_order" | "orders";
@@ -86,6 +91,7 @@ export function WaiterApp({
   storeName,
   storeLogoUrl,
   operatorName,
+  enableWaiterReadyAlert = false,
 }: WaiterAppProps) {
   const [activeTab, setActiveTab] = React.useState<WaiterTab>("new_order");
   const [orders, setOrders] = React.useState<OrderWithItems[]>([]);
@@ -131,16 +137,26 @@ export function WaiterApp({
   const [addonQty, setAddonQty] = React.useState(1);
   const [addonNotes, setAddonNotes] = React.useState("");
 
-  // Append items modal state
+  // Append items & edit modals state
   const [appendTarget, setAppendTarget] = React.useState<OrderWithItems | null>(
+    null
+  );
+  const [editTarget, setEditTarget] = React.useState<OrderWithItems | null>(
     null
   );
 
   const readyTrackerRef = React.useRef<WaiterReadyTrackerState | null>(null);
   const soundEnabledRef = React.useRef(soundEnabled);
+  const enableWaiterReadyAlertRef = React.useRef(enableWaiterReadyAlert);
   React.useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
+  React.useEffect(() => {
+    enableWaiterReadyAlertRef.current = enableWaiterReadyAlert;
+    if (!enableWaiterReadyAlert) {
+      setActiveReadyAlerts([]);
+    }
+  }, [enableWaiterReadyAlert]);
 
   // Auto-expire ready banners after 5 minutes
   React.useEffect(() => {
@@ -207,39 +223,41 @@ export function WaiterApp({
       };
 
       const nextOrders = body.orders ?? [];
-      const nowMs = Date.now();
-      const { nextStatusById, nextAlertedKeys, newlyAlertedOrders } =
-        detectWaiterReadyAlerts(readyTrackerRef.current, nextOrders, nowMs);
+      if (enableWaiterReadyAlertRef.current) {
+        const nowMs = Date.now();
+        const { nextStatusById, nextAlertedKeys, newlyAlertedOrders } =
+          detectWaiterReadyAlerts(readyTrackerRef.current, nextOrders, nowMs);
 
-      readyTrackerRef.current = {
-        statusById: nextStatusById,
-        alertedKeys: nextAlertedKeys,
-      };
+        readyTrackerRef.current = {
+          statusById: nextStatusById,
+          alertedKeys: nextAlertedKeys,
+        };
 
-      if (newlyAlertedOrders.length > 0) {
-        if (soundEnabledRef.current) {
-          playOrderReadyChime();
-          if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-            try {
-              navigator.vibrate([200, 100, 200]);
-            } catch {
-              // Ignore vibration failures
+        if (newlyAlertedOrders.length > 0) {
+          if (soundEnabledRef.current) {
+            playOrderReadyChime();
+            if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+              try {
+                navigator.vibrate([200, 100, 200]);
+              } catch {
+                // Ignore vibration failures
+              }
             }
           }
-        }
 
-        setActiveReadyAlerts((prev) => {
-          const newOrderIds = new Set(
-            newlyAlertedOrders.map((a) => a.order.id)
-          );
-          const remaining = prev.filter((p) => !newOrderIds.has(p.order.id));
-          const added = newlyAlertedOrders.map((a) => ({
-            alertKey: a.alertKey,
-            order: a.order,
-            alertedAtMs: nowMs,
-          }));
-          return [...added, ...remaining];
-        });
+          setActiveReadyAlerts((prev) => {
+            const newOrderIds = new Set(
+              newlyAlertedOrders.map((a) => a.order.id)
+            );
+            const remaining = prev.filter((p) => !newOrderIds.has(p.order.id));
+            const added = newlyAlertedOrders.map((a) => ({
+              alertKey: a.alertKey,
+              order: a.order,
+              alertedAtMs: nowMs,
+            }));
+            return [...added, ...remaining];
+          });
+        }
       }
 
       setOrders(nextOrders);
@@ -305,7 +323,7 @@ export function WaiterApp({
           )
           .on(
             "postgres_changes",
-            { event: "INSERT", schema: "public", table: "order_items" },
+            { event: "*", schema: "public", table: "order_items" },
             scheduleRefresh
           )
           .subscribe((status) => {
@@ -405,33 +423,6 @@ export function WaiterApp({
     setAddonSelections({});
     setAddonQty(1);
     setAddonNotes("");
-  };
-
-  const toggleAddonOption = (group: AddonGroupWithItems, item: AddonItem) => {
-    setAddonSelections((prev) => {
-      const groupMap = { ...(prev[group.id] ?? {}) };
-      const currentQty = groupMap[item.id] ?? 0;
-
-      if (group.max_select === 1) {
-        if (currentQty > 0 && group.min_select === 0) {
-          return { ...prev, [group.id]: {} };
-        }
-        return { ...prev, [group.id]: { [item.id]: 1 } };
-      }
-
-      if (currentQty > 0) {
-        delete groupMap[item.id];
-        return { ...prev, [group.id]: groupMap };
-      }
-
-      const totalSelected = Object.values(groupMap).reduce((s, q) => s + q, 0);
-      if (group.max_select > 0 && totalSelected >= group.max_select) {
-        return prev;
-      }
-
-      groupMap[item.id] = 1;
-      return { ...prev, [group.id]: groupMap };
-    });
   };
 
   const confirmAddonProduct = () => {
@@ -543,9 +534,7 @@ export function WaiterApp({
           items: cart.map((line) => ({
             productId: line.product.id,
             quantity: line.quantity,
-            selectedAddonItemIds: line.selectedAddons.flatMap((a) =>
-              Array.from({ length: a.quantity }, () => a.item_id)
-            ),
+            selectedAddonItemIds: expandSelectedAddonIds(line.selectedAddons),
             notes: line.notes || undefined,
           })),
         }),
@@ -565,7 +554,7 @@ export function WaiterApp({
       setCustomerName("");
       setPaymentNotes("");
       setSuccessMsg(
-        `Pedido #${body.displayNumber ?? ""} enviado direto para a cozinha!`
+        `Enviado para a cozinha! Pedido #${body.displayNumber ?? ""}`
       );
       await fetchOrders();
       setTimeout(() => setSuccessMsg(null), 4000);
@@ -656,26 +645,28 @@ export function WaiterApp({
               {realtimeBadge.label}
             </span>
 
-            <button
-              type="button"
-              onClick={() => {
-                const next = !soundEnabled;
-                setSoundEnabled(next);
-                if (next) playOrderReadyChime();
-              }}
-              aria-label="Alternar som de pronto"
-              className={`flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer ${
-                soundEnabled
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-white/15 bg-white/5 text-zinc-400"
-              }`}
-            >
-              {soundEnabled ? (
-                <Volume2 className="h-4 w-4" />
-              ) : (
-                <VolumeX className="h-4 w-4" />
-              )}
-            </button>
+            {enableWaiterReadyAlert ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  if (next) playOrderReadyChime();
+                }}
+                aria-label="Alternar som de pronto"
+                className={`flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer ${
+                  soundEnabled
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    : "border-white/15 bg-white/5 text-zinc-400"
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-4 w-4" />
+                ) : (
+                  <VolumeX className="h-4 w-4" />
+                )}
+              </button>
+            ) : null}
 
             <button
               type="button"
@@ -722,7 +713,7 @@ export function WaiterApp({
           >
             <ChefHat className="h-4 w-4" />
             Pedidos ({waiterOrders.length})
-            {activeReadyAlerts.length > 0 ? (
+            {enableWaiterReadyAlert && activeReadyAlerts.length > 0 ? (
               <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {activeReadyAlerts.length} pronto
               </span>
@@ -731,8 +722,8 @@ export function WaiterApp({
         </div>
       </header>
 
-      {/* Informational Local Ready Notification Banner (Dismissible with OK, no DB mutation) */}
-      {activeReadyAlerts.length > 0 ? (
+      {/* Informational Local Ready Notification Banner (only when kitchen uses KDS ready alert) */}
+      {enableWaiterReadyAlert && activeReadyAlerts.length > 0 ? (
         <div
           role="status"
           className="border-b border-emerald-400 bg-emerald-600 px-3.5 py-3 text-white shadow-sm space-y-2"
@@ -908,7 +899,7 @@ export function WaiterApp({
                           {line.selectedAddons.length > 0 ? (
                             <p className="text-[11px] text-gray-600">
                               {line.selectedAddons
-                                .map((a) => `+ ${a.item_name}`)
+                                .map((a) => `+ ${formatSelectedAddonLabel(a)}`)
                                 .join(", ")}
                             </p>
                           ) : null}
@@ -1103,25 +1094,59 @@ export function WaiterApp({
                           {item.addons_json.length > 0 ? (
                             <span className="text-gray-500">
                               {" "}
-                              ({item.addons_json.map((a) => a.item_name).join(", ")})
+                              (
+                              {item.addons_json
+                                .map((a) => formatSelectedAddonLabel(a))
+                                .join(", ")}
+                              )
+                            </span>
+                          ) : null}
+                          {item.notes ? (
+                            <span className="block italic text-[11px] text-gray-500">
+                              Obs: {item.notes}
                             </span>
                           ) : null}
                         </li>
                       ))}
                     </ul>
 
-                    {isOrderOpenForItemAppend(order) ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={!isCashOpen}
-                        onClick={() => setAppendTarget(order)}
-                        className="min-h-[44px] w-full border-black/15 text-xs font-semibold"
-                      >
-                        <Plus className="h-4 w-4" />
-                        Adicionar Itens
-                      </Button>
-                    ) : null}
+                    {(() => {
+                      const canEditOrder =
+                        order.status === "PENDING" ||
+                        order.status === "PREPARING" ||
+                        order.status === "READY";
+                      const canAppend = isOrderOpenForItemAppend(order);
+                      if (!canEditOrder && !canAppend) return null;
+
+                      return (
+                        <div className="flex gap-2">
+                          {canEditOrder ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={!isCashOpen}
+                              onClick={() => setEditTarget(order)}
+                              className="min-h-[44px] flex-1 border-black/15 text-xs font-semibold"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Editar
+                            </Button>
+                          ) : null}
+                          {canAppend ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={!isCashOpen}
+                              onClick={() => setAppendTarget(order)}
+                              className="min-h-[44px] flex-1 border-black/15 text-xs font-semibold"
+                            >
+                              <Plus className="h-4 w-4" />
+                              Adicionar Itens
+                            </Button>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                   </article>
                 );
               })
@@ -1175,69 +1200,13 @@ export function WaiterApp({
           </div>
 
           <div className="flex-1 space-y-3 overflow-y-auto p-4">
-            {addonProduct.addon_groups.map((group) => {
-              const status = addonValidation?.groupStatus[group.id];
-              return (
-                <div
-                  key={group.id}
-                  className="rounded-xl border border-black/10 p-3 space-y-2"
-                >
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-bold text-gray-900">
-                      {group.name}
-                    </p>
-                    {group.min_select > 0 ? (
-                      <Badge
-                        variant={status?.isSatisfied ? "success" : "danger"}
-                      >
-                        {status?.isSatisfied ? "OK" : "Obrigatório"}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <div className="space-y-1.5">
-                    {group.items.map((item) => {
-                      const checked =
-                        (addonSelections[group.id]?.[item.id] ?? 0) > 0;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => toggleAddonOption(group, item)}
-                          className={`flex min-h-[44px] w-full items-center justify-between rounded-lg border px-3 text-xs cursor-pointer ${
-                            checked
-                              ? "border-zinc-900 bg-zinc-900/5 font-semibold"
-                              : "border-gray-200 bg-white"
-                          }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={`flex h-4 w-4 items-center justify-center rounded border ${
-                                checked
-                                  ? "border-zinc-900 bg-zinc-900 text-white"
-                                  : "border-gray-300"
-                              }`}
-                            >
-                              {checked ? <Check className="h-3 w-3" /> : null}
-                            </span>
-                            <span>{item.name}</span>
-                            {item.in_stock === false ? (
-                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
-                                Esgotado (0)
-                              </span>
-                            ) : null}
-                          </span>
-                          <span>
-                            {item.price > 0
-                              ? `+ ${formatBRL(item.price)}`
-                              : "Grátis"}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+            <AdminAddonGroupsPicker
+              groups={addonProduct.addon_groups}
+              selections={addonSelections}
+              validation={addonValidation}
+              onChange={setAddonSelections}
+              touchSize="md"
+            />
 
             <Input
               value={addonNotes}
@@ -1287,7 +1256,33 @@ export function WaiterApp({
           if (!open) setAppendTarget(null);
         }}
         isCashRegisterOpen={isCashOpen}
+        isWaiterMode
+        onAdditionSubmitted={(payload) => {
+          setSuccessMsg(
+            `Acréscimo enviado para a cozinha! Pedido #${payload.displayNumber}`
+          );
+          setTimeout(() => setSuccessMsg(null), 4000);
+        }}
         onItemsAdded={fetchOrders}
+      />
+
+      {/* Shared Edit Order Item Modal */}
+      <EditOrderItemModal
+        order={editTarget}
+        open={Boolean(editTarget)}
+        onOpenChange={(open) => {
+          if (!open) setEditTarget(null);
+        }}
+        isWaiterMode
+        onSaved={async (payload) => {
+          setSuccessMsg(
+            payload.divergenceMessage
+              ? `Alteração enviada para a cozinha! (${payload.divergenceMessage})`
+              : `Alteração enviada para a cozinha! Pedido #${payload.displayNumber}`
+          );
+          setTimeout(() => setSuccessMsg(null), 5000);
+          await fetchOrders();
+        }}
       />
 
       {!isCashOpen ? (

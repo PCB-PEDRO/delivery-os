@@ -761,3 +761,78 @@ export function validateCartInventoryAvailability(params: {
     message,
   };
 }
+
+export interface EditedOrderItemInventoryDelta {
+  inventory_item_id: string;
+  quantity_delta: number; // positive restores stock, negative deducts extra stock
+}
+
+export function resolveOrderItemEditInventoryDeltas(params: {
+  oldItem: OrderItemForInventory;
+  newItem: OrderItemForInventory;
+  inventoryItems: Pick<
+    InventoryItem,
+    "id" | "unit_type" | "portion_weight_grams" | "active"
+  >[];
+  productRecipes: Pick<
+    ProductInventoryRecipe,
+    "product_id" | "inventory_item_id" | "quantity_consumed"
+  >[];
+  addonRecipes: Pick<
+    AddonInventoryRecipe,
+    "addon_item_id" | "inventory_item_id" | "quantity_consumed"
+  >[];
+  addonItems: Pick<AddonItem, "id" | "linked_product_id">[];
+}): EditedOrderItemInventoryDelta[] {
+  const oldDeductions = resolveOrderInventoryDeductions({
+    items: [params.oldItem],
+    inventoryItems: params.inventoryItems,
+    productRecipes: params.productRecipes,
+    addonRecipes: params.addonRecipes,
+    addonItems: params.addonItems,
+  });
+
+  const newDeductions = resolveOrderInventoryDeductions({
+    items: [params.newItem],
+    inventoryItems: params.inventoryItems,
+    productRecipes: params.productRecipes,
+    addonRecipes: params.addonRecipes,
+    addonItems: params.addonItems,
+  });
+
+  const oldConsumed = new Map<string, number>();
+  for (const d of oldDeductions) {
+    oldConsumed.set(
+      d.inventory_item_id,
+      roundQuantity((oldConsumed.get(d.inventory_item_id) ?? 0) + Math.abs(d.quantity_delta))
+    );
+  }
+
+  const newConsumed = new Map<string, number>();
+  for (const d of newDeductions) {
+    newConsumed.set(
+      d.inventory_item_id,
+      roundQuantity((newConsumed.get(d.inventory_item_id) ?? 0) + Math.abs(d.quantity_delta))
+    );
+  }
+
+  const allInventoryIds = new Set<string>([
+    ...oldConsumed.keys(),
+    ...newConsumed.keys(),
+  ]);
+
+  const deltas: EditedOrderItemInventoryDelta[] = [];
+  for (const inventoryItemId of allInventoryIds) {
+    const prevUsed = oldConsumed.get(inventoryItemId) ?? 0;
+    const nextUsed = newConsumed.get(inventoryItemId) ?? 0;
+    const stockDelta = roundQuantity(prevUsed - nextUsed);
+    if (stockDelta !== 0) {
+      deltas.push({
+        inventory_item_id: inventoryItemId,
+        quantity_delta: stockDelta,
+      });
+    }
+  }
+
+  return deltas;
+}

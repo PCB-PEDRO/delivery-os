@@ -18,6 +18,9 @@ export default async function WaiterPage() {
       storeName={settings.name}
       storeLogoUrl={settings.logo_url}
       operatorName={session.profile.full_name}
+      enableWaiterReadyAlert={
+        settings.features_json.enable_waiter_ready_alert
+      }
     />
   );
 }

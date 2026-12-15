@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, CreditCard } from "lucide-react";
+import { CheckCircle2, CreditCard, Printer } from "lucide-react";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
+import { printUrlViaHiddenIframe } from "@/components/admin/silent-iframe-printer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { formatMaceioDateTime } from "@/lib/domain/order-status";
+import { buildReceiptUrl } from "@/lib/domain/receipt";
 import { formatBRL } from "@/lib/utils/currency";
 import type { PaymentMethod } from "@/types/database";
 
@@ -141,15 +143,31 @@ export function SettlePaymentModal({
             </div>
           ) : null}
 
-          <Button
-            type="button"
-            disabled={submitting}
-            onClick={handleConfirm}
-            className="min-h-[46px] w-full bg-emerald-700 text-sm font-semibold text-white hover:bg-emerald-800"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            {submitting ? "Registrando..." : "Confirmar Recebimento"}
-          </Button>
+          <div className="space-y-2">
+            <Button
+              type="button"
+              disabled={submitting}
+              onClick={handleConfirm}
+              className="min-h-[46px] w-full bg-emerald-700 text-sm font-semibold text-white hover:bg-emerald-800"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {submitting ? "Registrando..." : "Confirmar Recebimento"}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                void printUrlViaHiddenIframe(
+                  buildReceiptUrl(order.id, "delivery", false)
+                )
+              }
+              className="min-h-[40px] w-full border-black/15 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Imprimir Conferência 80mm
+            </Button>
+          </div>
         </div>
       ) : null}
     </BottomSheetModal>

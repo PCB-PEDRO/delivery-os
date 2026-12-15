@@ -207,15 +207,11 @@ describe("2-stage thermal receipt helpers", () => {
     expect(getAutoPrintReceiptTypeForTransition("DISPATCHED", "DELIVERY")).toBe(
       "delivery"
     );
-    // Delivery receipt is already printed at DISPATCHED, so CONCLUDED skips duplicate
+    // Delivery receipt is already printed at DISPATCHED, and CONCLUDED/READY never auto-prints
     expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "DELIVERY")).toBeNull();
-    // Local/pickup orders go PREPARING -> CONCLUDED, so print customer receipt on CONCLUDED
-    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "COUNTER")).toBe(
-      "delivery"
-    );
-    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "TABLE")).toBe(
-      "delivery"
-    );
+    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "COUNTER")).toBeNull();
+    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "TABLE")).toBeNull();
+    expect(getAutoPrintReceiptTypeForTransition("READY", "COUNTER")).toBeNull();
     expect(getAutoPrintReceiptTypeForTransition("CANCELLED", "DELIVERY")).toBeNull();
 
     expect(buildReceiptUrl("abc-123", "kitchen", true)).toBe(
@@ -225,6 +221,11 @@ describe("2-stage thermal receipt helpers", () => {
       buildReceiptUrl("abc-123", "kitchen", true, ["item-1", "item-2"])
     ).toBe(
       "/admin/pedidos/abc-123/cupom?type=kitchen&autoprint=1&itemIds=item-1%2Citem-2"
+    );
+    expect(
+      buildReceiptUrl("abc-123", "kitchen", false, ["item-1"], "edit")
+    ).toBe(
+      "/admin/pedidos/abc-123/cupom?type=kitchen&itemIds=item-1&mode=edit"
     );
     expect(parseReceiptItemIds("item-1, item-2 , ")).toEqual([
       "item-1",

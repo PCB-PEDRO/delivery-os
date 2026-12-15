@@ -1,9 +1,19 @@
 import type { OrderDeliveryType, OrderStatus } from "@/types/database";
 
 export type ReceiptType = "kitchen" | "delivery";
+export type ReceiptMode = "normal" | "addition" | "edit";
 
 export function parseReceiptType(raw?: string | null): ReceiptType {
   return raw === "kitchen" ? "kitchen" : "delivery";
+}
+
+export function parseReceiptMode(
+  raw?: string | null,
+  hasItemIds = false
+): ReceiptMode {
+  if (raw === "edit") return "edit";
+  if (raw === "addition") return "addition";
+  return hasItemIds ? "addition" : "normal";
 }
 
 export function parseReceiptItemIds(raw?: string | null): string[] {
@@ -18,17 +28,21 @@ export function parseReceiptItemIds(raw?: string | null): string[] {
   );
 }
 
+/**
+ * Clean thermal printing triggers:
+ * - PREPARING -> prints Kitchen slip
+ * - DISPATCHED -> prints Delivery slip
+ * - READY / CONCLUDED / CANCELLED / PENDING -> NEVER auto-prints final receipt
+ */
 export function getAutoPrintReceiptTypeForTransition(
   nextStatus: OrderStatus,
-  deliveryType: OrderDeliveryType
+  _deliveryType?: OrderDeliveryType
 ): ReceiptType | null {
+  void _deliveryType;
   if (nextStatus === "PREPARING") {
     return "kitchen";
   }
   if (nextStatus === "DISPATCHED") {
-    return "delivery";
-  }
-  if (nextStatus === "CONCLUDED" && deliveryType !== "DELIVERY") {
     return "delivery";
   }
   return null;
@@ -38,7 +52,8 @@ export function buildReceiptUrl(
   orderId: string,
   type: ReceiptType,
   autoPrint = true,
-  itemIds?: string[]
+  itemIds?: string[],
+  mode?: ReceiptMode
 ): string {
   const params = new URLSearchParams({ type });
   if (autoPrint) {
@@ -46,6 +61,9 @@ export function buildReceiptUrl(
   }
   if (itemIds && itemIds.length > 0) {
     params.set("itemIds", itemIds.join(","));
+  }
+  if (mode === "edit" || mode === "addition") {
+    params.set("mode", mode);
   }
   return `/admin/pedidos/${orderId}/cupom?${params.toString()}`;
 }

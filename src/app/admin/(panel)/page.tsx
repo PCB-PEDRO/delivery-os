@@ -11,6 +11,9 @@ export default async function AdminDashboardPage() {
       requireCourierOnDispatch={
         settings.features_json.require_courier_on_dispatch
       }
+      enableWaiterReadyAlert={
+        settings.features_json.enable_waiter_ready_alert
+      }
     />
   );
 }

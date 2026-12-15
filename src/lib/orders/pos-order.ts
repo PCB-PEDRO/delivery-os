@@ -167,6 +167,7 @@ export interface PersistPosOrderInput {
 export interface OrderPaymentSnapshot {
   id: string;
   status: OrderStatus;
+  delivery_type?: OrderDeliveryType;
   payment_status: OrderPaymentStatus;
   payment_notes: string | null;
 }
@@ -211,6 +212,8 @@ export interface PosOrderRepository {
       paid_at: string;
       payment_notes: string | null;
       cash_register_id?: string;
+      status?: OrderStatus;
+      delivered_at?: string;
     }
   ): Promise<Order>;
   getOrderAppendSnapshot?(orderId: string): Promise<OrderAppendSnapshot | null>;
@@ -466,7 +469,7 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
   ): Promise<OrderPaymentSnapshot | null> {
     const { data, error } = await this.client
       .from("orders")
-      .select("id, status, payment_status, payment_notes")
+      .select("id, status, delivery_type, payment_status, payment_notes")
       .eq("id", orderId)
       .maybeSingle();
 
@@ -476,6 +479,7 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
     return {
       id: String(data.id),
       status: data.status as OrderStatus,
+      delivery_type: (data.delivery_type ?? "COUNTER") as OrderDeliveryType,
       payment_status: (data.payment_status ?? "PENDING") as OrderPaymentStatus,
       payment_notes: data.payment_notes ?? null,
     };
@@ -489,6 +493,8 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       paid_at: string;
       payment_notes: string | null;
       cash_register_id?: string;
+      status?: OrderStatus;
+      delivered_at?: string;
     }
   ): Promise<Order> {
     const updatePayload: Record<string, unknown> = {
@@ -499,6 +505,12 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
     };
     if (payload.cash_register_id) {
       updatePayload.cash_register_id = payload.cash_register_id;
+    }
+    if (payload.status) {
+      updatePayload.status = payload.status;
+    }
+    if (payload.delivered_at) {
+      updatePayload.delivered_at = payload.delivered_at;
     }
 
     let { data, error } = await this.client
@@ -1152,13 +1164,22 @@ export async function settleOrderPaymentServerSide(
 
   const nextNotes =
     parsed.data.paymentNotes?.trim() || snapshot.payment_notes || null;
+  const nowIso = now.toISOString();
+  const shouldConcludeDirectly =
+    snapshot.delivery_type !== "DELIVERY" &&
+    (snapshot.status === "PENDING" ||
+      snapshot.status === "PREPARING" ||
+      snapshot.status === "READY");
 
   const updatedOrder = await repo.markOrderPaid(orderId, {
     payment_method: parsed.data.paymentMethod,
     payment_status: "PAID",
-    paid_at: now.toISOString(),
+    paid_at: nowIso,
     payment_notes: nextNotes,
     cash_register_id: openCashRegisterId,
+    ...(shouldConcludeDirectly
+      ? { status: "CONCLUDED" as const, delivered_at: nowIso }
+      : {}),
   });
 
   return {

@@ -2,17 +2,18 @@
 
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Check, Lock, Minus, Plus, Printer, Search, Trash2, X } from "lucide-react";
+import { Lock, Minus, Plus, Printer, Search, Trash2, X } from "lucide-react";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
-import { Badge } from "@/components/ui/badge";
+import { AdminAddonGroupsPicker } from "@/components/admin/admin-addon-groups-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   calculateItemPrice,
+  expandSelectedAddonIds,
+  formatSelectedAddonLabel,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
-import { buildReceiptUrl } from "@/lib/domain/receipt";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   AddonGroup,
@@ -24,12 +25,21 @@ import type {
   SelectedAddon,
 } from "@/types/database";
 
+export interface OrderAdditionSubmittedPayload {
+  orderId: string;
+  displayNumber: number;
+  addedItemIds: string[];
+  forcePrint: boolean;
+}
+
 interface AddOrderItemsModalProps {
   order: OrderWithItems | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isCashRegisterOpen?: boolean;
+  isWaiterMode?: boolean;
   onItemsAdded: () => Promise<void> | void;
+  onAdditionSubmitted?: (payload: OrderAdditionSubmittedPayload) => void;
 }
 
 interface AppendCartLine {
@@ -47,7 +57,9 @@ export function AddOrderItemsModal({
   open,
   onOpenChange,
   isCashRegisterOpen = true,
+  isWaiterMode = false,
   onItemsAdded,
+  onAdditionSubmitted,
 }: AddOrderItemsModalProps) {
   const [loadingCatalog, setLoadingCatalog] = React.useState(false);
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
@@ -176,33 +188,6 @@ export function AddOrderItemsModal({
     setAddonNotes("");
   };
 
-  const toggleAddonOption = (group: AddonGroupWithItems, item: AddonItem) => {
-    setAddonSelections((prev) => {
-      const groupMap = { ...(prev[group.id] ?? {}) };
-      const currentQty = groupMap[item.id] ?? 0;
-
-      if (group.max_select === 1) {
-        if (currentQty > 0 && group.min_select === 0) {
-          return { ...prev, [group.id]: {} };
-        }
-        return { ...prev, [group.id]: { [item.id]: 1 } };
-      }
-
-      if (currentQty > 0) {
-        delete groupMap[item.id];
-        return { ...prev, [group.id]: groupMap };
-      }
-
-      const totalSelected = Object.values(groupMap).reduce((s, q) => s + q, 0);
-      if (group.max_select > 0 && totalSelected >= group.max_select) {
-        return prev;
-      }
-
-      groupMap[item.id] = 1;
-      return { ...prev, [group.id]: groupMap };
-    });
-  };
-
   const confirmAddonProduct = () => {
     if (!addonModalProduct) return;
     const validation = validateAddonSelections(
@@ -274,8 +259,8 @@ export function AddOrderItemsModal({
     ? validateAddonSelections(addonModalProduct.addon_groups, addonSelections)
     : null;
 
-  const submitAddition = async (printAddition: boolean) => {
-    if (!order) return;
+  const submitAddition = async (forcePrint: boolean) => {
+    if (!order || submitting) return;
     if (!isCashRegisterOpen) {
       setError("Abra o caixa antes de adicionar itens.");
       return;
@@ -284,10 +269,6 @@ export function AddOrderItemsModal({
       setError("Selecione ao menos 1 item para adicionar.");
       return;
     }
-
-    const popup = printAddition
-      ? window.open("", "_blank", "width=420,height=680")
-      : null;
 
     setSubmitting(true);
     setError(null);
@@ -299,9 +280,7 @@ export function AddOrderItemsModal({
           items: cart.map((line) => ({
             productId: line.product.id,
             quantity: line.quantity,
-            selectedAddonItemIds: line.selectedAddons.flatMap((a) =>
-              Array.from({ length: a.quantity }, () => a.item_id)
-            ),
+            selectedAddonItemIds: expandSelectedAddonIds(line.selectedAddons),
             notes: line.notes || undefined,
           })),
         }),
@@ -313,27 +292,24 @@ export function AddOrderItemsModal({
       };
 
       if (!res.ok) {
-        popup?.close();
         setError(body.error ?? "Erro ao adicionar itens ao pedido.");
         return;
       }
 
-      if (popup && body.addedItemIds && body.addedItemIds.length > 0) {
-        popup.location.href = buildReceiptUrl(
-          order.id,
-          "kitchen",
-          true,
-          body.addedItemIds
-        );
-      } else {
-        popup?.close();
+      const addedIds = body.addedItemIds ?? [];
+      if (addedIds.length > 0 && onAdditionSubmitted) {
+        onAdditionSubmitted({
+          orderId: order.id,
+          displayNumber: order.display_number,
+          addedItemIds: addedIds,
+          forcePrint,
+        });
       }
 
       await onItemsAdded();
       setCart([]);
       onOpenChange(false);
     } catch {
-      popup?.close();
       setError("Erro de conexão ao enviar acréscimo.");
     } finally {
       setSubmitting(false);
@@ -457,68 +433,12 @@ export function AddOrderItemsModal({
                   </div>
 
                   <div className="flex-1 space-y-3 overflow-y-auto p-4">
-                    {addonModalProduct.addon_groups.map((group) => {
-                      const status = addonValidation?.groupStatus[group.id];
-                      return (
-                        <div
-                          key={group.id}
-                          className="rounded-lg border border-black/10 p-3"
-                        >
-                          <div className="mb-2 flex items-center justify-between">
-                            <p className="text-xs font-bold text-gray-900">
-                              {group.name}
-                            </p>
-                            {group.min_select > 0 ? (
-                              <Badge
-                                variant={
-                                  status?.isSatisfied ? "success" : "danger"
-                                }
-                              >
-                                {status?.isSatisfied ? "OK" : "Obrigatório"}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <div className="space-y-1.5">
-                            {group.items.map((item) => {
-                              const checked =
-                                (addonSelections[group.id]?.[item.id] ?? 0) > 0;
-                              return (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  onClick={() => toggleAddonOption(group, item)}
-                                  className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-xs cursor-pointer ${
-                                    checked
-                                      ? "border-zinc-900 bg-zinc-900/5 font-semibold"
-                                      : "border-gray-200 bg-white"
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2">
-                                    <span
-                                      className={`flex h-4 w-4 items-center justify-center rounded border ${
-                                        checked
-                                          ? "border-zinc-900 bg-zinc-900 text-white"
-                                          : "border-gray-300"
-                                      }`}
-                                    >
-                                      {checked ? (
-                                        <Check className="h-3 w-3" />
-                                      ) : null}
-                                    </span>
-                                    {item.name}
-                                  </span>
-                                  <span>
-                                    {item.price > 0
-                                      ? `+ ${formatBRL(item.price)}`
-                                      : "Grátis"}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
+                    <AdminAddonGroupsPicker
+                      groups={addonModalProduct.addon_groups}
+                      selections={addonSelections}
+                      validation={addonValidation}
+                      onChange={setAddonSelections}
+                    />
 
                     <Input
                       value={addonNotes}
@@ -587,7 +507,7 @@ export function AddOrderItemsModal({
                             {line.selectedAddons.length > 0 ? (
                               <p className="text-[11px] text-gray-600">
                                 {line.selectedAddons
-                                  .map((a) => `+ ${a.item_name}`)
+                                  .map((a) => `+ ${formatSelectedAddonLabel(a)}`)
                                   .join(", ")}
                               </p>
                             ) : null}
@@ -667,25 +587,37 @@ export function AddOrderItemsModal({
                   <span>{formatBRL((order?.total ?? 0) + addedSubtotal)}</span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  className={
+                    isWaiterMode
+                      ? "grid grid-cols-1 gap-2"
+                      : "grid grid-cols-1 gap-2 sm:grid-cols-2"
+                  }
+                >
                   <Button
                     type="button"
                     disabled={submitting || cart.length === 0 || !isCashRegisterOpen}
-                    onClick={() => submitAddition(false)}
+                    onClick={() => submitAddition(!isWaiterMode)}
                     className="min-h-[42px] bg-zinc-900 text-xs text-white hover:bg-zinc-800"
                   >
-                    {submitting ? "Enviando..." : "Enviar p/ Cozinha"}
+                    {submitting
+                      ? "Enviando..."
+                      : isWaiterMode
+                      ? "Enviar p/ Cozinha"
+                      : "Enviar p/ Cozinha + Imprimir"}
                   </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={submitting || cart.length === 0 || !isCashRegisterOpen}
-                    onClick={() => submitAddition(true)}
-                    className="min-h-[42px] border-zinc-900 text-xs text-zinc-900 hover:bg-zinc-100"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    Enviar + Imprimir Acréscimo
-                  </Button>
+                  {!isWaiterMode ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={submitting || cart.length === 0 || !isCashRegisterOpen}
+                      onClick={() => submitAddition(false)}
+                      className="min-h-[42px] border-zinc-900 text-xs text-zinc-900 hover:bg-zinc-100"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Enviar sem imprimir
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             </div>

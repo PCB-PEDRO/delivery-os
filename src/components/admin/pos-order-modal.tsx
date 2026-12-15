@@ -3,7 +3,6 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
-  Check,
   Clock3,
   CreditCard,
   Lock,
@@ -17,16 +16,17 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { Badge } from "@/components/ui/badge";
+import { AdminAddonGroupsPicker } from "@/components/admin/admin-addon-groups-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   calculateItemPrice,
+  expandSelectedAddonIds,
+  formatSelectedAddonLabel,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
 import { formatPhoneDisplay } from "@/lib/domain/customers";
-import { buildReceiptUrl } from "@/lib/domain/receipt";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   AddonGroup,
@@ -48,6 +48,7 @@ interface PosOrderModalProps {
   isCashRegisterOpen?: boolean;
   onOrderCreated: () => Promise<void> | void;
   onOrderPrinted?: (orderId: string) => void;
+  onPrintKitchenOrder?: (orderId: string, displayNumber?: number) => void;
 }
 
 interface PosCartLine {
@@ -68,6 +69,7 @@ export function PosOrderModal({
   isCashRegisterOpen = true,
   onOrderCreated,
   onOrderPrinted,
+  onPrintKitchenOrder,
 }: PosOrderModalProps) {
   const [loadingCatalog, setLoadingCatalog] = React.useState(false);
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
@@ -353,36 +355,6 @@ export function PosOrderModal({
     setAddonNotes("");
   };
 
-  const toggleAddonOption = (
-    group: AddonGroupWithItems,
-    item: AddonItem
-  ) => {
-    setAddonSelections((prev) => {
-      const groupMap = { ...(prev[group.id] ?? {}) };
-      const currentQty = groupMap[item.id] ?? 0;
-
-      if (group.max_select === 1) {
-        if (currentQty > 0 && group.min_select === 0) {
-          return { ...prev, [group.id]: {} };
-        }
-        return { ...prev, [group.id]: { [item.id]: 1 } };
-      }
-
-      if (currentQty > 0) {
-        delete groupMap[item.id];
-        return { ...prev, [group.id]: groupMap };
-      }
-
-      const totalSelected = Object.values(groupMap).reduce((s, q) => s + q, 0);
-      if (group.max_select > 0 && totalSelected >= group.max_select) {
-        return prev;
-      }
-
-      groupMap[item.id] = 1;
-      return { ...prev, [group.id]: groupMap };
-    });
-  };
-
   const confirmAddonProduct = () => {
     if (!addonModalProduct) return;
     const validation = validateAddonSelections(
@@ -536,9 +508,7 @@ export function PosOrderModal({
           items: cart.map((line) => ({
             productId: line.product.id,
             quantity: line.quantity,
-            selectedAddonItemIds: line.selectedAddons.flatMap((a) =>
-              Array.from({ length: a.quantity }, () => a.item_id)
-            ),
+            selectedAddonItemIds: expandSelectedAddonIds(line.selectedAddons),
             notes: line.notes || undefined,
           })),
         }),
@@ -546,6 +516,7 @@ export function PosOrderModal({
 
       const body = (await response.json().catch(() => ({}))) as {
         orderId?: string;
+        displayNumber?: number;
         error?: string;
       };
 
@@ -556,11 +527,7 @@ export function PosOrderModal({
 
       if (printAfter) {
         onOrderPrinted?.(body.orderId);
-        window.open(
-          buildReceiptUrl(body.orderId, "kitchen", true),
-          "_blank",
-          "width=420,height=680"
-        );
+        onPrintKitchenOrder?.(body.orderId, body.displayNumber);
       }
       await onOrderCreated();
 
@@ -734,84 +701,12 @@ export function PosOrderModal({
                   </div>
 
                   <div className="flex-1 space-y-4 overflow-y-auto p-4">
-                    {addonModalProduct.addon_groups.map((group) => {
-                      const status = addonValidation?.groupStatus[group.id];
-                      return (
-                        <div
-                          key={group.id}
-                          className="rounded-lg border border-black/10 p-3"
-                        >
-                          <div className="mb-2 flex items-center justify-between">
-                            <div>
-                              <p className="text-xs font-bold text-gray-900">
-                                {group.name}
-                              </p>
-                              <p className="text-[11px] text-gray-500">
-                                {group.min_select > 0
-                                  ? `Obrigatório (mín. ${group.min_select}`
-                                  : "Opcional ("}
-                                {group.max_select > 0
-                                  ? `${group.min_select > 0 ? ", " : ""}máx. ${group.max_select})`
-                                  : ")"}
-                              </p>
-                            </div>
-                            {group.min_select > 0 ? (
-                              <Badge
-                                variant={
-                                  status?.isSatisfied ? "success" : "danger"
-                                }
-                              >
-                                {status?.isSatisfied ? "OK" : "Obrigatório"}
-                              </Badge>
-                            ) : null}
-                          </div>
-
-                          <div className="space-y-1.5">
-                            {group.items.map((item) => {
-                              const checked =
-                                (addonSelections[group.id]?.[item.id] ?? 0) > 0;
-                              return (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  onClick={() => toggleAddonOption(group, item)}
-                                  className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-xs cursor-pointer ${
-                                    checked
-                                      ? "border-zinc-900 bg-zinc-900/5 font-semibold text-gray-900"
-                                      : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2">
-                                    <span
-                                      className={`flex h-4 w-4 items-center justify-center rounded border ${
-                                        checked
-                                          ? "border-zinc-900 bg-zinc-900 text-white"
-                                          : "border-gray-300"
-                                      }`}
-                                    >
-                                      {checked ? (
-                                        <Check className="h-3 w-3" />
-                                      ) : null}
-                                    </span>
-                                    <span>{item.name}</span>
-                                    {item.in_stock === false ? (
-                                      <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
-                                        Esgotado (0)
-                                      </span>
-                                    ) : null}
-                                  </span>
-                                  <span>
-                                    {item.price > 0
-                                      ? `+ ${formatBRL(item.price)}`
-                                      : "Grátis"}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
+                    <AdminAddonGroupsPicker
+                      groups={addonModalProduct.addon_groups}
+                      selections={addonSelections}
+                      validation={addonValidation}
+                      onChange={setAddonSelections}
+                    />
 
                     <div>
                       <label className="mb-1 block text-xs font-medium text-gray-700">
@@ -890,7 +785,7 @@ export function PosOrderModal({
                               {line.selectedAddons.length > 0 ? (
                                 <p className="mt-0.5 text-[11px] text-gray-600">
                                   {line.selectedAddons
-                                    .map((a) => `+ ${a.item_name}`)
+                                    .map((a) => `+ ${formatSelectedAddonLabel(a)}`)
                                     .join(", ")}
                                 </p>
                               ) : null}

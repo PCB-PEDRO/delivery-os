@@ -45,6 +45,7 @@ export interface FeaturesConfig {
   enable_dine_in: boolean;
   enable_coupons: boolean;
   require_courier_on_dispatch: boolean;
+  enable_waiter_ready_alert: boolean;
   payment_methods: PaymentMethod[];
   card_brands: string[];
   pix_key: string;
@@ -199,6 +200,7 @@ export interface Order {
   cash_register_id?: string | null;
   created_by?: string | null;
   created_at: string;
+  updated_at?: string;
   delivered_at: string | null;
 }
 
@@ -212,6 +214,7 @@ export interface OrderItem {
   addons_json: SelectedAddon[];
   notes: string | null;
   added_at?: string;
+  updated_at?: string;
 }
 
 export interface OrderLiveLocation {

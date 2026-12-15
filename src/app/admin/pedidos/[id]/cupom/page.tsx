@@ -1,7 +1,11 @@
 import { notFound, redirect } from "next/navigation";
 import { ThermalReceipt } from "@/components/admin/thermal-receipt";
 import { getStaffSession } from "@/lib/auth/server-admin";
-import { parseReceiptItemIds, parseReceiptType } from "@/lib/domain/receipt";
+import {
+  parseReceiptItemIds,
+  parseReceiptMode,
+  parseReceiptType,
+} from "@/lib/domain/receipt";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPublicStoreSettings } from "@/lib/supabase/store-settings";
 import type { Order, OrderItem } from "@/types/database";
@@ -17,6 +21,7 @@ export default async function OrderThermalReceiptPage({
     autoprint?: string;
     type?: string;
     itemIds?: string;
+    mode?: string;
   }>;
 }) {
   const session = await getStaffSession();
@@ -25,9 +30,10 @@ export default async function OrderThermalReceiptPage({
   }
 
   const { id } = await params;
-  const { autoprint, type, itemIds } = await searchParams;
+  const { autoprint, type, itemIds, mode } = await searchParams;
   const receiptType = parseReceiptType(type);
   const requestedItemIds = parseReceiptItemIds(itemIds);
+  const receiptMode = parseReceiptMode(mode, requestedItemIds.length > 0);
   const admin = createAdminClient();
 
   const [orderRes, itemsRes, storeSettings] = await Promise.all([
@@ -71,9 +77,10 @@ export default async function OrderThermalReceiptPage({
       return timeA - timeB;
     });
 
-  const isAddition =
-    receiptType === "kitchen" && requestedItemIds.length > 0;
-  if (isAddition) {
+  const isAddition = receiptType === "kitchen" && receiptMode === "addition";
+  const isEdit = receiptType === "kitchen" && receiptMode === "edit";
+
+  if (receiptType === "kitchen" && requestedItemIds.length > 0) {
     const idSet = new Set(requestedItemIds);
     const filtered = items.filter((item) => idSet.has(item.id));
     if (filtered.length > 0) {
@@ -88,6 +95,7 @@ export default async function OrderThermalReceiptPage({
       settings={storeSettings}
       autoPrint={autoprint === "1"}
       receiptType={receiptType}
+      receiptMode={isEdit ? "edit" : isAddition ? "addition" : "normal"}
       isAddition={isAddition}
     />
   );

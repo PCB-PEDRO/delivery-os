@@ -1,5 +1,6 @@
 import {
   resolveOrderInventoryDeductions,
+  resolveOrderItemEditInventoryDeltas,
   roundQuantity,
   type OrderItemForInventory,
 } from "@/lib/domain/inventory";
@@ -40,6 +41,7 @@ export interface InventoryServiceRepository {
     quantityDelta: number
   ): Promise<void>;
   getSaleMovementsByOrderId(orderId: string): Promise<InventoryMovement[]>;
+  getOrderStockMovementsByOrderId?(orderId: string): Promise<InventoryMovement[]>;
   updateLinkedAddonsAvailability(
     productId: string,
     available: boolean
@@ -211,6 +213,22 @@ export class SupabaseInventoryRepository implements InventoryServiceRepository {
     }));
   }
 
+  async getOrderStockMovementsByOrderId(
+    orderId: string
+  ): Promise<InventoryMovement[]> {
+    const { data, error } = await this.client
+      .from("inventory_movements")
+      .select("*")
+      .eq("order_id", orderId)
+      .in("type", ["SALE", "ADJUSTMENT"]);
+
+    if (error) throw error;
+    return (data ?? []).map((row) => ({
+      ...(row as InventoryMovement),
+      quantity_delta: Number(row.quantity_delta),
+    }));
+  }
+
   async updateLinkedAddonsAvailability(
     productId: string,
     available: boolean
@@ -304,41 +322,193 @@ export async function deductInventoryForOrderItems(
   return { deductedCount };
 }
 
+export async function adjustInventoryForEditedOrderItem(
+  input: {
+    orderId: string;
+    oldItem: OrderItemForInventory;
+    newItem: OrderItemForInventory;
+    createdBy?: string | null;
+  },
+  repo: InventoryServiceRepository = new SupabaseInventoryRepository()
+): Promise<{ adjustedCount: number }> {
+  const addonIds = Array.from(
+    new Set(
+      [
+        ...(input.oldItem.addons_json ?? []),
+        ...(input.newItem.addons_json ?? []),
+      ]
+        .map((a) => a.item_id)
+        .filter(Boolean)
+    )
+  );
+
+  const [inventoryItems, addonItems, addonRecipes] = await Promise.all([
+    repo.getAllInventoryItems(),
+    repo.getAddonItemsByIds(addonIds),
+    repo.getAddonRecipesByAddonIds(addonIds),
+  ]);
+
+  if (inventoryItems.length === 0) {
+    return { adjustedCount: 0 };
+  }
+
+  const productIds = Array.from(
+    new Set(
+      [
+        input.oldItem.product_id,
+        input.newItem.product_id,
+        ...addonItems.map((a) => a.linked_product_id),
+      ].filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const productRecipes = await repo.getProductRecipesByProductIds(productIds);
+  if (productRecipes.length === 0 && addonRecipes.length === 0) {
+    return { adjustedCount: 0 };
+  }
+
+  const deltas = resolveOrderItemEditInventoryDeltas({
+    oldItem: input.oldItem,
+    newItem: input.newItem,
+    inventoryItems,
+    productRecipes,
+    addonRecipes,
+    addonItems,
+  });
+
+  if (deltas.length === 0) {
+    return { adjustedCount: 0 };
+  }
+
+  let adjustedCount = 0;
+  for (const delta of deltas) {
+    const res = await repo.insertMovementIdempotent({
+      inventory_item_id: delta.inventory_item_id,
+      type: "ADJUSTMENT",
+      quantity_delta: delta.quantity_delta,
+      order_id: input.orderId,
+      order_item_id: null,
+      reason: `Ajuste por edição do item (${input.newItem.product_name}) [item:${input.newItem.id}]`,
+      created_by: input.createdBy ?? null,
+    });
+
+    if (res.inserted) {
+      await repo.adjustInventoryItemQuantity(
+        delta.inventory_item_id,
+        delta.quantity_delta
+      );
+      adjustedCount += 1;
+    }
+  }
+
+  return { adjustedCount };
+}
+
 export async function restoreInventoryForCanceledOrder(
   orderId: string,
   repo: InventoryServiceRepository = new SupabaseInventoryRepository(),
   createdBy: string | null = null
 ): Promise<{ restoredCount: number }> {
-  const saleMovements = await repo.getSaleMovementsByOrderId(orderId);
-  if (saleMovements.length === 0) {
+  const movements = repo.getOrderStockMovementsByOrderId
+    ? await repo.getOrderStockMovementsByOrderId(orderId)
+    : await repo.getSaleMovementsByOrderId(orderId);
+
+  const saleMovements = movements.filter((m) => m.type === "SALE");
+  const adjustmentMovements = movements.filter((m) => m.type === "ADJUSTMENT");
+
+  if (saleMovements.length === 0 && adjustmentMovements.length === 0) {
     return { restoredCount: 0 };
   }
 
+  // If no edit ADJUSTMENT exists, keep exact per-order-item SALE restoration
+  if (adjustmentMovements.length === 0) {
+    let restoredCount = 0;
+    for (const sale of saleMovements) {
+      const restoreDelta = roundQuantity(Math.abs(Number(sale.quantity_delta)));
+      if (restoreDelta <= 0) continue;
+
+      const res = await repo.insertMovementIdempotent({
+        inventory_item_id: sale.inventory_item_id,
+        type: "CANCEL_RESTORE",
+        quantity_delta: restoreDelta,
+        order_id: orderId,
+        order_item_id: sale.order_item_id,
+        reason: "Estorno automático por cancelamento de pedido",
+        created_by: createdBy,
+      });
+
+      if (res.inserted) {
+        await repo.adjustInventoryItemQuantity(
+          sale.inventory_item_id,
+          restoreDelta
+        );
+        restoredCount += 1;
+      }
+    }
+
+    return { restoredCount };
+  }
+
+  // When edit ADJUSTMENTs exist, compute net consumed delta per inventory_item_id
+  const netDeltaByItem = new Map<
+    string,
+    { netDelta: number; anchorOrderItemId: string | null }
+  >();
+
+  for (const mov of [...saleMovements, ...adjustmentMovements]) {
+    const existing = netDeltaByItem.get(mov.inventory_item_id);
+    if (existing) {
+      existing.netDelta = roundQuantity(
+        existing.netDelta + Number(mov.quantity_delta)
+      );
+      if (!existing.anchorOrderItemId && mov.order_item_id) {
+        existing.anchorOrderItemId = mov.order_item_id;
+      }
+    } else {
+      netDeltaByItem.set(mov.inventory_item_id, {
+        netDelta: roundQuantity(Number(mov.quantity_delta)),
+        anchorOrderItemId: mov.order_item_id ?? null,
+      });
+    }
+  }
+
   let restoredCount = 0;
-  for (const sale of saleMovements) {
-    const restoreDelta = roundQuantity(Math.abs(Number(sale.quantity_delta)));
+  for (const [inventoryItemId, entry] of netDeltaByItem.entries()) {
+    const restoreDelta = roundQuantity(-entry.netDelta);
     if (restoreDelta <= 0) continue;
 
     const res = await repo.insertMovementIdempotent({
-      inventory_item_id: sale.inventory_item_id,
+      inventory_item_id: inventoryItemId,
       type: "CANCEL_RESTORE",
       quantity_delta: restoreDelta,
       order_id: orderId,
-      order_item_id: sale.order_item_id,
+      order_item_id: entry.anchorOrderItemId,
       reason: "Estorno automático por cancelamento de pedido",
       created_by: createdBy,
     });
 
     if (res.inserted) {
-      await repo.adjustInventoryItemQuantity(
-        sale.inventory_item_id,
-        restoreDelta
-      );
+      await repo.adjustInventoryItemQuantity(inventoryItemId, restoreDelta);
       restoredCount += 1;
     }
   }
 
   return { restoredCount };
+}
+
+export async function safeAdjustInventoryForEditedOrderItem(input: {
+  orderId: string;
+  oldItem: OrderItemForInventory;
+  newItem: OrderItemForInventory;
+  createdBy?: string | null;
+}): Promise<void> {
+  try {
+    await adjustInventoryForEditedOrderItem(input);
+  } catch (err) {
+    if (!isMissingTableError(err)) {
+      console.warn("[inventory] Non-blocking edit adjustment warning:", err);
+    }
+  }
 }
 
 export async function safeDeductInventoryForOrderItems(input: {
