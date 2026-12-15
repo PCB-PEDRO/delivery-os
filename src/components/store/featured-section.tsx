@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { Plus } from "lucide-react";
 import { formatBRL } from "@/lib/utils/currency";
 import type { ProductWithAddons } from "@/types/database";
 
@@ -20,7 +21,11 @@ export function FeaturedSection({
 
   return (
     <section aria-label="Destaques" className="pt-4">
-      <div className="mb-2.5 px-3">
+      <div className="mb-2.5 flex items-center gap-2 px-3">
+        <span
+          className="h-5 w-1.5 rounded-full"
+          style={{ backgroundColor: "var(--brand-primary)" }}
+        />
         <h2 className="text-xl font-semibold leading-7 text-[var(--brand-text)]">
           Destaques
         </h2>
@@ -32,9 +37,17 @@ export function FeaturedSection({
             key={product.id}
             type="button"
             onClick={() => onSelectProduct(product)}
-            className="flex w-44 shrink-0 snap-start flex-col rounded-lg border border-black/[0.06] bg-white p-2 text-left shadow-xs transition active:scale-[0.99] cursor-pointer"
+            style={{
+              backgroundColor: "var(--brand-surface)",
+              borderColor: "var(--brand-border)",
+              color: "var(--brand-text)",
+            }}
+            className="flex w-44 shrink-0 snap-start flex-col rounded-lg border p-2 text-left shadow-xs transition active:scale-[0.99] cursor-pointer"
           >
-            <div className="relative h-36 w-full overflow-hidden rounded-lg bg-gray-100">
+            <div
+              className="relative h-36 w-full overflow-hidden rounded-lg"
+              style={{ backgroundColor: "var(--brand-surface-muted)" }}
+            >
               {product.image_url ? (
                 <Image
                   src={product.image_url}
@@ -44,10 +57,10 @@ export function FeaturedSection({
                 />
               ) : null}
               <span
-                className="absolute left-2 top-2 rounded px-1.5 py-0.5 text-[10px] font-medium shadow-xs"
+                className="absolute left-2 top-2 rounded px-1.5 py-0.5 text-[10px] font-semibold shadow-xs"
                 style={{
-                  backgroundColor: "var(--brand-primary)",
-                  color: "var(--brand-primary-foreground)",
+                  backgroundColor: "var(--brand-secondary)",
+                  color: "var(--brand-secondary-foreground)",
                 }}
               >
                 Mais Pedido
@@ -56,16 +69,28 @@ export function FeaturedSection({
 
             <div className="flex flex-1 flex-col justify-between pt-2">
               <div>
-                <h3 className="line-clamp-2 text-base font-medium leading-6 text-gray-700">
+                <h3 className="line-clamp-2 text-base font-medium leading-6">
                   {product.name}
                 </h3>
-                <p className="mt-1 line-clamp-2 text-sm font-light leading-5 text-gray-500">
+                <p className="mt-1 line-clamp-2 text-sm font-light leading-5 opacity-75">
                   {product.description}
                 </p>
               </div>
-              <p className="mt-2.5 text-base font-normal leading-6 text-gray-700">
-                {formatBRL(product.base_price)}
-              </p>
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <p className="text-base font-semibold leading-6">
+                  {formatBRL(product.base_price)}
+                </p>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    backgroundColor: "var(--brand-primary)",
+                    color: "var(--brand-primary-foreground)",
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded-full shadow-xs"
+                >
+                  <Plus className="h-4 w-4" />
+                </span>
+              </div>
             </div>
           </button>
         ))}

@@ -10,7 +10,6 @@ import {
   type CatalogMatchAddon,
   type CatalogMatchProduct,
 } from "@/lib/integrations/catalog-matcher";
-import { mockStoreSettings } from "@/lib/mock-data";
 import {
   safeDeductInventoryForOrderItems,
   safeRestoreInventoryForCanceledOrder,
@@ -18,6 +17,7 @@ import {
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { safeNotifyOrderStatusChange } from "@/lib/orders/tracking-service";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import type { DeliveryType, OrderStatus, SelectedAddon } from "@/types/database";
 
 export interface IfoodSyncRepository {
@@ -40,15 +40,14 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
   }
 
   async getAutoAcceptFlag(): Promise<boolean> {
-    const { data } = await this.admin
-      .from("store_settings")
-      .select("auto_accept_ifood")
-      .limit(1)
-      .maybeSingle();
-
-    return Boolean(
-      data?.auto_accept_ifood ?? mockStoreSettings.auto_accept_ifood
+    const { data } = await queryCanonicalStoreSettingsRow(
+      this.admin as unknown as Parameters<
+        typeof queryCanonicalStoreSettingsRow
+      >[0],
+      "auto_accept_ifood"
     );
+
+    return Boolean(data?.auto_accept_ifood ?? false);
   }
 
   async findOrderByExternalId(

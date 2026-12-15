@@ -19,6 +19,7 @@ import {
 } from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import type { DeliveryType, OrderStatus, SelectedAddon } from "@/types/database";
 
 export interface NinetyNineFoodRepository {
@@ -50,13 +51,12 @@ export class SupabaseNinetyNineFoodRepository
     autoAccept: boolean;
     storeId: string | null;
   }> {
-    const { data, error } = await this.admin
-      .from("store_settings")
-      .select(
-        "ninety_nine_food_enabled, ninety_nine_food_auto_accept, ninety_nine_food_store_id"
-      )
-      .limit(1)
-      .maybeSingle();
+    const { data, error } = await queryCanonicalStoreSettingsRow(
+      this.admin as unknown as Parameters<
+        typeof queryCanonicalStoreSettingsRow
+      >[0],
+      "ninety_nine_food_enabled, ninety_nine_food_auto_accept, ninety_nine_food_store_id"
+    );
 
     if (error && error.code === "42703") {
       return { enabled: false, autoAccept: false, storeId: null };

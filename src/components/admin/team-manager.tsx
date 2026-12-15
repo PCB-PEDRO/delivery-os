@@ -415,7 +415,7 @@ export function TeamManager({
               id="member-email"
               type="email"
               required
-              placeholder="lucas@delisburger.com.br"
+              placeholder="membro@loja.com.br"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
             />

@@ -30,6 +30,7 @@ import { clearActiveOrderTracking } from "@/lib/store/active-order-storage";
 import { createClient } from "@/lib/supabase/client";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { formatBRL } from "@/lib/utils/currency";
+import { buildWhatsAppContactUrl } from "@/lib/utils/whatsapp";
 import type { OrderPaymentMethod, OrderStatus } from "@/types/database";
 
 const LiveDeliveryMap = dynamic(
@@ -381,13 +382,10 @@ export function OrderTrackingClient({
     data.status === "DISPATCHED" && data.orderType === "DELIVERY";
 
   const whatsappContactUrl = data.store.whatsapp
-    ? `https://wa.me/${
-        data.store.whatsapp.startsWith("55")
-          ? data.store.whatsapp
-          : `55${data.store.whatsapp}`
-      }?text=${encodeURIComponent(
+    ? buildWhatsAppContactUrl(
+        data.store.whatsapp,
         `Olá! Gostaria de falar sobre o pedido #${data.orderNumber}.`
-      )}`
+      )
     : null;
 
   return (
@@ -425,7 +423,11 @@ export function OrderTrackingClient({
           <button
             type="button"
             onClick={handleCopyOrShare}
-            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-white/90 px-3 text-xs font-semibold text-gray-900 shadow-xs transition hover:bg-white cursor-pointer"
+            style={{
+              backgroundColor: "var(--brand-secondary)",
+              color: "var(--brand-secondary-foreground)",
+            }}
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-xs transition hover:opacity-90 cursor-pointer"
           >
             {copiedLink ? (
               <>

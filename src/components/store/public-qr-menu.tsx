@@ -2,14 +2,22 @@
 
 import * as React from "react";
 import Image from "next/image";
-import { ChevronRight, Instagram, MapPin, Search, X } from "lucide-react";
+import {
+  ChevronRight,
+  Instagram,
+  MapPin,
+  MessageCircle,
+  Search,
+  X,
+} from "lucide-react";
 import { PromoBanners } from "@/components/store/promo-banners";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
-import { isSafeExternalUrl } from "@/lib/domain/store-settings";
+import { normalizeInstagramInput } from "@/lib/domain/store-settings";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
 import { formatBRL } from "@/lib/utils/currency";
+import { buildWhatsAppContactUrl } from "@/lib/utils/whatsapp";
 import type { Category, ProductWithAddons, StoreSettings } from "@/types/database";
 
 interface PublicQrMenuProps {
@@ -70,16 +78,35 @@ export function PublicQrMenu({
 
   const isDarkHeader = settings.theme_json.header_style === "dark";
   const layoutMode = settings.theme_json.layout_mode;
-  const hasInstagram =
-    Boolean(settings.instagram_url.trim()) &&
-    isSafeExternalUrl(settings.instagram_url);
+  const instagramResult = normalizeInstagramInput(settings.instagram_url);
+  const instagramUrl =
+    instagramResult.ok && instagramResult.value ? instagramResult.value : null;
+  const whatsappUrl = buildWhatsAppContactUrl(
+    settings.whatsapp,
+    `Olá! Estou vendo o cardápio digital de ${settings.name}.`
+  );
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col pb-12">
+      {/* Top accent strip */}
+      <div
+        className="h-1.5 w-full"
+        style={{ backgroundColor: "var(--brand-primary)" }}
+      />
+
       {/* Header */}
       <header
-        className={`relative border-b border-black/10 ${
-          isDarkHeader ? "bg-zinc-950 text-white" : "bg-white text-zinc-900"
+        style={
+          isDarkHeader
+            ? undefined
+            : {
+                backgroundColor: "var(--brand-surface)",
+                borderColor: "var(--brand-border)",
+                color: "var(--brand-text)",
+              }
+        }
+        className={`relative border-b ${
+          isDarkHeader ? "border-white/10 bg-zinc-950 text-white" : ""
         }`}
       >
         {settings.banner_url ? (
@@ -117,36 +144,50 @@ export function PublicQrMenu({
               </Badge>
             </div>
             {settings.description ? (
-              <p
-                className={`mt-1 text-xs ${
-                  isDarkHeader ? "text-zinc-300" : "text-zinc-600"
-                }`}
-              >
-                {settings.description}
+              <p className="mt-1 text-xs opacity-80">{settings.description}</p>
+            ) : null}
+            {settings.address_text ? (
+              <p className="mt-1 flex items-center gap-1 text-[11px] opacity-70">
+                <MapPin
+                  className="h-3 w-3 shrink-0"
+                  style={{ color: "var(--brand-primary)" }}
+                />
+                <span className="truncate">{settings.address_text}</span>
               </p>
             ) : null}
-            {settings.address_text || hasInstagram ? (
-              <div
-                className={`mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${
-                  isDarkHeader ? "text-zinc-400" : "text-zinc-500"
-                }`}
-              >
-                {settings.address_text ? (
-                  <p className="flex items-center gap-1">
-                    <MapPin className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{settings.address_text}</span>
-                  </p>
-                ) : null}
-                {hasInstagram ? (
+
+            {whatsappUrl || instagramUrl ? (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {whatsappUrl ? (
                   <a
-                    href={settings.instagram_url}
+                    href={whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 hover:underline"
-                    style={{ color: "var(--brand-primary)" }}
+                    data-testid="qr-whatsapp-link"
+                    style={{
+                      backgroundColor: "var(--brand-primary)",
+                      color: "var(--brand-primary-foreground)",
+                    }}
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-xs transition hover:opacity-90"
                   >
-                    <Instagram className="h-3 w-3 shrink-0" />
-                    <span>Instagram</span>
+                    <MessageCircle className="h-3 w-3" />
+                    WhatsApp
+                  </a>
+                ) : null}
+                {instagramUrl ? (
+                  <a
+                    href={instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="qr-instagram-link"
+                    style={{
+                      backgroundColor: "var(--brand-secondary)",
+                      color: "var(--brand-secondary-foreground)",
+                    }}
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-xs transition hover:opacity-90"
+                  >
+                    <Instagram className="h-3 w-3" />
+                    Instagram
                   </a>
                 ) : null}
               </div>
@@ -161,9 +202,16 @@ export function PublicQrMenu({
       />
 
       {/* Search + Sticky Categories */}
-      <div className="sticky top-0 z-20 border-b border-black/10 bg-white/95 px-4 py-3 backdrop-blur-sm">
+      <div
+        style={{
+          backgroundColor: "var(--brand-surface)",
+          borderColor: "var(--brand-border)",
+          color: "var(--brand-text)",
+        }}
+        className="sticky top-0 z-20 border-b px-4 py-3 backdrop-blur-sm"
+      >
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 opacity-50" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -175,7 +223,7 @@ export function PublicQrMenu({
               type="button"
               onClick={() => setSearch("")}
               aria-label="Limpar busca"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 opacity-60 hover:opacity-100 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -192,13 +240,12 @@ export function PublicQrMenu({
                     backgroundColor: "var(--brand-primary)",
                     color: "var(--brand-primary-foreground)",
                   }
-                : undefined
+                : {
+                    backgroundColor: "var(--brand-surface-muted)",
+                    color: "var(--brand-text)",
+                  }
             }
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
-              activeCategoryId === "ALL"
-                ? ""
-                : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
-            }`}
+            className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition hover:opacity-90 cursor-pointer"
           >
             Todos
           </button>
@@ -213,13 +260,12 @@ export function PublicQrMenu({
                       backgroundColor: "var(--brand-primary)",
                       color: "var(--brand-primary-foreground)",
                     }
-                  : undefined
+                  : {
+                      backgroundColor: "var(--brand-surface-muted)",
+                      color: "var(--brand-text)",
+                    }
               }
-              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                activeCategoryId === cat.id
-                  ? ""
-                  : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
-              }`}
+              className="shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition hover:opacity-90 cursor-pointer"
             >
               {cat.name}
             </button>
@@ -230,15 +276,33 @@ export function PublicQrMenu({
       {/* Menu Sections */}
       <main className="flex-1 space-y-6 px-4 pt-5">
         {sections.length === 0 ? (
-          <div className="rounded-xl border border-black/10 bg-white p-8 text-center text-sm text-zinc-500">
+          <div
+            style={{
+              backgroundColor: "var(--brand-surface)",
+              borderColor: "var(--brand-border)",
+              color: "var(--brand-text)",
+            }}
+            className="rounded-xl border p-8 text-center text-sm opacity-75"
+          >
             Nenhum item encontrado no cardápio.
           </div>
         ) : (
           sections.map(({ category, items }) => (
             <section key={category.id} className="space-y-3">
-              <h2 className="text-base font-bold text-[var(--brand-text)]">
-                {category.name}
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-[var(--brand-text)]">
+                  {category.name}
+                </h2>
+                <span
+                  style={{
+                    backgroundColor: "var(--brand-secondary)",
+                    color: "var(--brand-secondary-foreground)",
+                  }}
+                  className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                >
+                  {items.length} {items.length === 1 ? "item" : "itens"}
+                </span>
+              </div>
 
               <div
                 className={
@@ -256,18 +320,26 @@ export function PublicQrMenu({
                       key={product.id}
                       type="button"
                       onClick={() => setInspectProduct(product)}
+                      style={{
+                        backgroundColor: "var(--brand-surface)",
+                        borderColor: "var(--brand-border)",
+                        color: "var(--brand-text)",
+                      }}
                       className={
                         layoutMode === "grid"
-                          ? "flex h-full flex-col gap-2 rounded-xl border border-black/10 bg-white p-2.5 text-left shadow-xs transition hover:border-black/25 cursor-pointer"
-                          : "flex w-full items-start gap-3 rounded-xl border border-black/10 bg-white p-3 text-left shadow-xs transition hover:border-black/25 cursor-pointer"
+                          ? "flex h-full flex-col gap-2 rounded-xl border p-2.5 text-left shadow-xs transition hover:opacity-95 cursor-pointer"
+                          : "flex w-full items-start gap-3 rounded-xl border p-3 text-left shadow-xs transition hover:opacity-95 cursor-pointer"
                       }
                     >
                       {product.image_url ? (
                         <div
+                          style={{
+                            backgroundColor: "var(--brand-surface-muted)",
+                          }}
                           className={
                             layoutMode === "grid"
-                              ? "relative h-28 w-full overflow-hidden rounded-lg bg-zinc-100"
-                              : "relative h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-zinc-100"
+                              ? "relative h-28 w-full overflow-hidden rounded-lg"
+                              : "relative h-20 w-20 shrink-0 overflow-hidden rounded-lg"
                           }
                         >
                           <Image
@@ -281,25 +353,26 @@ export function PublicQrMenu({
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-bold text-zinc-900">
-                            {product.name}
-                          </p>
+                          <p className="text-sm font-bold">{product.name}</p>
                           <span
-                            className="shrink-0 text-sm font-bold"
-                            style={{ color: "var(--brand-primary)" }}
+                            style={{
+                              backgroundColor: "var(--brand-primary-soft)",
+                              color: "var(--brand-text)",
+                            }}
+                            className="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold"
                           >
                             {formatBRL(product.base_price)}
                           </span>
                         </div>
 
                         {product.description ? (
-                          <p className="mt-1 line-clamp-2 text-xs text-zinc-600">
+                          <p className="mt-1 line-clamp-2 text-xs opacity-75">
                             {product.description}
                           </p>
                         ) : null}
 
                         {availableGroups.length > 0 ? (
-                          <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500">
+                          <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium opacity-70">
                             <span>
                               Ver adicionais disponíveis (
                               {availableGroups.length}{" "}
@@ -319,9 +392,43 @@ export function PublicQrMenu({
         )}
       </main>
 
-      <footer className="mt-8 px-4 text-center text-[11px] text-[var(--brand-text)] opacity-75">
-        {settings.features_json.footer_message ||
-          "Cardápio digital — faça seu pedido com nossa equipe."}
+      <footer className="mt-8 space-y-2 px-4 text-center text-[11px] text-[var(--brand-text)] opacity-80">
+        <p>
+          {settings.features_json.footer_message ||
+            "Cardápio digital — faça seu pedido com nossa equipe."}
+        </p>
+        {whatsappUrl || instagramUrl ? (
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {whatsappUrl ? (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold hover:underline"
+              >
+                <MessageCircle
+                  className="h-3.5 w-3.5"
+                  style={{ color: "var(--brand-primary)" }}
+                />
+                WhatsApp
+              </a>
+            ) : null}
+            {instagramUrl ? (
+              <a
+                href={instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold hover:underline"
+              >
+                <Instagram
+                  className="h-3.5 w-3.5"
+                  style={{ color: "var(--brand-secondary)" }}
+                />
+                Instagram
+              </a>
+            ) : null}
+          </div>
+        ) : null}
       </footer>
 
       {/* Read-only Product & Addons Details Modal */}
@@ -351,8 +458,11 @@ export function PublicQrMenu({
                   {inspectProduct.name}
                 </h3>
                 <span
-                  className="text-lg font-bold"
-                  style={{ color: "var(--brand-primary)" }}
+                  style={{
+                    backgroundColor: "var(--brand-primary)",
+                    color: "var(--brand-primary-foreground)",
+                  }}
+                  className="rounded-md px-2 py-0.5 text-sm font-bold"
                 >
                   {formatBRL(inspectProduct.base_price)}
                 </span>

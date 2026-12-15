@@ -6,6 +6,7 @@ import {
 import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAdminSupabaseEnv } from "@/lib/supabase/config";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import type {
   OrderDeliveryType,
   OrderPaymentMethod,
@@ -142,11 +143,10 @@ export async function getSanitizedOrderTrackingByToken(
       .from("order_items")
       .select("product_name, quantity, unit_price, addons_json")
       .eq("order_id", order.id),
-    admin
-      .from("store_settings")
-      .select("name, logo_url, whatsapp, theme_json")
-      .limit(1)
-      .maybeSingle(),
+    queryCanonicalStoreSettingsRow(
+      admin as unknown as Parameters<typeof queryCanonicalStoreSettingsRow>[0],
+      "name, logo_url, whatsapp, theme_json"
+    ),
     shouldExposeCourier && order.courier_id
       ? admin
           .from("profiles")

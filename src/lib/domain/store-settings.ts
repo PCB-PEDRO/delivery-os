@@ -94,6 +94,89 @@ export function isSafeExternalUrl(value: string): boolean {
   }
 }
 
+export type InstagramNormalizationResult =
+  | { ok: true; value: string }
+  | { ok: false; error: string };
+
+/**
+ * Normalizes Instagram input (`@usuario`, `usuario`, `instagram.com/usuario`, or `https://...`)
+ * while explicitly rejecting unsafe protocols (`javascript:`, `data:`, `vbscript:`, `//...`).
+ */
+export function normalizeInstagramInput(
+  raw: string
+): InstagramNormalizationResult {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: "" };
+
+  if (
+    /^(javascript|data|vbscript|file|ftp):/i.test(trimmed) ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    /\s/.test(trimmed)
+  ) {
+    return {
+      ok: false,
+      error: "Instagram inválido. Informe @usuario ou URL https://instagram.com/...",
+    };
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        parsed.hostname.includes(".")
+      ) {
+        return { ok: true, value: trimmed };
+      }
+    } catch {
+      return {
+        ok: false,
+        error: "URL do Instagram inválida. Use https://instagram.com/sua_loja.",
+      };
+    }
+    return {
+      ok: false,
+      error: "URL do Instagram inválida. Use https://instagram.com/sua_loja.",
+    };
+  }
+
+  if (/^(?:www\.)?instagram\.com\/.+/i.test(trimmed)) {
+    const candidate = `https://${trimmed}`;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "https:" && parsed.pathname.length > 1) {
+        return { ok: true, value: candidate };
+      }
+    } catch {
+      return {
+        ok: false,
+        error: "URL do Instagram inválida.",
+      };
+    }
+  }
+
+  if (/^@?[a-zA-Z0-9._]{1,30}$/.test(trimmed)) {
+    const handle = trimmed.replace(/^@+/, "");
+    if (!handle || /^\.+$/.test(handle)) {
+      return {
+        ok: false,
+        error: "Informe um @usuario válido do Instagram.",
+      };
+    }
+    return { ok: true, value: `https://instagram.com/${handle}` };
+  }
+
+  return {
+    ok: false,
+    error: "Instagram inválido. Informe @usuario ou URL https://instagram.com/...",
+  };
+}
+
+export function isSafeInstagramUrl(value: string): boolean {
+  return normalizeInstagramInput(value).ok;
+}
+
 function asString(value: unknown, fallback: string): string {
   return value !== undefined && value !== null ? String(value) : fallback;
 }
@@ -317,4 +400,58 @@ export function normalizeStoreSettings(
     theme_json: normalizeThemeConfig(raw.theme_json),
     features_json: normalizeFeaturesConfig(raw.features_json),
   };
+}
+
+export interface StoreSettingsPartialPatch
+  extends Partial<Omit<StoreSettings, "id" | "theme_json" | "features_json">> {
+  theme_json?: Partial<ThemeConfig>;
+  features_json?: Partial<FeaturesConfig>;
+}
+
+function stripUndefinedKeys<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const result: Partial<T> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      result[key as keyof T] = value as T[keyof T];
+    }
+  }
+  return result;
+}
+
+/**
+ * Performs a safe deep merge of a partial settings update onto an existing
+ * normalized `StoreSettings` record without losing sibling keys inside
+ * `theme_json` or `features_json`.
+ */
+export function mergeStoreSettings(
+  base: StoreSettings,
+  patch: StoreSettingsPartialPatch
+): StoreSettings {
+  const {
+    theme_json: themePatch,
+    features_json: featuresPatch,
+    opening_hours_json: hoursPatch,
+    ...topLevelPatch
+  } = patch;
+
+  const mergedRaw: Record<string, unknown> = {
+    ...base,
+    ...stripUndefinedKeys(topLevelPatch as Record<string, unknown>),
+    opening_hours_json:
+      hoursPatch !== undefined ? hoursPatch : base.opening_hours_json,
+    theme_json: themePatch
+      ? {
+          ...base.theme_json,
+          ...stripUndefinedKeys(themePatch as Record<string, unknown>),
+        }
+      : base.theme_json,
+    features_json: featuresPatch
+      ? {
+          ...base.features_json,
+          ...stripUndefinedKeys(featuresPatch as Record<string, unknown>),
+        }
+      : base.features_json,
+  };
+
+  return normalizeStoreSettings(mergedRaw, base);
 }

@@ -16,6 +16,7 @@ import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-regi
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasAdminSupabaseEnv, hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import type {
   AddonGroup,
   AddonInventoryRecipe,
@@ -66,6 +67,10 @@ export const getStorefrontData = cache(
     try {
       const supabase = await createClient();
 
+      const settingsClient = hasAdminSupabaseEnv()
+        ? createAdminClient()
+        : supabase;
+
       const [
         settingsRes,
         neighborhoodsRes,
@@ -75,7 +80,12 @@ export const getStorefrontData = cache(
         addonItemsRes,
         couponsRes,
       ] = await Promise.all([
-        supabase.from("store_settings").select("*").limit(1).maybeSingle(),
+        queryCanonicalStoreSettingsRow(
+          settingsClient as unknown as Parameters<
+            typeof queryCanonicalStoreSettingsRow
+          >[0],
+          "*"
+        ),
         supabase
           .from("neighborhoods")
           .select("*")

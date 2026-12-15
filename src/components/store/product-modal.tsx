@@ -154,41 +154,61 @@ export function ProductModal({
       description={product.description}
       hideDefaultClose
     >
-      {/* Oxe Menu sticky white top header */}
-      <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-black/12 bg-white px-4 py-3 shadow-xs">
-        <h2 className="truncate text-base font-medium text-gray-700">
+      {/* Oxe Menu sticky top header */}
+      <div
+        style={{
+          backgroundColor: "var(--brand-surface, #ffffff)",
+          borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
+          color: "var(--brand-text, #1f2937)",
+        }}
+        className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b px-4 py-3 shadow-xs"
+      >
+        <h2 className="truncate text-base font-medium">
           {product.name}
         </h2>
         <button
           type="button"
           onClick={() => onOpenChange(false)}
           aria-label="Fechar produto"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-600 transition hover:bg-gray-100 cursor-pointer"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 cursor-pointer"
         >
           <X className="h-5 w-5" />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto bg-white">
+      <div
+        style={{
+          backgroundColor: "var(--brand-surface, #ffffff)",
+          color: "var(--brand-text, #1f2937)",
+        }}
+        className="flex-1 overflow-y-auto"
+      >
         {/* Hero Image */}
-        <div className="relative h-52 w-full bg-gray-100">
-          <Image
-            src={product.image_url}
-            alt={product.name}
-            fill
-            className="object-contain object-center"
-          />
-        </div>
+        {product.image_url ? (
+          <div
+            className="relative h-52 w-full"
+            style={{ backgroundColor: "var(--brand-surface-muted, #f3f4f6)" }}
+          >
+            <Image
+              src={product.image_url}
+              alt={product.name}
+              fill
+              className="object-contain object-center"
+            />
+          </div>
+        ) : null}
 
         {/* Product Summary */}
-        <div className="bg-white px-4 py-4">
-          <h3 className="text-lg font-semibold text-gray-800">
+        <div className="px-4 py-4">
+          <h3 className="text-lg font-semibold">
             {product.name}
           </h3>
-          <p className="mt-1.5 text-sm font-light leading-relaxed text-gray-500">
-            {product.description}
-          </p>
-          <p className="mt-2.5 text-base font-normal text-gray-700">
+          {product.description ? (
+            <p className="mt-1.5 text-sm font-light leading-relaxed opacity-75">
+              {product.description}
+            </p>
+          ) : null}
+          <p className="mt-2.5 text-base font-semibold">
             {formatBRL(product.base_price)}
           </p>
         </div>
@@ -218,10 +238,18 @@ export function ProductModal({
                   <div className="flex items-center gap-1">
                     {targetCount > 0 ? (
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-normal leading-3 text-white ${
+                        style={
                           isRequired && isGroupSatisfied
-                            ? "bg-green-600"
-                            : "bg-gray-500"
+                            ? undefined
+                            : {
+                                backgroundColor: "var(--brand-secondary)",
+                                color: "var(--brand-secondary-foreground)",
+                              }
+                        }
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold leading-3 ${
+                          isRequired && isGroupSatisfied
+                            ? "bg-green-600 text-white"
+                            : ""
                         }`}
                       >
                         {selectedCount} / {targetCount}
@@ -229,7 +257,13 @@ export function ProductModal({
                     ) : null}
 
                     {isRequired && !isGroupSatisfied ? (
-                      <span className="rounded bg-gray-500 px-1.5 py-0.5 text-[10px] font-normal uppercase leading-3 text-white">
+                      <span
+                        style={{
+                          backgroundColor: "var(--brand-secondary)",
+                          color: "var(--brand-secondary-foreground)",
+                        }}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-3"
+                      >
                         OBRIGATÓRIO
                       </span>
                     ) : null}

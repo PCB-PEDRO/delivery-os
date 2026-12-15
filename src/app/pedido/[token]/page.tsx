@@ -82,6 +82,7 @@ export default async function PublicOrderTrackingPage({
       result.data.store.secondaryColor || settings.theme_json.secondary_color,
     background_color:
       result.data.store.backgroundColor || settings.theme_json.background_color,
+    text_color: result.data.store.textColor || settings.theme_json.text_color,
   };
 
   return (

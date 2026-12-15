@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatMaceioDateTime, formatMaceioTime } from "@/lib/domain/order-status";
 import { buildReceiptUrl, type ReceiptType } from "@/lib/domain/receipt";
 import { formatBRL } from "@/lib/utils/currency";
+import { formatPhoneBR } from "@/lib/utils/whatsapp";
 import type { Order, OrderItem, StoreSettings } from "@/types/database";
 
 interface ThermalReceiptProps {
@@ -200,7 +201,11 @@ export function ThermalReceipt({
             {settings.address_text ? (
               <p className="mt-0.5 text-[10px]">{settings.address_text}</p>
             ) : null}
-            <p className="text-[10px]">WhatsApp: {settings.whatsapp}</p>
+            {settings.whatsapp ? (
+              <p className="text-[10px]">
+                WhatsApp: {formatPhoneBR(settings.whatsapp)}
+              </p>
+            ) : null}
           </header>
 
           <section className="border-b border-dashed border-black py-2 text-center">

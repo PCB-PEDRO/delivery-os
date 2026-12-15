@@ -5,12 +5,13 @@ import {
   type CartInventoryCheckItem,
   type OrderItemForInventory,
 } from "@/lib/domain/inventory";
-import { mockStoreSettings } from "@/lib/mock-data";
+import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { safeDeductInventoryForOrderItems } from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
 import type { OrderRepository, PersistOrderInput } from "@/lib/orders/types";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import { escapeLikePattern } from "@/lib/utils/security";
 import type {
   AddonGroup,
@@ -48,36 +49,17 @@ export class SupabaseOrderRepository implements OrderRepository {
   }
 
   async getStoreSettings(): Promise<StoreSettings | null> {
-    const { data, error } = await this.client
-      .from("store_settings")
-      .select("*")
-      .limit(1)
-      .maybeSingle();
+    const { data, error } = await queryCanonicalStoreSettingsRow(
+      this.client as unknown as Parameters<
+        typeof queryCanonicalStoreSettingsRow
+      >[0],
+      "*"
+    );
 
     if (error) throw error;
     if (!data) return null;
 
-    return {
-      ...mockStoreSettings,
-      ...data,
-      min_order_value: Number(data.min_order_value ?? 0),
-      free_delivery_min_value:
-        data.free_delivery_min_value !== null &&
-        data.free_delivery_min_value !== undefined
-          ? Number(data.free_delivery_min_value)
-          : null,
-      opening_hours_json: Array.isArray(data.opening_hours_json)
-        ? data.opening_hours_json
-        : mockStoreSettings.opening_hours_json,
-      theme_json: {
-        ...mockStoreSettings.theme_json,
-        ...(data.theme_json ?? {}),
-      },
-      features_json: {
-        ...mockStoreSettings.features_json,
-        ...(data.features_json ?? {}),
-      },
-    };
+    return normalizeStoreSettings(data);
   }
 
   async getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]> {

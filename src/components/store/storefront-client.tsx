@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Bike, ChevronRight } from "lucide-react";
+import { Bike, ChevronRight, Instagram, MessageCircle } from "lucide-react";
 import { CartBar } from "@/components/store/cart-bar";
 import { CartDrawer } from "@/components/store/cart-drawer";
 import { CategoryNav } from "@/components/store/category-nav";
@@ -11,6 +11,7 @@ import { ProductCard } from "@/components/store/product-card";
 import { ProductModal } from "@/components/store/product-modal";
 import { PromoBanners } from "@/components/store/promo-banners";
 import { StoreHeader } from "@/components/store/store-header";
+import { normalizeInstagramInput } from "@/lib/domain/store-settings";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
 import {
   isTerminalOrderStatus,
@@ -21,6 +22,7 @@ import {
   readActiveOrderTracking,
 } from "@/lib/store/active-order-storage";
 import { useCartStore } from "@/lib/store/cart-store";
+import { buildWhatsAppContactUrl } from "@/lib/utils/whatsapp";
 import type {
   Category,
   Coupon,
@@ -180,6 +182,13 @@ export function StorefrontClient({
   };
 
   const layoutMode = settings.theme_json.layout_mode;
+  const whatsappContactUrl = buildWhatsAppContactUrl(
+    settings.whatsapp,
+    `Olá! Vim pelo cardápio digital de ${settings.name}.`
+  );
+  const instagramResult = normalizeInstagramInput(settings.instagram_url);
+  const instagramUrl =
+    instagramResult.ok && instagramResult.value ? instagramResult.value : null;
 
   const showDevMockBanner =
     process.env.NODE_ENV === "development" && dataSource === "mock";
@@ -240,7 +249,13 @@ export function StorefrontClient({
                 <h2 className="text-xl font-semibold leading-7 text-[var(--brand-text)]">
                   {category.name}
                 </h2>
-                <span className="text-xs font-normal opacity-60">
+                <span
+                  style={{
+                    backgroundColor: "var(--brand-secondary)",
+                    color: "var(--brand-secondary-foreground)",
+                  }}
+                  className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                >
                   {categoryProducts.length}{" "}
                   {categoryProducts.length === 1 ? "item" : "itens"}
                 </span>
@@ -267,26 +282,73 @@ export function StorefrontClient({
         })}
 
         {filteredProducts.length === 0 ? (
-          <div className="rounded-lg border border-black/[0.06] bg-white p-8 text-center">
-            <p className="text-sm font-medium text-gray-700">
+          <div
+            style={{
+              backgroundColor: "var(--brand-surface)",
+              borderColor: "var(--brand-border)",
+              color: "var(--brand-text)",
+            }}
+            className="rounded-lg border p-8 text-center"
+          >
+            <p className="text-sm font-medium">
               Nenhum produto encontrado
             </p>
-            <p className="mt-1 text-xs font-light text-gray-500">
+            <p className="mt-1 text-xs font-light opacity-75">
               Tente buscar por outro nome ou limpe o filtro acima.
             </p>
           </div>
         ) : null}
       </main>
 
-      {settings.features_json.footer_message || settings.address_text ? (
-        <footer className="mt-8 border-t border-black/10 px-4 py-6 text-center text-xs opacity-75">
+      {settings.features_json.footer_message ||
+      settings.address_text ||
+      whatsappContactUrl ||
+      instagramUrl ? (
+        <footer
+          style={{ borderColor: "var(--brand-border)" }}
+          className="mt-8 border-t px-4 py-6 text-center text-xs"
+        >
           {settings.features_json.footer_message ? (
             <p className="font-medium text-[var(--brand-text)]">
               {settings.features_json.footer_message}
             </p>
           ) : null}
           {settings.address_text ? (
-            <p className="mt-1">{settings.address_text}</p>
+            <p className="mt-1 opacity-75">{settings.address_text}</p>
+          ) : null}
+          {whatsappContactUrl || instagramUrl ? (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-3">
+              {whatsappContactUrl ? (
+                <a
+                  href={whatsappContactUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold hover:underline"
+                  style={{ color: "var(--brand-text)" }}
+                >
+                  <MessageCircle
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--brand-primary)" }}
+                  />
+                  Falar no WhatsApp
+                </a>
+              ) : null}
+              {instagramUrl ? (
+                <a
+                  href={instagramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold hover:underline"
+                  style={{ color: "var(--brand-text)" }}
+                >
+                  <Instagram
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--brand-secondary)" }}
+                  />
+                  Instagram
+                </a>
+              ) : null}
+            </div>
           ) : null}
         </footer>
       ) : null}

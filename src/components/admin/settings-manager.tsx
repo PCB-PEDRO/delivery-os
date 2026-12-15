@@ -2,11 +2,16 @@
 
 import * as React from "react";
 import {
+  AlertCircle,
   Check,
   Copy,
+  ExternalLink,
+  Instagram,
   Loader2,
+  MessageCircle,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Sparkles,
   Trash2,
@@ -19,11 +24,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { DEFAULT_STORE_SETTINGS } from "@/lib/domain/store-settings";
+import {
+  DEFAULT_STORE_SETTINGS,
+  normalizeInstagramInput,
+} from "@/lib/domain/store-settings";
 import type { IfoodConfigStatus } from "@/lib/ifood/config";
 import type { NinetyNineFoodConfigStatus } from "@/lib/integrations/99food/config";
 import { formatBRL } from "@/lib/utils/currency";
 import { buildThemeCssVariables, getContrastTextColor } from "@/lib/utils/theme";
+import { buildWhatsAppContactUrl } from "@/lib/utils/whatsapp";
 import type {
   ManualOverride,
   PaymentMethod,
@@ -55,13 +64,18 @@ export function SettingsManager({
   initialError = null,
 }: SettingsManagerProps) {
   const router = useRouter();
-  const [settings, setSettings] = React.useState<StoreSettings>(
-    initialSettings ?? DEFAULT_STORE_SETTINGS
+  const resolvedInitial = initialSettings ?? DEFAULT_STORE_SETTINGS;
+  const resolvedInitialBrands =
+    resolvedInitial.features_json.card_brands.join(", ");
+
+  const [settings, setSettings] = React.useState<StoreSettings>(resolvedInitial);
+  const [savedSnapshot, setSavedSnapshot] =
+    React.useState<StoreSettings>(resolvedInitial);
+  const [cardBrandsInput, setCardBrandsInput] = React.useState<string>(
+    resolvedInitialBrands
   );
-  const [cardBrandsInput, setCardBrandsInput] = React.useState<string>(() =>
-    (initialSettings ?? DEFAULT_STORE_SETTINGS).features_json.card_brands.join(
-      ", "
-    )
+  const [savedCardBrands, setSavedCardBrands] = React.useState<string>(
+    resolvedInitialBrands
   );
   const [loading, setLoading] = React.useState(!initialSettings);
   const [saving, setSaving] = React.useState(false);
@@ -70,6 +84,9 @@ export function SettingsManager({
     null
   );
   const [error, setError] = React.useState<string | null>(initialError);
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>(
+    {}
+  );
   const [savedNotice, setSavedNotice] = React.useState(false);
   const [ifoodConfig, setIfoodConfig] =
     React.useState<IfoodConfigStatus | null>(initialIfoodConfig);
@@ -107,8 +124,11 @@ export function SettingsManager({
         };
         if (!active) return;
         if (res.ok && data.settings) {
+          const brands = data.settings.features_json.card_brands.join(", ");
           setSettings(data.settings);
-          setCardBrandsInput(data.settings.features_json.card_brands.join(", "));
+          setSavedSnapshot(data.settings);
+          setCardBrandsInput(brands);
+          setSavedCardBrands(brands);
         } else if (!initialSettings && data.error) {
           setError(data.error);
         }
@@ -312,12 +332,28 @@ export function SettingsManager({
     });
   };
 
+  const isDirty = React.useMemo(() => {
+    return (
+      JSON.stringify(settings) !== JSON.stringify(savedSnapshot) ||
+      cardBrandsInput !== savedCardBrands
+    );
+  }, [settings, savedSnapshot, cardBrandsInput, savedCardBrands]);
+
+  const handleDiscard = () => {
+    setSettings(savedSnapshot);
+    setCardBrandsInput(savedCardBrands);
+    setError(null);
+    setFieldErrors({});
+    setSavedNotice(false);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     setError(null);
+    setFieldErrors({});
     setSavedNotice(false);
 
     const parsedCardBrands = cardBrandsInput
@@ -383,18 +419,23 @@ export function SettingsManager({
       const data = (await res.json().catch(() => ({}))) as {
         settings?: StoreSettings;
         error?: string;
+        fieldErrors?: Record<string, string>;
       };
       if (!res.ok) {
         setError(data.error ?? "Erro ao salvar personalização.");
+        setFieldErrors(data.fieldErrors ?? {});
         return;
       }
       if (data.settings) {
+        const nextBrands = data.settings.features_json.card_brands.join(", ");
         setSettings(data.settings);
-        setCardBrandsInput(data.settings.features_json.card_brands.join(", "));
+        setSavedSnapshot(data.settings);
+        setCardBrandsInput(nextBrands);
+        setSavedCardBrands(nextBrands);
       }
       setSavedNotice(true);
       router.refresh();
-      setTimeout(() => setSavedNotice(false), 3500);
+      setTimeout(() => setSavedNotice(false), 6000);
     } catch {
       setError("Erro de conexão ao salvar personalização.");
     } finally {
@@ -404,6 +445,10 @@ export function SettingsManager({
   };
 
   const previewVars = buildThemeCssVariables(settings.theme_json);
+  const previewWhatsappUrl = buildWhatsAppContactUrl(settings.whatsapp);
+  const previewInstagram = normalizeInstagramInput(settings.instagram_url);
+  const previewInstagramUrl =
+    previewInstagram.ok && previewInstagram.value ? previewInstagram.value : null;
 
   if (loading) {
     return (
@@ -414,53 +459,80 @@ export function SettingsManager({
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-6">
+    <form onSubmit={handleSave} className="space-y-6 pb-24">
       <div className="flex flex-col gap-3 rounded-xl border border-black/10 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-semibold text-gray-900">
             Personalização White-Label & Regras da Loja
           </h1>
           <p className="text-xs text-gray-500">
-            Cores, layout, horários, pagamentos e cupom refletidos em tempo real
-            na vitrine.
+            Cores, layout, redes sociais, horários, pagamentos e cupom
+            refletidos em tempo real na vitrine.
           </p>
         </div>
 
-        <Button type="submit" disabled={saving}>
-          {saving ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Salvando...
-            </>
-          ) : savedNotice ? (
-            <>
-              <Check className="h-4 w-4" />
-              Salvo!
-            </>
-          ) : (
-            <>
-              <Save className="h-4 w-4" />
-              Salvar Alterações
-            </>
-          )}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" asChild>
+            <a href="/" target="_blank" rel="noopener noreferrer">
+              <ExternalLink className="h-4 w-4" />
+              Ver vitrine
+            </a>
+          </Button>
+
+          <Button
+            type="submit"
+            disabled={saving}
+            data-testid="save-settings-header-btn"
+            className="bg-emerald-600 text-white hover:bg-emerald-700"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Salvando...
+              </>
+            ) : savedNotice && !isDirty ? (
+              <>
+                <Check className="h-4 w-4" />
+                Salvo!
+              </>
+            ) : (
+              <>
+                <Save className="h-4 w-4" />
+                Salvar alterações
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {error ? (
         <div
           role="alert"
-          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
+          className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
         >
-          {error}
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
         </div>
       ) : null}
 
-      {savedNotice ? (
+      {savedNotice && !isDirty ? (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800"
         >
-          Personalização salva e aplicada na vitrine, cardápio QR e rastreamento!
+          <span>
+            Alterações salvas e aplicadas na loja (vitrine, cardápio QR e
+            rastreamento)!
+          </span>
+          <a
+            href="/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-semibold underline"
+          >
+            Ver vitrine
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
         </div>
       ) : null}
 
@@ -581,15 +653,34 @@ export function SettingsManager({
                     setSettings((p) => ({ ...p, name: e.target.value }))
                   }
                 />
+                {fieldErrors.name ? (
+                  <p className="mt-1 text-[11px] text-rose-600">
+                    {fieldErrors.name}
+                  </p>
+                ) : null}
               </div>
               <div>
-                <Label className="mb-1">WhatsApp de Pedidos *</Label>
+                <Label className="mb-1">WhatsApp de Pedidos e Contato</Label>
                 <Input
+                  placeholder="(82) 99999-9999 ou +55 82 99999-9999"
                   value={settings.whatsapp}
                   onChange={(e) =>
                     setSettings((p) => ({ ...p, whatsapp: e.target.value }))
                   }
                 />
+                {fieldErrors.whatsapp ? (
+                  <p className="mt-1 text-[11px] text-rose-600">
+                    {fieldErrors.whatsapp}
+                  </p>
+                ) : previewWhatsappUrl ? (
+                  <p className="mt-1 truncate text-[11px] text-emerald-700">
+                    Link gerado: {previewWhatsappUrl}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-gray-400">
+                    Deixe vazio para ocultar o botão de WhatsApp.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -614,8 +705,9 @@ export function SettingsManager({
                 />
               </div>
               <div>
-                <Label className="mb-1">Instagram URL</Label>
+                <Label className="mb-1">Instagram (@usuario ou URL)</Label>
                 <Input
+                  placeholder="@sualoja ou https://instagram.com/sualoja"
                   value={settings.instagram_url}
                   onChange={(e) =>
                     setSettings((p) => ({
@@ -624,6 +716,23 @@ export function SettingsManager({
                     }))
                   }
                 />
+                {fieldErrors.instagram_url ? (
+                  <p className="mt-1 text-[11px] text-rose-600">
+                    {fieldErrors.instagram_url}
+                  </p>
+                ) : settings.instagram_url.trim() && !previewInstagram.ok ? (
+                  <p className="mt-1 text-[11px] text-amber-700">
+                    {previewInstagram.error}
+                  </p>
+                ) : previewInstagramUrl ? (
+                  <p className="mt-1 truncate text-[11px] text-emerald-700">
+                    Link gerado: {previewInstagramUrl}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-gray-400">
+                    Deixe vazio para ocultar o botão de Instagram.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1404,7 +1513,18 @@ export function SettingsManager({
               }}
               className="mx-auto w-full max-w-[320px] overflow-hidden rounded-2xl border border-black/10 shadow-sm"
             >
-              <div className="h-20 w-full bg-zinc-800 relative">
+              <div
+                className="h-1.5 w-full"
+                style={{ backgroundColor: "var(--brand-primary)" }}
+              />
+              <div
+                className="relative h-20 w-full"
+                style={{
+                  background: !settings.banner_url
+                    ? "linear-gradient(135deg, var(--brand-primary), var(--brand-secondary))"
+                    : "#27272A",
+                }}
+              >
                 {settings.banner_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -1416,14 +1536,22 @@ export function SettingsManager({
               </div>
 
               <div
+                style={
+                  settings.theme_json.header_style === "dark"
+                    ? undefined
+                    : {
+                        backgroundColor: "var(--brand-surface)",
+                        color: "var(--brand-text)",
+                      }
+                }
                 className={`-mt-3 rounded-t-2xl px-3 pb-3 text-center ${
                   settings.theme_json.header_style === "dark"
                     ? "bg-zinc-950 text-white"
-                    : "bg-white text-gray-800"
+                    : ""
                 }`}
               >
                 <div
-                  className="mx-auto -mt-7 h-14 w-14 overflow-hidden rounded-full ring-2 ring-white"
+                  className="mx-auto -mt-7 flex h-14 w-14 items-center justify-center overflow-hidden rounded-full ring-2 ring-white"
                   style={{
                     background:
                       "linear-gradient(to top, #ffffff, var(--brand-primary))",
@@ -1436,7 +1564,14 @@ export function SettingsManager({
                       alt="Logo preview"
                       className="h-full w-full object-cover"
                     />
-                  ) : null}
+                  ) : (
+                    <span
+                      className="text-base font-bold"
+                      style={{ color: "var(--brand-primary-foreground)" }}
+                    >
+                      {(settings.name.trim().charAt(0) || "L").toUpperCase()}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1.5 text-sm font-semibold">
                   {settings.name || "Nome da Loja"}
@@ -1446,7 +1581,35 @@ export function SettingsManager({
                     {settings.description}
                   </p>
                 ) : null}
-                <p className="mt-1 text-[11px] font-semibold text-emerald-600">
+                {previewWhatsappUrl || previewInstagramUrl ? (
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                    {previewWhatsappUrl ? (
+                      <span
+                        style={{
+                          backgroundColor: "var(--brand-primary)",
+                          color: "var(--brand-primary-foreground)",
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                      >
+                        <MessageCircle className="h-2.5 w-2.5" />
+                        WhatsApp
+                      </span>
+                    ) : null}
+                    {previewInstagramUrl ? (
+                      <span
+                        style={{
+                          backgroundColor: "var(--brand-secondary)",
+                          color: "var(--brand-secondary-foreground)",
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                      >
+                        <Instagram className="h-2.5 w-2.5" />
+                        Instagram
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                <p className="mt-1.5 text-[11px] font-semibold text-emerald-600">
                   {settings.is_open ? "Aberto agora" : "Fechado"}
                 </p>
                 <p className="mt-0.5 text-[10px] opacity-75">
@@ -1483,12 +1646,30 @@ export function SettingsManager({
                   {[1, 2].map((n) => (
                     <div
                       key={n}
-                      className="rounded-lg border border-black/[0.06] bg-white p-2 text-left text-gray-800"
+                      style={{
+                        backgroundColor: "var(--brand-surface)",
+                        borderColor: "var(--brand-border)",
+                        color: "var(--brand-text)",
+                      }}
+                      className="rounded-lg border p-2 text-left"
                     >
-                      <p className="text-xs font-medium">
-                        Produto Exemplo {n}
-                      </p>
-                      <p className="mt-1 text-xs">R$ 29,90</p>
+                      <div className="flex items-center justify-between gap-1">
+                        <p className="text-xs font-medium">
+                          Produto {n}
+                        </p>
+                        {n === 1 ? (
+                          <span
+                            style={{
+                              backgroundColor: "var(--brand-secondary)",
+                              color: "var(--brand-secondary-foreground)",
+                            }}
+                            className="rounded px-1 py-0.5 text-[8px] font-semibold"
+                          >
+                            Mais Pedido
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs font-semibold">R$ 29,90</p>
                     </div>
                   ))}
                 </div>
@@ -1514,6 +1695,88 @@ export function SettingsManager({
           </div>
         </div>
       </div>
+
+      {/* Sticky Explicit Save Bar */}
+      {isDirty || saving || Boolean(error) || savedNotice ? (
+        <div
+          data-testid="sticky-save-bar"
+          className="sticky bottom-3 z-30 mx-auto max-w-5xl rounded-2xl border border-black/15 bg-zinc-950 px-4 py-3 text-white shadow-xl"
+        >
+          {error ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-rose-300">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span className="truncate">{error}</span>
+              </div>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={saving}
+                className="bg-emerald-600 text-white hover:bg-emerald-700"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? "Salvando..." : "Salvar alterações"}
+              </Button>
+            </div>
+          ) : savedNotice && !isDirty ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
+                <Check className="h-4 w-4 shrink-0" />
+                <span>Alterações salvas e aplicadas na loja!</span>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                asChild
+                className="border-white/20 bg-white/10 text-white hover:bg-white/20"
+              >
+                <a href="/" target="_blank" rel="noopener noreferrer">
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Ver vitrine
+                </a>
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs font-medium text-amber-300">
+                Você tem alterações não salvas
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={handleDiscard}
+                  className="border-white/20 bg-transparent text-zinc-200 hover:bg-white/10"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Descartar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={saving}
+                  data-testid="save-settings-sticky-btn"
+                  className="bg-emerald-600 text-white hover:bg-emerald-700"
+                >
+                  {saving ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Salvando...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-4 w-4" />
+                      Salvar alterações
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : null}
     </form>
   );
 }

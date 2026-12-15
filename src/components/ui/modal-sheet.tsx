@@ -73,18 +73,25 @@ export function SideDrawer({
             className
           )}
         >
-          <div className="flex items-center justify-between border-b border-black/12 bg-white px-4 py-3">
+          <div
+            style={{
+              backgroundColor: "var(--brand-surface, #ffffff)",
+              borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
+              color: "var(--brand-text, #1f2937)",
+            }}
+            className="flex items-center justify-between border-b px-4 py-3"
+          >
             <div className="min-w-0">
-              <DialogPrimitive.Title className="truncate text-lg font-medium text-gray-800">
+              <DialogPrimitive.Title className="truncate text-lg font-medium">
                 {title}
               </DialogPrimitive.Title>
-              <DialogPrimitive.Description className="text-xs text-gray-500">
+              <DialogPrimitive.Description className="text-xs opacity-70">
                 {description ?? "Revise seus itens e finalize o pedido"}
               </DialogPrimitive.Description>
             </div>
             <DialogPrimitive.Close
               aria-label="Fechar sacola"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-600 transition hover:bg-gray-100 cursor-pointer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:opacity-100 cursor-pointer"
             >
               <X className="h-5 w-5" />
             </DialogPrimitive.Close>

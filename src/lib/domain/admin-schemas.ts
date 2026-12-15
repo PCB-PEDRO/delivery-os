@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { isSafeAssetUrl, isSafeExternalUrl } from "@/lib/domain/store-settings";
+import {
+  isSafeAssetUrl,
+  normalizeInstagramInput,
+} from "@/lib/domain/store-settings";
+import {
+  normalizeBrazilWhatsAppDigits,
+  sanitizePhoneDigits,
+} from "@/lib/utils/whatsapp";
 
 const hexColorSchema = z
   .string()
@@ -7,25 +14,50 @@ const hexColorSchema = z
   .regex(/^#[0-9a-fA-F]{6}$/, "Informe uma cor hex válida (#RRGGBB).")
   .transform((val) => val.toUpperCase());
 
-const safeAssetUrlSchema = z
+const safeAssetUrlBaseSchema = z
   .string()
   .trim()
   .max(500, "URL de imagem muito longa.")
-  .default("")
   .refine(
     isSafeAssetUrl,
     "URL de imagem inválida. Use um caminho interno (/...) ou endereço http(s)://."
   );
 
-const safeExternalUrlSchema = z
+const safeAssetUrlSchema = safeAssetUrlBaseSchema.default("");
+
+const safeInstagramSchema = z
   .string()
   .trim()
-  .max(300, "URL muito longa.")
-  .default("")
-  .refine(
-    isSafeExternalUrl,
-    "URL inválida. Use um endereço seguro começando com http:// ou https://."
-  );
+  .max(300, "URL do Instagram muito longa.")
+  .transform((val, ctx) => {
+    const res = normalizeInstagramInput(val);
+    if (!res.ok) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: res.error,
+      });
+      return z.NEVER;
+    }
+    return res.value;
+  });
+
+const whatsappFieldSchema = z
+  .string()
+  .trim()
+  .max(30, "Número de WhatsApp muito longo.")
+  .transform((val, ctx) => {
+    if (!val) return "";
+    const digits = sanitizePhoneDigits(val);
+    if (digits.length < 8 || digits.length > 15) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "WhatsApp inválido. Informe DDD + número (ex: (82) 99999-9999).",
+      });
+      return z.NEVER;
+    }
+    return normalizeBrazilWhatsAppDigits(val);
+  });
 
 const timeHHmmSchema = z
   .string()
@@ -144,8 +176,8 @@ export const storeSettingsUpdateSchema = z
     logo_url: safeAssetUrlSchema,
     banner_url: safeAssetUrlSchema,
     favicon_url: safeAssetUrlSchema,
-    whatsapp: z.string().trim().min(8, "WhatsApp inválido.").max(25),
-    instagram_url: safeExternalUrlSchema,
+    whatsapp: whatsappFieldSchema,
+    instagram_url: safeInstagramSchema.default(""),
     address_text: z.string().trim().max(300).default(""),
     is_open: z.boolean(),
     manual_override: z.enum(["AUTO", "FORCE_OPEN", "FORCE_CLOSED"]),
@@ -230,6 +262,88 @@ export const storeSettingsUpdateSchema = z
       });
     }
   });
+
+const promoBannerItemSchema = z.object({
+  id: z.string().trim().min(1).max(60),
+  title: z.string().trim().min(1, "Título do banner obrigatório.").max(100),
+  subtitle: z.string().trim().max(200).default(""),
+  badge: z.string().trim().max(40).optional(),
+  highlight: z.string().trim().max(40).optional(),
+});
+
+const openingHourSlotSchema = z.object({
+  day: z.union([
+    z.literal(0),
+    z.literal(1),
+    z.literal(2),
+    z.literal(3),
+    z.literal(4),
+    z.literal(5),
+    z.literal(6),
+  ]),
+  enabled: z.boolean(),
+  open: timeHHmmSchema,
+  close: timeHHmmSchema,
+});
+
+export const storeSettingsPatchSchema = z
+  .object({
+    name: z.string().trim().min(2, "Nome da loja obrigatório.").max(100),
+    description: z.string().trim().max(300),
+    logo_url: safeAssetUrlBaseSchema,
+    banner_url: safeAssetUrlBaseSchema,
+    favicon_url: safeAssetUrlBaseSchema,
+    whatsapp: whatsappFieldSchema,
+    instagram_url: safeInstagramSchema,
+    address_text: z.string().trim().max(300),
+    is_open: z.boolean(),
+    manual_override: z.enum(["AUTO", "FORCE_OPEN", "FORCE_CLOSED"]),
+    opening_hours_json: z
+      .array(openingHourSlotSchema)
+      .length(7, "Informe os 7 dias da semana."),
+    min_order_value: z.number().min(0),
+    free_delivery_min_value: z.number().min(0).nullable(),
+    auto_accept_ifood: z.boolean(),
+    ninety_nine_food_enabled: z.boolean(),
+    ninety_nine_food_store_id: z
+      .string()
+      .trim()
+      .max(120)
+      .nullable()
+      .transform((val) => (val && val.length > 0 ? val : null)),
+    ninety_nine_food_auto_accept: z.boolean(),
+    theme_json: z
+      .object({
+        primary_color: hexColorSchema,
+        primary_contrast_color: hexColorSchema,
+        secondary_color: hexColorSchema,
+        background_color: hexColorSchema,
+        text_color: hexColorSchema,
+        header_style: z.enum(["light", "dark"]),
+        layout_mode: z.enum(["list", "grid"]),
+        show_featured: z.boolean(),
+        show_promo_banners: z.boolean(),
+        promo_banners: z.array(promoBannerItemSchema).max(10),
+      })
+      .partial(),
+    features_json: z
+      .object({
+        enable_delivery: z.boolean(),
+        enable_pickup: z.boolean(),
+        enable_dine_in: z.boolean(),
+        enable_coupons: z.boolean(),
+        payment_methods: z
+          .array(z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]))
+          .min(1, "Selecione ao menos 1 forma de pagamento."),
+        card_brands: z.array(z.string().trim().min(1)),
+        pix_key: z.string().trim().max(200),
+        receipt_footer_text: z.string().trim().max(300),
+        closed_message: z.string().trim().max(300),
+        footer_message: z.string().trim().max(200),
+      })
+      .partial(),
+  })
+  .partial();
 
 export const updateOrderAdminSchema = z.object({
   status: z

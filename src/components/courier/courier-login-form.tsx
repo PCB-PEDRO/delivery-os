@@ -117,7 +117,7 @@ export function CourierLoginForm() {
             id="courier-email"
             type="email"
             autoComplete="email"
-            placeholder="motoboy@delisburger.com.br"
+            placeholder="motoboy@loja.com.br"
             className="min-h-[48px] border-zinc-700 bg-zinc-950 text-white placeholder:text-zinc-500"
             {...register("email")}
           />

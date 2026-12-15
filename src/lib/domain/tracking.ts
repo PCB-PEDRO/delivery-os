@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { roundCurrency } from "@/lib/utils/currency";
-import { sanitizePhoneDigits } from "@/lib/utils/whatsapp";
+import { normalizeBrazilWhatsAppDigits } from "@/lib/utils/whatsapp";
 import type {
   OrderDeliveryType,
   OrderPaymentMethod,
@@ -135,6 +135,7 @@ export interface PublicTrackedStore {
   primaryColor: string;
   secondaryColor: string;
   backgroundColor: string;
+  textColor: string;
   whatsapp: string | null;
 }
 
@@ -222,7 +223,7 @@ export function sanitizeOrderTrackingPayload({
   const updatedAt =
     sanitizedLocation?.updatedAt ?? order.delivered_at ?? order.created_at;
 
-  const whatsappDigits = sanitizePhoneDigits(store.whatsapp ?? "");
+  const whatsappDigits = normalizeBrazilWhatsAppDigits(store.whatsapp ?? "");
 
   return {
     orderNumber: Number(order.display_number),
@@ -253,6 +254,7 @@ export function sanitizeOrderTrackingPayload({
       primaryColor: store.theme_json.primary_color,
       secondaryColor: store.theme_json.secondary_color,
       backgroundColor: store.theme_json.background_color,
+      textColor: store.theme_json.text_color,
       whatsapp: whatsappDigits.length >= 10 ? whatsappDigits : null,
     },
     courier: canExposeCourier

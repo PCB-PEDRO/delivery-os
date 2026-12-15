@@ -14,6 +14,44 @@ export interface FetchStoreSettingsResult {
   error?: string;
 }
 
+interface QueryResponse {
+  data: Record<string, unknown> | null;
+  error: { message: string; code?: string } | null;
+}
+
+interface OrderableSelectQuery {
+  order?: (
+    column: string,
+    opts?: { ascending?: boolean }
+  ) => OrderableSelectQuery;
+  limit: (count: number) => {
+    maybeSingle: () => Promise<QueryResponse>;
+  };
+}
+
+/**
+ * Fetches the canonical singleton row from `public.store_settings` deterministically
+ * (`ORDER BY updated_at DESC, id ASC LIMIT 1`), preventing drift if duplicate rows exist.
+ */
+export async function queryCanonicalStoreSettingsRow(
+  client: {
+    from: (table: string) => { select: (columns: string) => OrderableSelectQuery };
+  },
+  columns = "*"
+): Promise<QueryResponse> {
+  const baseQuery = client.from("store_settings").select(columns);
+  const firstOrder =
+    typeof baseQuery.order === "function"
+      ? baseQuery.order("updated_at", { ascending: false })
+      : baseQuery;
+  const secondOrder =
+    typeof firstOrder.order === "function"
+      ? firstOrder.order("id", { ascending: true })
+      : firstOrder;
+
+  return secondOrder.limit(1).maybeSingle();
+}
+
 /**
  * Fetches `public.store_settings` without relying on Next.js `cookies()`,
  * making it safe for `generateMetadata`, `generateViewport`, `manifest.ts`,
@@ -50,11 +88,10 @@ export async function fetchStoreSettingsFromDb(): Promise<FetchStoreSettingsResu
       },
     });
 
-    const { data, error } = await client
-      .from("store_settings")
-      .select("*")
-      .limit(1)
-      .maybeSingle();
+    const { data, error } = await queryCanonicalStoreSettingsRow(
+      client as unknown as Parameters<typeof queryCanonicalStoreSettingsRow>[0],
+      "*"
+    );
 
     if (error) {
       console.error("[store-settings] Erro ao consultar store_settings:", error);
@@ -73,7 +110,7 @@ export async function fetchStoreSettingsFromDb(): Promise<FetchStoreSettingsResu
     }
 
     return {
-      settings: normalizeStoreSettings(data as Record<string, unknown>),
+      settings: normalizeStoreSettings(data),
       found: true,
     };
   } catch (err) {

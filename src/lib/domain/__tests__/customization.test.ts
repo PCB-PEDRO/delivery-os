@@ -2,10 +2,18 @@ import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   isSafeAssetUrl,
-  isSafeExternalUrl,
+  isSafeInstagramUrl,
+  normalizeInstagramInput,
   normalizeStoreSettings,
 } from "@/lib/domain/store-settings";
 import { mockStoreSettings } from "@/lib/mock-data";
+import { buildThemeCssVariables } from "@/lib/utils/theme";
+import {
+  buildWhatsAppContactUrl,
+  buildWhatsAppOrderUrl,
+  formatPhoneBR,
+  normalizeBrazilWhatsAppDigits,
+} from "@/lib/utils/whatsapp";
 
 const mockRequireAdminApi = vi.fn();
 const mockAdminFrom = vi.fn();
@@ -41,8 +49,8 @@ function buildValidSettingsPayload(overrides: Record<string, unknown> = {}) {
     logo_url: "https://cdn.example.com/logo.png",
     banner_url: "https://cdn.example.com/banner.jpg",
     favicon_url: "/images/favicon-custom.png",
-    whatsapp: "82999990000",
-    instagram_url: "https://instagram.com/burgerreal",
+    whatsapp: "(82) 99999-0000",
+    instagram_url: "@burgerreal",
     address_text: "Rua das Flores, 100 — Centro",
     is_open: true,
     manual_override: "AUTO",
@@ -109,7 +117,10 @@ describe("Store customization & white-label persistence", () => {
 
     mockRequireAdminApi.mockResolvedValue({
       ok: false,
-      response: NextResponse.json({ error: "Acesso restrito a administradores." }, { status: 403 }),
+      response: NextResponse.json(
+        { error: "Acesso restrito a administradores." },
+        { status: 403 }
+      ),
     });
 
     const attendantRes = await patchCustomizationRoute(
@@ -123,46 +134,104 @@ describe("Store customization & white-label persistence", () => {
     expect(mockAdminFrom).not.toHaveBeenCalled();
   });
 
-  it("rejects invalid hex colors and unsafe URLs (javascript:, data:, protocol-relative) with 400", async () => {
+  it("normalizes WhatsApp (masks, +55, DDD 55) and Instagram (@handle, domain, full URL) safely", () => {
+    expect(normalizeBrazilWhatsAppDigits("(82) 99999-8888")).toBe(
+      "5582999998888"
+    );
+    expect(normalizeBrazilWhatsAppDigits("+55 82 99999-8888")).toBe(
+      "5582999998888"
+    );
+    // Area code 55 (Rio Grande do Sul) must still receive country code 55 without stripping DDD 55
+    expect(normalizeBrazilWhatsAppDigits("(55) 99999-8888")).toBe(
+      "5555999998888"
+    );
+    expect(formatPhoneBR("5582999998888")).toBe("(82) 99999-8888");
+    expect(buildWhatsAppContactUrl("(82) 99999-8888", "Oi")).toBe(
+      "https://wa.me/5582999998888?text=Oi"
+    );
+    expect(buildWhatsAppOrderUrl("+55 (82) 99999-8888", "Pedido")).toBe(
+      "https://wa.me/5582999998888?text=Pedido"
+    );
+    expect(buildWhatsAppContactUrl("")).toBeNull();
+
+    expect(normalizeInstagramInput("@minhaloja.al")).toEqual({
+      ok: true,
+      value: "https://instagram.com/minhaloja.al",
+    });
+    expect(normalizeInstagramInput("instagram.com/minhaloja")).toEqual({
+      ok: true,
+      value: "https://instagram.com/minhaloja",
+    });
+    expect(normalizeInstagramInput("https://instagram.com/minhaloja")).toEqual({
+      ok: true,
+      value: "https://instagram.com/minhaloja",
+    });
+    expect(normalizeInstagramInput("javascript:alert(1)").ok).toBe(false);
+    expect(normalizeInstagramInput("data:text/html,<script>").ok).toBe(false);
+    expect(normalizeInstagramInput("//evil.com/phish").ok).toBe(false);
+  });
+
+  it("rejects invalid hex colors and unsafe URLs with 400 and fieldErrors", async () => {
     mockRequireAdminApi.mockResolvedValue({
       ok: true,
       user: { id: "admin-1" },
       profile: { id: "admin-1", role: "ADMIN", active: true },
     });
 
+    const storedRow: Record<string, unknown> = buildValidSettingsPayload({
+      id: "singleton-1",
+    });
+    const updateSpy = vi.fn();
+
+    mockAdminFrom.mockImplementation((table: string) => {
+      if (table !== "store_settings") return {};
+      return {
+        select: () => ({
+          order: () => ({
+            order: () => ({
+              limit: () => ({
+                maybeSingle: async () => ({ data: storedRow, error: null }),
+              }),
+            }),
+          }),
+        }),
+        update: updateSpy,
+      };
+    });
+
     expect(isSafeAssetUrl("javascript:alert(1)")).toBe(false);
-    expect(isSafeAssetUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
+    expect(isSafeAssetUrl("data:text/html,<script>alert(1)</script>")).toBe(
+      false
+    );
     expect(isSafeAssetUrl("//evil.com/x.png")).toBe(false);
     expect(isSafeAssetUrl("/images/logo.png")).toBe(true);
     expect(isSafeAssetUrl("https://cdn.example.com/logo.png")).toBe(true);
-    expect(isSafeExternalUrl("javascript:void(0)")).toBe(false);
-    expect(isSafeExternalUrl("https://instagram.com/loja")).toBe(true);
+    expect(isSafeInstagramUrl("javascript:void(0)")).toBe(false);
+    expect(isSafeInstagramUrl("@loja_valida")).toBe(true);
 
     const badHexRes = await patchSettingsRoute(
       new Request("http://localhost:3000/api/admin/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          buildValidSettingsPayload({
-            theme_json: {
-              ...buildValidSettingsPayload().theme_json,
-              primary_color: "red",
-            },
-          })
-        ),
+        body: JSON.stringify({
+          theme_json: { primary_color: "red" },
+        }),
       })
     );
     expect(badHexRes.status).toBe(400);
+    const badHexBody = (await badHexRes.json()) as {
+      error: string;
+      fieldErrors?: Record<string, string>;
+    };
+    expect(badHexBody.fieldErrors?.["theme_json.primary_color"]).toBeTruthy();
 
     const xssLogoRes = await patchSettingsRoute(
       new Request("http://localhost:3000/api/admin/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          buildValidSettingsPayload({
-            logo_url: "javascript:alert(1)",
-          })
-        ),
+        body: JSON.stringify({
+          logo_url: "javascript:alert(1)",
+        }),
       })
     );
     expect(xssLogoRes.status).toBe(400);
@@ -171,80 +240,124 @@ describe("Store customization & white-label persistence", () => {
       new Request("http://localhost:3000/api/admin/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          buildValidSettingsPayload({
-            instagram_url: "javascript:alert(document.cookie)",
-          })
-        ),
+        body: JSON.stringify({
+          instagram_url: "javascript:alert(document.cookie)",
+        }),
       })
     );
     expect(xssInstagramRes.status).toBe(400);
-    expect(mockAdminFrom).not.toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 
-  it("persists all customization fields as ADMIN, recalculates contrast, revalidates routes, and returns no-store", async () => {
+  it("persists all colors, WhatsApp, Instagram and preserves sibling keys on partial PATCH without duplicating singleton rows", async () => {
     mockRequireAdminApi.mockResolvedValue({
       ok: true,
       user: { id: "admin-1" },
       profile: { id: "admin-1", role: "ADMIN", active: true },
     });
 
-    let storedRow: Record<string, unknown> | null = {
-      id: "00000000-0000-4000-8000-000000000001",
+    const canonicalId = "00000000-0000-4000-8000-000000000001";
+    let storedRow: Record<string, unknown> = {
+      id: canonicalId,
+      ...buildValidSettingsPayload({
+        whatsapp: "5582999887766",
+        instagram_url: "https://instagram.com/original",
+      }),
     };
+    const orderCalls: Array<[string, boolean | undefined]> = [];
+    const insertSpy = vi.fn();
+    const updateEqSpy = vi.fn();
 
     mockAdminFrom.mockImplementation((table: string) => {
       if (table !== "store_settings") return {};
       return {
         select: () => ({
-          limit: () => ({
-            maybeSingle: async () => ({ data: storedRow, error: null }),
-          }),
-        }),
-        update: (payload: Record<string, unknown>) => ({
-          eq: () => ({
-            select: () => ({
-              single: async () => {
-                storedRow = { id: "00000000-0000-4000-8000-000000000001", ...payload };
-                return { data: storedRow, error: null };
+          order: (col1: string, opts1?: { ascending?: boolean }) => {
+            orderCalls.push([col1, opts1?.ascending]);
+            return {
+              order: (col2: string, opts2?: { ascending?: boolean }) => {
+                orderCalls.push([col2, opts2?.ascending]);
+                return {
+                  limit: () => ({
+                    maybeSingle: async () => ({ data: storedRow, error: null }),
+                  }),
+                };
               },
-            }),
-          }),
+            };
+          },
+        }),
+        insert: insertSpy,
+        update: (payload: Record<string, unknown>) => ({
+          eq: (col: string, val: string) => {
+            updateEqSpy(col, val);
+            return {
+              select: () => ({
+                single: async () => {
+                  storedRow = { id: canonicalId, ...payload };
+                  return { data: storedRow, error: null };
+                },
+              }),
+            };
+          },
         }),
       };
     });
 
-    const payload = buildValidSettingsPayload({
-      description: "",
-      theme_json: {
-        ...buildValidSettingsPayload().theme_json,
-        primary_color: "#ffffff", // light color -> should compute dark foreground #111827
-      },
-    });
-
-    const res = await patchSettingsRoute(
-      new Request("http://localhost:3000/api/admin/settings", {
+    // Partial PATCH updating only colors, WhatsApp (with mask) and Instagram (@handle)
+    const partialRes = await patchCustomizationRoute(
+      new Request("http://localhost:3000/api/admin/customization", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          whatsapp: "+55 (82) 98888-7777",
+          instagram_url: "@nova_hamburgueria",
+          theme_json: {
+            primary_color: "#e11d48",
+            secondary_color: "#0f172a",
+            background_color: "#09090b",
+            text_color: "#fafafa",
+          },
+        }),
       })
     );
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.headers.get("Cache-Control")).toContain("no-store");
+    expect(insertSpy).not.toHaveBeenCalled();
+    expect(updateEqSpy).toHaveBeenCalledWith("id", canonicalId);
+    expect(orderCalls).toEqual([
+      ["updated_at", false],
+      ["id", true],
+    ]);
 
-    const body = (await res.json()) as { settings: ReturnType<typeof normalizeStoreSettings> };
+    const body = (await partialRes.json()) as {
+      settings: ReturnType<typeof normalizeStoreSettings>;
+    };
+    // Updated fields
+    expect(body.settings.whatsapp).toBe("5582988887777");
+    expect(body.settings.instagram_url).toBe(
+      "https://instagram.com/nova_hamburgueria"
+    );
+    expect(body.settings.theme_json.primary_color).toBe("#E11D48");
+    expect(body.settings.theme_json.secondary_color).toBe("#0F172A");
+    expect(body.settings.theme_json.background_color).toBe("#09090B");
+    expect(body.settings.theme_json.text_color).toBe("#FAFAFA");
+    expect(body.settings.theme_json.primary_contrast_color).toBe("#FFFFFF");
+
+    // Sibling keys inside theme_json and features_json MUST be preserved
     expect(body.settings.name).toBe("Burger Real DB");
-    expect(body.settings.description).toBe(""); // blank string preserved, not overwritten by mock
-    expect(body.settings.favicon_url).toBe("/images/favicon-custom.png");
-    expect(body.settings.ninety_nine_food_enabled).toBe(true);
-    expect(body.settings.ninety_nine_food_store_id).toBe("store_99_real");
-    expect(body.settings.ninety_nine_food_auto_accept).toBe(true);
-    expect(body.settings.features_json.footer_message).toBe("Burger Real • Maceió - AL");
-    expect(body.settings.features_json.card_brands).toEqual(["Visa", "Mastercard"]);
-    expect(body.settings.theme_json.primary_color).toBe("#FFFFFF");
-    expect(body.settings.theme_json.primary_contrast_color).toBe("#111827");
+    expect(body.settings.theme_json.layout_mode).toBe("grid");
+    expect(body.settings.theme_json.header_style).toBe("dark");
+    expect(body.settings.theme_json.show_promo_banners).toBe(true);
     expect(body.settings.theme_json.promo_banners).toHaveLength(1);
+    expect(body.settings.features_json.pix_key).toBe("pix@burgerreal.com.br");
+    expect(body.settings.features_json.footer_message).toBe(
+      "Burger Real • Maceió - AL"
+    );
+    expect(body.settings.features_json.card_brands).toEqual([
+      "Visa",
+      "Mastercard",
+    ]);
 
     expect(mockRevalidatePath).toHaveBeenCalledWith("/", "layout");
     expect(mockRevalidatePath).toHaveBeenCalledWith("/");
@@ -258,15 +371,16 @@ describe("Store customization & white-label persistence", () => {
     const getBody = (await getRes.json()) as {
       settings: ReturnType<typeof normalizeStoreSettings>;
     };
-    expect(getBody.settings.name).toBe("Burger Real DB");
-    expect(getBody.settings.description).toBe("");
-    expect(getBody.settings.favicon_url).toBe("/images/favicon-custom.png");
+    expect(getBody.settings.whatsapp).toBe("5582988887777");
+    expect(getBody.settings.instagram_url).toBe(
+      "https://instagram.com/nova_hamburgueria"
+    );
 
     const getCustomRes = await getCustomizationRoute();
     expect(getCustomRes.status).toBe(200);
   });
 
-  it("normalizes store_settings preserving empty strings and computing contrast color", () => {
+  it("generates adaptive CSS surface variables for light and dark backgrounds and preserves empty strings", () => {
     const normalized = normalizeStoreSettings({
       id: "store-1",
       name: "Minha Loja",
@@ -274,7 +388,7 @@ describe("Store customization & white-label persistence", () => {
       logo_url: "",
       banner_url: "",
       favicon_url: "",
-      whatsapp: "82988887777",
+      whatsapp: "",
       instagram_url: "",
       address_text: "",
       is_open: false,
@@ -282,10 +396,10 @@ describe("Store customization & white-label persistence", () => {
       min_order_value: "15.50",
       free_delivery_min_value: null,
       theme_json: {
-        primary_color: "#111827",
+        primary_color: "#FFFFFF",
         secondary_color: "#ecb90b",
-        background_color: "#ffffff",
-        text_color: "#111827",
+        background_color: "#09090B",
+        text_color: "#FAFAFA",
         header_style: "dark",
         layout_mode: "grid",
         show_featured: false,
@@ -307,10 +421,18 @@ describe("Store customization & white-label persistence", () => {
     });
 
     expect(normalized.description).toBe("");
-    expect(normalized.logo_url).toBe("");
+    expect(normalized.whatsapp).toBe("");
+    expect(normalized.instagram_url).toBe("");
     expect(normalized.features_json.footer_message).toBe("");
     expect(normalized.min_order_value).toBe(15.5);
-    expect(normalized.theme_json.primary_contrast_color).toBe("#FFFFFF");
-    expect(normalized.theme_json.secondary_color).toBe("#ECB90B");
+    expect(normalized.theme_json.primary_contrast_color).toBe("#111827");
+
+    const darkCssVars = buildThemeCssVariables(normalized.theme_json);
+    expect(darkCssVars["--brand-primary"]).toBe("#FFFFFF");
+    expect(darkCssVars["--brand-primary-foreground"]).toBe("#111827");
+    expect(darkCssVars["--brand-secondary"]).toBe("#ECB90B");
+    expect(darkCssVars["--brand-bg"]).toBe("#09090B");
+    expect(darkCssVars["--brand-text"]).toBe("#FAFAFA");
+    expect(darkCssVars["--brand-surface"]).toBe("#18181B");
   });
 });

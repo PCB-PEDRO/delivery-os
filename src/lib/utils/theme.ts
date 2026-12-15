@@ -57,15 +57,22 @@ export function hexToRgba(hexColor: string, alpha: number): string {
 export function buildThemeCssVariables(
   theme: ThemeConfig
 ): Record<string, string> {
+  const isDarkBg = getContrastTextColor(theme.background_color) === "#FFFFFF";
+
   return {
     "--brand-primary": theme.primary_color,
-    "--brand-primary-foreground":
-      theme.primary_contrast_color ?? getContrastTextColor(theme.primary_color),
-    "--brand-primary-soft": hexToRgba(theme.primary_color, 0.12),
+    "--brand-primary-foreground": getContrastTextColor(theme.primary_color),
+    "--brand-primary-soft": hexToRgba(theme.primary_color, 0.14),
     "--brand-header": theme.primary_color,
     "--brand-secondary": theme.secondary_color,
     "--brand-secondary-foreground": getContrastTextColor(theme.secondary_color),
+    "--brand-secondary-soft": hexToRgba(theme.secondary_color, 0.14),
     "--brand-bg": theme.background_color,
     "--brand-text": theme.text_color,
+    "--brand-surface": isDarkBg ? "#18181B" : "#FFFFFF",
+    "--brand-surface-muted": isDarkBg ? "#27272A" : "#F3F4F6",
+    "--brand-border": isDarkBg
+      ? "rgba(255, 255, 255, 0.14)"
+      : "rgba(0, 0, 0, 0.08)",
   };
 }

@@ -27,13 +27,33 @@ export function sanitizePhoneDigits(raw: string): string {
   return raw.replace(/\D/g, "");
 }
 
+/**
+ * Normalizes a Brazilian WhatsApp number to international digits (`55` + DDD + number)
+ * without duplicating the `55` country code (while still supporting area code `55`).
+ */
+export function normalizeBrazilWhatsAppDigits(raw: string): string {
+  const digits = sanitizePhoneDigits(raw);
+  if (!digits) return "";
+  if (digits.length === 10 || digits.length === 11) {
+    return `55${digits}`;
+  }
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith("55")) {
+    return digits;
+  }
+  return digits;
+}
+
 export function formatPhoneBR(raw: string): string {
   const digits = sanitizePhoneDigits(raw);
-  if (digits.length === 11) {
-    return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+  const local =
+    (digits.length === 12 || digits.length === 13) && digits.startsWith("55")
+      ? digits.slice(2)
+      : digits;
+  if (local.length === 11) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`;
   }
-  if (digits.length === 10) {
-    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  if (local.length === 10) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`;
   }
   return raw;
 }
@@ -137,11 +157,21 @@ export function buildWhatsAppOrderMessage(
   return lines.join("\n");
 }
 
+export function buildWhatsAppContactUrl(
+  storeWhatsapp: string,
+  message?: string
+): string | null {
+  const fullNumber = normalizeBrazilWhatsAppDigits(storeWhatsapp);
+  if (fullNumber.length < 10) return null;
+  const base = `https://wa.me/${fullNumber}`;
+  if (!message || !message.trim()) return base;
+  return `${base}?text=${encodeURIComponent(message)}`;
+}
+
 export function buildWhatsAppOrderUrl(
   storeWhatsapp: string,
   message: string
 ): string {
-  const digits = sanitizePhoneDigits(storeWhatsapp);
-  const fullNumber = digits.startsWith("55") ? digits : `55${digits}`;
+  const fullNumber = normalizeBrazilWhatsAppDigits(storeWhatsapp);
   return `https://wa.me/${fullNumber}?text=${encodeURIComponent(message)}`;
 }
