@@ -139,6 +139,7 @@ function createMockPosRepository(initial?: {
         payment_status: "PAID";
         paid_at: string;
         payment_notes: string | null;
+        cash_register_id?: string;
       }
     ): Promise<Order> {
       const current = storedOrders.get(orderId)!;
@@ -174,6 +175,7 @@ function createMockPosRepository(initial?: {
         change_for: null,
         courier_id: null,
         courier_fee: 0,
+        cash_register_id: payload.cash_register_id ?? null,
         created_at: "2026-11-26T18:00:00.000Z",
         delivered_at: null,
       };
@@ -674,5 +676,48 @@ describe("settleOrderPaymentServerSide", () => {
     );
     expect(cancelled.ok).toBe(false);
     if (!cancelled.ok) expect(cancelled.status).toBe(400);
+  });
+
+  it("blocks settling open tab (409) when cash register is closed and links cash_register_id when open", async () => {
+    const closedRepo = createMockPosRepository({
+      cashOpen: false,
+      existingOrder: {
+        id: "order-tab-closed-cash",
+        status: "CONCLUDED",
+        payment_status: "PAY_LATER",
+      },
+    });
+
+    const blocked = await settleOrderPaymentServerSide(
+      "order-tab-closed-cash",
+      { paymentMethod: "CASH" },
+      closedRepo,
+      fixedNow
+    );
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.status).toBe(409);
+    }
+
+    const openRepo = createMockPosRepository({
+      cashOpen: true,
+      existingOrder: {
+        id: "order-tab-open-cash",
+        status: "CONCLUDED",
+        payment_status: "PAY_LATER",
+      },
+    });
+
+    const settled = await settleOrderPaymentServerSide(
+      "order-tab-open-cash",
+      { paymentMethod: "CASH" },
+      openRepo,
+      fixedNow
+    );
+    expect(settled.ok).toBe(true);
+    if (settled.ok) {
+      expect(settled.data.order.cash_register_id).toBe("cash-open-1");
+      expect(settled.data.order.payment_status).toBe("PAID");
+    }
   });
 });

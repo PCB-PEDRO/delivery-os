@@ -335,6 +335,180 @@ describe("cash register summary & lifecycle", () => {
       expect(closed.data.register.cash_difference).toBe(0);
     }
   });
+
+  it("blocks closing cash register (409) when active orders or CONCLUDED + PAY_LATER tabs exist, and allows once all are CONCLUDED+PAID or CANCELLED", async () => {
+    let ordersScenario: Order[] = [];
+
+    const openRegister: CashRegister = {
+      id: "cash-1",
+      status: "OPEN",
+      opened_by: "admin-1",
+      opened_at: "2026-12-15T12:00:00.000Z",
+      opening_balance: 100,
+      closed_by: null,
+      closed_at: null,
+      expected_cash: null,
+      counted_cash: null,
+      cash_difference: null,
+      summary_json: null,
+      notes: null,
+    };
+
+    let closeCalled = false;
+    const repo: CashRegisterRepository = {
+      async getOpenRegister() {
+        return openRegister;
+      },
+      async createOpenRegister() {
+        throw new Error("unused");
+      },
+      async insertMovement() {
+        throw new Error("unused");
+      },
+      async getRegisterOrders() {
+        return ordersScenario;
+      },
+      async getBlockingOrders() {
+        return ordersScenario;
+      },
+      async getRegisterMovements() {
+        return [];
+      },
+      async closeRegister(_id, payload) {
+        closeCalled = true;
+        return {
+          ...openRegister,
+          status: "CLOSED",
+          closed_by: payload.closed_by,
+          closed_at: payload.closed_at,
+          expected_cash: payload.expected_cash,
+          counted_cash: payload.counted_cash,
+          cash_difference: payload.cash_difference,
+          summary_json: payload.summary_json,
+          notes: payload.notes,
+        };
+      },
+    };
+
+    // 1) Active orders (PENDING / PREPARING / DISPATCHED) -> blocked 409
+    ordersScenario = [
+      makeOrder({
+        id: "o-pending",
+        display_number: 101,
+        status: "PENDING",
+        payment_status: "PENDING",
+      }),
+      makeOrder({
+        id: "o-prep",
+        display_number: 102,
+        status: "PREPARING",
+        payment_status: "PAID",
+      }),
+      makeOrder({
+        id: "o-disp",
+        display_number: 103,
+        status: "DISPATCHED",
+        payment_status: "PENDING",
+      }),
+    ];
+
+    const blockedActive = await closeCashRegisterService(
+      { countedCash: 100 },
+      "admin-1",
+      repo
+    );
+    expect(blockedActive.ok).toBe(false);
+    expect(closeCalled).toBe(false);
+    if (!blockedActive.ok) {
+      expect(blockedActive.status).toBe(409);
+      expect(blockedActive.blockingOrders?.map((b) => b.displayNumber)).toEqual([
+        101, 102, 103,
+      ]);
+    }
+
+    // 2) CONCLUDED kitchen order still PAY_LATER (unpaid tab) -> blocked 409
+    ordersScenario = [
+      makeOrder({
+        id: "o-paid",
+        display_number: 104,
+        status: "CONCLUDED",
+        payment_status: "PAID",
+        payment_method: "CASH",
+        total: 40,
+      }),
+      makeOrder({
+        id: "o-tab",
+        display_number: 105,
+        status: "CONCLUDED",
+        payment_status: "PAY_LATER",
+        payment_method: "PAY_LATER",
+        total: 55,
+      }),
+    ];
+
+    const blockedTab = await closeCashRegisterService(
+      { countedCash: 140 },
+      "admin-1",
+      repo
+    );
+    expect(blockedTab.ok).toBe(false);
+    expect(closeCalled).toBe(false);
+    if (!blockedTab.ok) {
+      expect(blockedTab.status).toBe(409);
+      expect(blockedTab.blockingOrders?.map((b) => b.displayNumber)).toEqual([
+        105,
+      ]);
+    }
+
+    // 3) All orders CONCLUDED + PAID (or iFood CONCLUDED / CANCELLED) -> allowed 200
+    ordersScenario = [
+      makeOrder({
+        id: "o-paid",
+        display_number: 104,
+        status: "CONCLUDED",
+        payment_status: "PAID",
+        payment_method: "CASH",
+        total: 40,
+      }),
+      makeOrder({
+        id: "o-tab-settled",
+        display_number: 105,
+        status: "CONCLUDED",
+        payment_status: "PAID",
+        payment_method: "PIX",
+        total: 55,
+      }),
+      makeOrder({
+        id: "o-ifood",
+        display_number: 106,
+        origin: "IFOOD",
+        status: "CONCLUDED",
+        payment_status: "PENDING",
+        payment_method: "PIX",
+        total: 70,
+      }),
+      makeOrder({
+        id: "o-cancelled",
+        display_number: 107,
+        status: "CANCELLED",
+        payment_status: "PAY_LATER",
+        payment_method: "PAY_LATER",
+        total: 30,
+      }),
+    ];
+
+    const okClose = await closeCashRegisterService(
+      { countedCash: 140 },
+      "admin-1",
+      repo
+    );
+    expect(okClose.ok).toBe(true);
+    expect(closeCalled).toBe(true);
+    if (okClose.ok) {
+      expect(okClose.data.register.status).toBe("CLOSED");
+      expect(okClose.data.register.expected_cash).toBe(140);
+    }
+  });
 });
 
 describe("storefront open/closed rule tied to cash register", () => {

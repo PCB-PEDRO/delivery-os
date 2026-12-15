@@ -22,23 +22,32 @@ export async function GET(request: Request) {
   const admin = createAdminClient();
 
   try {
-    const { data: ordersData, error: ordersError } = await admin
-      .from("orders")
-      .select(
-        "id, origin, delivery_type, status, payment_method, payment_status, delivery_fee, discount_amount, total, created_at"
-      )
-      .gte("created_at", range.startIso)
-      .lte("created_at", range.endIso)
-      .order("created_at", { ascending: true });
+    const selectFields =
+      "id, origin, delivery_type, status, payment_method, payment_status, delivery_fee, discount_amount, total, created_at, paid_at";
 
-    if (ordersError) {
+    const [createdRes, paidRes] = await Promise.all([
+      admin
+        .from("orders")
+        .select(selectFields)
+        .gte("created_at", range.startIso)
+        .lte("created_at", range.endIso)
+        .order("created_at", { ascending: true }),
+      admin
+        .from("orders")
+        .select(selectFields)
+        .gte("paid_at", range.startIso)
+        .lte("paid_at", range.endIso)
+        .order("created_at", { ascending: true }),
+    ]);
+
+    if (createdRes.error) {
       return NextResponse.json(
         { error: "Erro ao consultar vendas." },
         { status: 500 }
       );
     }
 
-    const orders = (ordersData ?? []) as Pick<
+    type DashboardOrderRow = Pick<
       Order,
       | "id"
       | "origin"
@@ -50,7 +59,20 @@ export async function GET(request: Request) {
       | "discount_amount"
       | "total"
       | "created_at"
-    >[];
+      | "paid_at"
+    >;
+
+    const ordersById = new Map<string, DashboardOrderRow>();
+    for (const row of (createdRes.data ?? []) as DashboardOrderRow[]) {
+      ordersById.set(String(row.id), row);
+    }
+    if (!paidRes.error && paidRes.data) {
+      for (const row of paidRes.data as DashboardOrderRow[]) {
+        ordersById.set(String(row.id), row);
+      }
+    }
+
+    const orders = Array.from(ordersById.values());
 
     const activeOrderIds = orders
       .filter((o) => o.status !== "CANCELLED")

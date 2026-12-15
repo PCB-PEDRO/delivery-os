@@ -25,7 +25,10 @@ export async function POST(request: Request) {
 
     if (!result.ok) {
       return NextResponse.json(
-        { error: result.error },
+        {
+          error: result.error,
+          blockingOrders: result.blockingOrders ?? [],
+        },
         { status: result.status }
       );
     }

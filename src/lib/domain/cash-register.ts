@@ -7,6 +7,8 @@ import type {
   CashRegisterSummary,
   ChannelBreakdownEntry,
   Order,
+  OrderPaymentStatus,
+  OrderStatus,
   SalesChannel,
 } from "@/types/database";
 
@@ -222,6 +224,82 @@ export function calculateCashRegisterSummary(params: {
   };
 }
 
+export interface BlockingOrderForCashClose {
+  id: string;
+  displayNumber: number;
+  customerName: string;
+  status: OrderStatus;
+  paymentStatus: OrderPaymentStatus;
+  total: number;
+}
+
+export function isOrderBlockingCashClose(
+  order: Pick<
+    Order,
+    "status" | "payment_status" | "origin"
+  >
+): boolean {
+  if (order.status === "CANCELLED") {
+    return false;
+  }
+
+  if (order.status !== "CONCLUDED") {
+    return true;
+  }
+
+  const paymentStatus = order.payment_status ?? "PENDING";
+  if (paymentStatus === "PAY_LATER") {
+    return true;
+  }
+
+  if (
+    paymentStatus !== "PAID" &&
+    order.origin !== "IFOOD" &&
+    order.origin !== "99FOOD"
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function findBlockingOrdersForCashClose(
+  orders: Pick<
+    Order,
+    | "id"
+    | "display_number"
+    | "customer_name"
+    | "status"
+    | "payment_status"
+    | "origin"
+    | "total"
+  >[]
+): BlockingOrderForCashClose[] {
+  return orders
+    .filter((order) => isOrderBlockingCashClose(order))
+    .map((order) => ({
+      id: order.id,
+      displayNumber: Number(order.display_number ?? 0),
+      customerName: order.customer_name || "Cliente",
+      status: order.status,
+      paymentStatus: (order.payment_status ?? "PENDING") as OrderPaymentStatus,
+      total: roundCurrency(Number(order.total ?? 0)),
+    }))
+    .sort((a, b) => a.displayNumber - b.displayNumber);
+}
+
+export function buildBlockingOrdersMessage(
+  blockingOrders: BlockingOrderForCashClose[]
+): string {
+  const count = blockingOrders.length;
+  const shown = blockingOrders
+    .slice(0, 8)
+    .map((o) => `#${o.displayNumber}`)
+    .join(", ");
+  const extra = count > 8 ? ` e mais ${count - 8}` : "";
+  return `Não é possível fechar o caixa: existem ${count} pedido(s)/comanda(s) em aberto (${shown}${extra}). Finalize ou cancele todos no KDS antes de fechar.`;
+}
+
 export interface CashRegisterRepository {
   getOpenRegister(): Promise<CashRegister | null>;
   createOpenRegister(input: {
@@ -237,6 +315,7 @@ export interface CashRegisterRepository {
     created_by: string;
   }): Promise<CashRegisterMovement>;
   getRegisterOrders(cashRegisterId: string): Promise<Order[]>;
+  getBlockingOrders?(): Promise<Order[]>;
   getRegisterMovements(
     cashRegisterId: string
   ): Promise<CashRegisterMovement[]>;
@@ -334,7 +413,12 @@ export async function closeCashRegisterService(
   now: Date = new Date()
 ): Promise<
   | { ok: true; status: 200; data: { register: CashRegister } }
-  | { ok: false; status: 400 | 409; error: string }
+  | {
+      ok: false;
+      status: 400 | 409;
+      error: string;
+      blockingOrders?: BlockingOrderForCashClose[];
+    }
 > {
   const parsed = closeCashRegisterSchema.safeParse(rawBody);
   if (!parsed.success) {
@@ -355,10 +439,32 @@ export async function closeCashRegisterService(
     };
   }
 
-  const [orders, movements] = await Promise.all([
+  const [orders, movements, globalCandidates] = await Promise.all([
     repo.getRegisterOrders(openRegister.id),
     repo.getRegisterMovements(openRegister.id),
+    repo.getBlockingOrders ? repo.getBlockingOrders() : Promise.resolve([]),
   ]);
+
+  const combinedById = new Map<string, Order>();
+  for (const ord of orders) {
+    combinedById.set(ord.id, ord);
+  }
+  for (const ord of globalCandidates) {
+    combinedById.set(ord.id, ord);
+  }
+
+  const blockingOrders = findBlockingOrdersForCashClose(
+    Array.from(combinedById.values())
+  );
+
+  if (blockingOrders.length > 0) {
+    return {
+      ok: false,
+      status: 409,
+      error: buildBlockingOrdersMessage(blockingOrders),
+      blockingOrders,
+    };
+  }
 
   const countedCash = roundCurrency(parsed.data.countedCash);
   const summary = calculateCashRegisterSummary({

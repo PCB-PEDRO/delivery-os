@@ -160,6 +160,7 @@ export function aggregateSalesDashboard(params: {
     | "discount_amount"
     | "total"
     | "created_at"
+    | "paid_at"
   >[];
   items: Pick<OrderItem, "order_id" | "product_name" | "quantity" | "unit_price">[];
 }): SalesDashboardData {
@@ -238,8 +239,12 @@ export function aggregateSalesDashboard(params: {
       addEntry(payments.PAY_LATER, orderTotal);
     }
 
-    const dayKey = getMaceioDateKey(new Date(order.created_at));
-    const bucket = dailyMap.get(dayKey);
+    const paidKey = order.paid_at
+      ? getMaceioDateKey(new Date(order.paid_at))
+      : null;
+    const createdKey = getMaceioDateKey(new Date(order.created_at));
+    const bucket =
+      (paidKey ? dailyMap.get(paidKey) : undefined) ?? dailyMap.get(createdKey);
     if (bucket) {
       bucket.ordersCount += 1;
       bucket.revenue = roundCurrency(bucket.revenue + orderTotal);

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireStaffApi } from "@/lib/auth/server-admin";
-import { calculateCashRegisterSummary } from "@/lib/domain/cash-register";
+import {
+  calculateCashRegisterSummary,
+  findBlockingOrdersForCashClose,
+  type BlockingOrderForCashClose,
+} from "@/lib/domain/cash-register";
 import {
   formatDatabaseError,
   isMissingCashRegisterTableError,
@@ -27,11 +31,13 @@ export async function GET() {
 
     let liveSummary = null;
     let movements: Awaited<ReturnType<typeof repo.getRegisterMovements>> = [];
+    let blockingOrders: BlockingOrderForCashClose[] = [];
 
     if (openRegister) {
-      const [orders, regMovements] = await Promise.all([
+      const [orders, regMovements, globalCandidates] = await Promise.all([
         repo.getRegisterOrders(openRegister.id),
         repo.getRegisterMovements(openRegister.id),
+        repo.getBlockingOrders(),
       ]);
       movements = regMovements;
       liveSummary = calculateCashRegisterSummary({
@@ -39,6 +45,14 @@ export async function GET() {
         orders,
         movements: regMovements,
       });
+
+      const combined = new Map(orders.map((o) => [o.id, o]));
+      for (const ord of globalCandidates) {
+        combined.set(ord.id, ord);
+      }
+      blockingOrders = findBlockingOrdersForCashClose(
+        Array.from(combined.values())
+      );
     }
 
     const operatorIds: (string | null | undefined)[] = [
@@ -53,6 +67,7 @@ export async function GET() {
         openCashRegister: openRegister,
         openRegister,
         liveSummary,
+        blockingOrders,
         movements,
         history: recentClosed,
         recentClosed,

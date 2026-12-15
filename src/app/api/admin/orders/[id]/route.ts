@@ -48,7 +48,7 @@ export async function PATCH(
   const { data: currentOrder, error: fetchError } = await admin
     .from("orders")
     .select(
-      "id, status, delivery_type, courier_id, delivered_at, origin, external_id"
+      "id, status, delivery_type, courier_id, delivered_at, origin, external_id, payment_status"
     )
     .eq("id", id)
     .maybeSingle();
@@ -80,7 +80,17 @@ export async function PATCH(
 
     updatePayload.status = parsed.data.status;
     if (parsed.data.status === "CONCLUDED") {
-      updatePayload.delivered_at = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      updatePayload.delivered_at = nowIso;
+      const currentPaymentStatus =
+        "payment_status" in currentOrder ? currentOrder.payment_status : null;
+      if (
+        currentPaymentStatus !== "PAID" &&
+        currentPaymentStatus !== "PAY_LATER"
+      ) {
+        updatePayload.payment_status = "PAID";
+        updatePayload.paid_at = nowIso;
+      }
     }
   }
 

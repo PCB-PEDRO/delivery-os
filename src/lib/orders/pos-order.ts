@@ -210,6 +210,7 @@ export interface PosOrderRepository {
       payment_status: "PAID";
       paid_at: string;
       payment_notes: string | null;
+      cash_register_id?: string;
     }
   ): Promise<Order>;
   getOrderAppendSnapshot?(orderId: string): Promise<OrderAppendSnapshot | null>;
@@ -487,14 +488,38 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       payment_status: "PAID";
       paid_at: string;
       payment_notes: string | null;
+      cash_register_id?: string;
     }
   ): Promise<Order> {
-    const { data, error } = await this.client
+    const updatePayload: Record<string, unknown> = {
+      payment_method: payload.payment_method,
+      payment_status: payload.payment_status,
+      paid_at: payload.paid_at,
+      payment_notes: payload.payment_notes,
+    };
+    if (payload.cash_register_id) {
+      updatePayload.cash_register_id = payload.cash_register_id;
+    }
+
+    let { data, error } = await this.client
       .from("orders")
-      .update(payload)
+      .update(updatePayload)
       .eq("id", orderId)
       .select("*")
       .single();
+
+    if (error && error.code === "42703" && payload.cash_register_id) {
+      // Fallback if cash_register_id column missing
+      delete updatePayload.cash_register_id;
+      const fallbackRes = await this.client
+        .from("orders")
+        .update(updatePayload)
+        .eq("id", orderId)
+        .select("*")
+        .single();
+      data = fallbackRes.data;
+      error = fallbackRes.error;
+    }
 
     if (error || !data) {
       throw error ?? new Error("Erro ao registrar pagamento do pedido.");
@@ -1067,7 +1092,7 @@ export async function appendOrderItemsServerSide(
 
 export type SettleOrderPaymentResult =
   | { ok: true; status: 200; data: { order: Order } }
-  | { ok: false; status: 400 | 404; error: string };
+  | { ok: false; status: 400 | 404 | 409; error: string };
 
 export async function settleOrderPaymentServerSide(
   orderId: string,
@@ -1075,6 +1100,22 @@ export async function settleOrderPaymentServerSide(
   repo: PosOrderRepository,
   now: Date = new Date()
 ): Promise<SettleOrderPaymentResult> {
+  let openCashRegisterId: string | null = null;
+  try {
+    openCashRegisterId = await repo.getOpenCashRegisterId();
+  } catch {
+    openCashRegisterId = null;
+  }
+
+  if (!openCashRegisterId) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "Abra o caixa em /admin/caixa antes de receber o pagamento de uma comanda em aberto.",
+    };
+  }
+
   const parsed = settleOrderPaymentSchema.safeParse(rawBody);
   if (!parsed.success) {
     return {
@@ -1117,6 +1158,7 @@ export async function settleOrderPaymentServerSide(
     payment_status: "PAID",
     paid_at: now.toISOString(),
     payment_notes: nextNotes,
+    cash_register_id: openCashRegisterId,
   });
 
   return {

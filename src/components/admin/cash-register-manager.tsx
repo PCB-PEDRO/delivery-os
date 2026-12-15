@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   ArrowDownCircle,
   ArrowUpCircle,
   CheckCircle2,
+  ExternalLink,
   Lock,
   Printer,
   RefreshCw,
@@ -16,7 +18,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
-import { formatMaceioDateTime } from "@/lib/domain/order-status";
+import type { BlockingOrderForCashClose } from "@/lib/domain/cash-register";
+import {
+  formatMaceioDateTime,
+  getOrderStatusLabel,
+} from "@/lib/domain/order-status";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
   CashMovementType,
@@ -30,6 +36,7 @@ interface CashRegisterResponse {
   openCashRegister?: CashRegister | null;
   openRegister: CashRegister | null;
   liveSummary: CashRegisterSummary | null;
+  blockingOrders?: BlockingOrderForCashClose[];
   movements: CashRegisterMovement[];
   history?: CashRegister[];
   recentClosed: CashRegister[];
@@ -58,6 +65,9 @@ export function CashRegisterManager() {
   const [closeModalOpen, setCloseModalOpen] = React.useState(false);
   const [countedCashStr, setCountedCashStr] = React.useState("");
   const [closeNotes, setCloseNotes] = React.useState("");
+  const [blockingOrders, setBlockingOrders] = React.useState<
+    BlockingOrderForCashClose[]
+  >([]);
 
   const fetchCashRegister = React.useCallback(async () => {
     try {
@@ -76,6 +86,7 @@ export function CashRegisterManager() {
         return;
       }
       setData(body);
+      setBlockingOrders(body.blockingOrders ?? []);
     } catch {
       setError("Erro de conexão ao buscar dados do caixa.");
     } finally {
@@ -184,10 +195,14 @@ export function CashRegisterManager() {
       });
       const body = (await res.json().catch(() => ({}))) as {
         register?: CashRegister;
+        blockingOrders?: BlockingOrderForCashClose[];
         error?: string;
       };
       if (!res.ok || !body.register) {
         receiptPopup?.close();
+        if (Array.isArray(body.blockingOrders)) {
+          setBlockingOrders(body.blockingOrders);
+        }
         setError(body.error ?? "Não foi possível fechar o caixa.");
         return;
       }
@@ -397,7 +412,41 @@ export function CashRegisterManager() {
               </div>
             </div>
 
-            {live && live.open_tabs.count > 0 ? (
+            {blockingOrders.length > 0 ? (
+              <div
+                data-testid="blocking-orders-banner"
+                className="flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div>
+                    <p className="font-semibold">
+                      Existem {blockingOrders.length} pedido(s)/comanda(s) em
+                      aberto (
+                      {blockingOrders
+                        .slice(0, 6)
+                        .map((o) => `#${o.displayNumber}`)
+                        .join(", ")}
+                      {blockingOrders.length > 6
+                        ? ` e mais ${blockingOrders.length - 6}`
+                        : ""}
+                      ).
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-amber-800">
+                      Finalize, receba o pagamento ou cancele todos no KDS antes
+                      de fechar o caixa.
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href="/admin"
+                  className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-md bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                >
+                  Ir para o KDS
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            ) : live && live.open_tabs.count > 0 ? (
               <div className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <div>
@@ -812,10 +861,67 @@ export function CashRegisterManager() {
             />
           </div>
 
+          {blockingOrders.length > 0 ? (
+            <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <div>
+                  <p className="font-bold">
+                    Fechamento bloqueado: {blockingOrders.length}{" "}
+                    pendência(s) em aberto
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-rose-800">
+                    Conclua ou cancele os pedidos abaixo e receba as comandas
+                    antes de encerrar o turno:
+                  </p>
+                </div>
+              </div>
+
+              <ul className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-rose-200 bg-white p-2 text-[11px]">
+                {blockingOrders.map((bo) => (
+                  <li
+                    key={bo.id}
+                    className="flex items-center justify-between gap-2 border-b border-rose-100 pb-1 last:border-b-0 last:pb-0"
+                  >
+                    <span className="font-semibold text-gray-900">
+                      #{bo.displayNumber} • {bo.customerName}
+                    </span>
+                    <span className="shrink-0 text-rose-700">
+                      {getOrderStatusLabel(bo.status)} •{" "}
+                      {bo.paymentStatus === "PAY_LATER"
+                        ? "Comanda Aberta"
+                        : bo.paymentStatus === "PENDING"
+                          ? "Pgto Pendente"
+                          : "Pago"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Link
+                  href="/admin"
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md bg-rose-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-800"
+                >
+                  Ir para o KDS
+                  <ExternalLink className="h-3 w-3" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void fetchCashRegister()}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Reverificar pendências
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <Button
             type="submit"
-            disabled={submitting}
-            className="min-h-[46px] w-full bg-zinc-900 text-sm font-semibold text-white hover:bg-zinc-800"
+            disabled={submitting || blockingOrders.length > 0}
+            className="min-h-[46px] w-full bg-zinc-900 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <CheckCircle2 className="h-4 w-4" />
             {submitting

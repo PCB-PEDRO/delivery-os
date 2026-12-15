@@ -236,6 +236,38 @@ export class SupabaseCashRegisterRepository implements CashRegisterRepository {
     );
   }
 
+  async getBlockingOrders(): Promise<Order[]> {
+    const primaryRes = await this.client
+      .from("orders")
+      .select("*")
+      .neq("status", "CANCELLED")
+      .or("status.neq.CONCLUDED,payment_status.neq.PAID")
+      .order("created_at", { ascending: true })
+      .limit(200);
+
+    if (primaryRes.error) {
+      if (primaryRes.error.code === "42703") {
+        // Fallback before migration 0003 adds orders.payment_status
+        const legacyRes = await this.client
+          .from("orders")
+          .select("*")
+          .neq("status", "CANCELLED")
+          .neq("status", "CONCLUDED")
+          .order("created_at", { ascending: true })
+          .limit(200);
+        if (legacyRes.error) throw legacyRes.error;
+        return (legacyRes.data ?? []).map((row) =>
+          normalizeOrderRow(row as Record<string, unknown>)
+        );
+      }
+      throw primaryRes.error;
+    }
+
+    return (primaryRes.data ?? []).map((row) =>
+      normalizeOrderRow(row as Record<string, unknown>)
+    );
+  }
+
   async getRegisterMovements(
     cashRegisterId: string
   ): Promise<CashRegisterMovement[]> {
