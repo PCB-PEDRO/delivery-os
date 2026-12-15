@@ -383,6 +383,48 @@ describe("Store customization & white-label persistence", () => {
 
     const getCustomRes = await getCustomizationRoute();
     expect(getCustomRes.status).toBe(200);
+
+    // Partial PATCH toggling require_courier_on_dispatch false -> true preserves sibling features_json keys
+    const disableRes = await patchSettingsRoute(
+      new Request("http://localhost:3000/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          features_json: {
+            require_courier_on_dispatch: false,
+          },
+        }),
+      })
+    );
+    expect(disableRes.status).toBe(200);
+    const disableBody = (await disableRes.json()) as {
+      settings: ReturnType<typeof normalizeStoreSettings>;
+    };
+    expect(disableBody.settings.features_json.require_courier_on_dispatch).toBe(
+      false
+    );
+    expect(disableBody.settings.features_json.pix_key).toBe(
+      "pix@burgerreal.com.br"
+    );
+
+    const reenableRes = await patchSettingsRoute(
+      new Request("http://localhost:3000/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          features_json: {
+            require_courier_on_dispatch: true,
+          },
+        }),
+      })
+    );
+    expect(reenableRes.status).toBe(200);
+    const reenableBody = (await reenableRes.json()) as {
+      settings: ReturnType<typeof normalizeStoreSettings>;
+    };
+    expect(
+      reenableBody.settings.features_json.require_courier_on_dispatch
+    ).toBe(true);
   });
 
   it("generates adaptive CSS surface variables for light and dark backgrounds and preserves empty strings", () => {
@@ -429,6 +471,7 @@ describe("Store customization & white-label persistence", () => {
     expect(normalized.whatsapp).toBe("");
     expect(normalized.instagram_url).toBe("");
     expect(normalized.features_json.footer_message).toBe("");
+    expect(normalized.features_json.require_courier_on_dispatch).toBe(true);
     expect(normalized.min_order_value).toBe(15.5);
     expect(normalized.theme_json.primary_contrast_color).toBe("#111827");
 

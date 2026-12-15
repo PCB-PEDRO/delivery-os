@@ -537,40 +537,54 @@ export function OrderTrackingClient({
             data-testid="live-delivery-map-section"
             className="space-y-3 rounded-xl border border-black/[0.08] bg-white p-4 shadow-xs"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-100 text-sky-700">
-                  <MapPin className="h-4 w-4" />
-                </span>
-                <div>
-                  <h2 className="text-sm font-bold text-gray-900">
-                    Acompanhar entrega ao vivo
-                  </h2>
-                  <p className="text-xs text-gray-500">
-                    Entregador:{" "}
-                    <strong className="text-gray-800">
-                      {data.courier?.firstName ?? "Entregador"}
-                    </strong>
-                  </p>
+            {data.courier ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-sky-100 text-sky-700">
+                      <MapPin className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <h2 className="text-sm font-bold text-gray-900">
+                        Acompanhar entrega ao vivo
+                      </h2>
+                      <p className="text-xs text-gray-500">
+                        Entregador:{" "}
+                        <strong className="text-gray-800">
+                          {data.courier.firstName}
+                        </strong>
+                      </p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
 
-            {data.courier?.location ? (
-              <LiveDeliveryMap
-                lat={data.courier.location.lat}
-                lng={data.courier.location.lng}
-                heading={data.courier.location.heading}
-                updatedAt={data.courier.location.updatedAt}
-                courierFirstName={data.courier.firstName}
-              />
+                {data.courier.location ? (
+                  <LiveDeliveryMap
+                    lat={data.courier.location.lat}
+                    lng={data.courier.location.lng}
+                    heading={data.courier.location.heading}
+                    updatedAt={data.courier.location.updatedAt}
+                    courierFirstName={data.courier.firstName}
+                  />
+                ) : (
+                  <div className="rounded-xl border border-sky-100 bg-sky-50 p-4 text-center">
+                    <Bike className="mx-auto h-6 w-6 text-sky-600" />
+                    <p className="mt-2 text-xs font-medium text-sky-900">
+                      Seu pedido saiu para entrega com{" "}
+                      <strong>{data.courier.firstName}</strong>. Aguardando sinal
+                      de GPS...
+                    </p>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="rounded-xl border border-sky-100 bg-sky-50 p-4 text-center">
                 <Bike className="mx-auto h-6 w-6 text-sky-600" />
-                <p className="mt-2 text-xs font-medium text-sky-900">
-                  Seu pedido saiu para entrega com{" "}
-                  <strong>{data.courier?.firstName ?? "o entregador"}</strong>.
-                  Aguardando sinal de GPS...
+                <p className="mt-2 text-sm font-bold text-sky-950">
+                  Seu pedido saiu para entrega
+                </p>
+                <p className="mt-1 text-xs text-sky-900">
+                  Seu pedido já está a caminho do seu endereço.
                 </p>
               </div>
             )}

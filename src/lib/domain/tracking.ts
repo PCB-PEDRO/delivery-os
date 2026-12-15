@@ -175,6 +175,7 @@ export interface SanitizeOrderTrackingInput {
     addons_json?: SelectedAddon[] | null;
   }>;
   store: Pick<StoreSettings, "name" | "logo_url" | "whatsapp" | "theme_json">;
+  hasAssignedCourier?: boolean;
   courierFullName?: string | null;
   liveLocation?: {
     lat: number;
@@ -189,12 +190,15 @@ export function sanitizeOrderTrackingPayload({
   order,
   items,
   store,
+  hasAssignedCourier,
   courierFullName,
   liveLocation,
 }: SanitizeOrderTrackingInput): PublicOrderTrackingData {
   const orderType = normalizeTrackedOrderType(order.delivery_type);
   const canExposeCourier =
-    order.status === "DISPATCHED" && orderType === "DELIVERY";
+    order.status === "DISPATCHED" &&
+    orderType === "DELIVERY" &&
+    (hasAssignedCourier ?? true);
 
   const sanitizedLocation: PublicTrackedLocation | null =
     canExposeCourier &&

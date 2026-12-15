@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { requireStaffApi } from "@/lib/auth/server-admin";
 import { updateOrderAdminSchema } from "@/lib/domain/admin-schemas";
 import { canTransitionOrderStatus } from "@/lib/domain/order-status";
+import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { syncStatusToIfood } from "@/lib/ifood/sync";
 import { syncStatusToNinetyNineFood } from "@/lib/integrations/99food/service";
 import { safeRestoreInventoryForCanceledOrder } from "@/lib/orders/inventory-service";
 import { safeNotifyOrderStatusChange } from "@/lib/orders/tracking-service";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import { isSafeUuid } from "@/lib/utils/security";
 import type {
   DeliveryType,
@@ -110,6 +112,30 @@ export async function PATCH(
       }
     }
     updatePayload.courier_id = parsed.data.courier_id;
+  }
+
+  if (
+    parsed.data.status === "DISPATCHED" &&
+    currentOrder.delivery_type === "DELIVERY"
+  ) {
+    const { data: settingsRow } = await queryCanonicalStoreSettingsRow(
+      admin as unknown as Parameters<typeof queryCanonicalStoreSettingsRow>[0],
+      "features_json"
+    );
+    const normalizedSettings = normalizeStoreSettings(settingsRow);
+    const requireCourierOnDispatch =
+      normalizedSettings.features_json.require_courier_on_dispatch;
+    const effectiveCourierId =
+      parsed.data.courier_id !== undefined
+        ? parsed.data.courier_id
+        : (currentOrder.courier_id ?? null);
+
+    if (requireCourierOnDispatch && !effectiveCourierId) {
+      return NextResponse.json(
+        { error: "Selecione um entregador antes de despachar este pedido." },
+        { status: 400 }
+      );
+    }
   }
 
   if (Object.keys(updatePayload).length === 0) {

@@ -68,6 +68,7 @@ export const mockStoreSettings: StoreSettings = {
     enable_pickup: true,
     enable_dine_in: false,
     enable_coupons: true,
+    require_courier_on_dispatch: true,
     payment_methods: ["PIX", "CARD_ON_DELIVERY", "CASH"],
     card_brands: ["Visa", "Mastercard", "Elo", "Hipercard"],
     pix_key: "pagamentos@delisburger.com.br",

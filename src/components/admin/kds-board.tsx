@@ -116,6 +116,7 @@ interface KdsOrderCardProps {
   isUpdating: boolean;
   isOverdue: boolean;
   isCashOpen: boolean;
+  requireCourierOnDispatch: boolean;
   showFullDate?: boolean;
   onUpdateOrder: (
     order: Pick<OrderWithItems, "id" | "delivery_type">,
@@ -134,6 +135,7 @@ function KdsOrderCard({
   isUpdating,
   isOverdue,
   isCashOpen,
+  requireCourierOnDispatch,
   showFullDate = false,
   onUpdateOrder,
   onOpenDetail,
@@ -145,6 +147,11 @@ function KdsOrderCard({
   const isPayLater = order.payment_status === "PAY_LATER";
   const isReady = order.status === "READY";
   const canAppendItems = isOrderOpenForItemAppend(order);
+  const needsCourierToDispatch =
+    requireCourierOnDispatch &&
+    order.delivery_type === "DELIVERY" &&
+    nextStatus === "DISPATCHED" &&
+    !order.courier_id;
 
   return (
     <article
@@ -282,7 +289,11 @@ function KdsOrderCard({
                   courier_id: e.target.value || null,
                 })
               }
-              className="h-9 w-full rounded-md border border-black/12 bg-white px-2 text-xs text-gray-800"
+              className={`h-9 w-full rounded-md border px-2 text-xs text-gray-800 ${
+                needsCourierToDispatch
+                  ? "border-amber-400 bg-amber-50/40"
+                  : "border-black/12 bg-white"
+              }`}
             >
               <option value="">Sem entregador atribuído</option>
               {couriers.map((c) => (
@@ -291,19 +302,30 @@ function KdsOrderCard({
                 </option>
               ))}
             </select>
+            {needsCourierToDispatch ? (
+              <p className="mt-1 text-[11px] font-medium text-amber-700">
+                Selecione um motoboy para despachar
+              </p>
+            ) : null}
             {order.delivery_type === "DELIVERY" &&
             order.status === "DISPATCHED" ? (
-              <button
-                type="button"
-                onClick={() => onOpenLiveMap(order.id)}
-                className="mt-1.5 inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
-              >
-                <MapPin className="h-3.5 w-3.5 text-emerald-600" />
-                Localização
-                {order.courier_id && locationByCourier.get(order.courier_id) ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                ) : null}
-              </button>
+              order.courier_id ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenLiveMap(order.id)}
+                  className="mt-1.5 inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
+                >
+                  <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                  Localização
+                  {locationByCourier.get(order.courier_id) ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  ) : null}
+                </button>
+              ) : (
+                <p className="mt-1.5 text-[11px] font-medium text-gray-500">
+                  Saiu para entrega (sem motoboy vinculado)
+                </p>
+              )
             ) : null}
           </div>
         ) : null}
@@ -326,7 +348,12 @@ function KdsOrderCard({
           <Button
             type="button"
             size="sm"
-            disabled={isUpdating}
+            disabled={isUpdating || needsCourierToDispatch}
+            title={
+              needsCourierToDispatch
+                ? "Selecione um motoboy para despachar"
+                : undefined
+            }
             onClick={() => onUpdateOrder(order, { status: nextStatus })}
             className={`min-h-[36px] flex-1 text-xs text-white ${
               nextStatus === "CONCLUDED" &&
@@ -406,7 +433,11 @@ function KdsOrderCard({
   );
 }
 
-export function KdsBoard() {
+interface KdsBoardProps {
+  requireCourierOnDispatch?: boolean;
+}
+
+export function KdsBoard({ requireCourierOnDispatch = true }: KdsBoardProps) {
   const [orders, setOrders] = React.useState<OrderWithItems[]>([]);
   const [payLaterOrders, setPayLaterOrders] = React.useState<OrderWithItems[]>(
     []
@@ -428,6 +459,7 @@ export function KdsBoard() {
   const [updatingOrderId, setUpdatingOrderId] = React.useState<string | null>(
     null
   );
+  const updatingOrderRef = React.useRef<string | null>(null);
   const [detailOrder, setDetailOrder] = React.useState<OrderWithItems | null>(
     null
   );
@@ -722,6 +754,9 @@ export function KdsBoard() {
     order: Pick<OrderWithItems, "id" | "delivery_type">,
     payload: { status?: OrderStatus; courier_id?: string | null }
   ) => {
+    if (updatingOrderRef.current === order.id) return;
+    updatingOrderRef.current = order.id;
+
     const autoReceiptType =
       autoPrintEnabled && payload.status
         ? getAutoPrintReceiptTypeForTransition(
@@ -766,6 +801,7 @@ export function KdsBoard() {
       printPopup?.close();
       setError("Erro ao atualizar pedido.");
     } finally {
+      updatingOrderRef.current = null;
       setUpdatingOrderId(null);
     }
   };
@@ -1158,6 +1194,7 @@ export function KdsBoard() {
                         isCashOpen={
                           !cashRegisterLoaded || Boolean(openCashRegister)
                         }
+                        requireCourierOnDispatch={requireCourierOnDispatch}
                         onUpdateOrder={updateOrder}
                         onOpenDetail={setDetailOrder}
                         onOpenSettle={setSettleTarget}
@@ -1187,6 +1224,7 @@ export function KdsBoard() {
                 isUpdating={updatingOrderId === order.id}
                 isOverdue={false}
                 isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
+                requireCourierOnDispatch={requireCourierOnDispatch}
                 onUpdateOrder={updateOrder}
                 onOpenDetail={setDetailOrder}
                 onOpenSettle={setSettleTarget}
@@ -1238,6 +1276,7 @@ export function KdsBoard() {
                   isUpdating={updatingOrderId === order.id}
                   isOverdue={false}
                   isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
+                  requireCourierOnDispatch={requireCourierOnDispatch}
                   showFullDate
                   onUpdateOrder={updateOrder}
                   onOpenDetail={setDetailOrder}
@@ -1264,6 +1303,7 @@ export function KdsBoard() {
               isUpdating={updatingOrderId === order.id}
               isOverdue={false}
               isCashOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
+              requireCourierOnDispatch={requireCourierOnDispatch}
               showFullDate={dateScope === "all"}
               onUpdateOrder={updateOrder}
               onOpenDetail={setDetailOrder}

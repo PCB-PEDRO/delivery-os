@@ -135,8 +135,11 @@ export async function getSanitizedOrderTrackingByToken(
     };
   }
 
+  const hasAssignedCourier = Boolean(order.courier_id);
   const shouldExposeCourier =
-    order.status === "DISPATCHED" && order.delivery_type === "DELIVERY";
+    order.status === "DISPATCHED" &&
+    order.delivery_type === "DELIVERY" &&
+    hasAssignedCourier;
 
   const [itemsRes, storeRes, courierProfileRes, liveLocRes] = await Promise.all([
     admin
@@ -147,7 +150,7 @@ export async function getSanitizedOrderTrackingByToken(
       admin as unknown as Parameters<typeof queryCanonicalStoreSettingsRow>[0],
       "name, logo_url, whatsapp, theme_json"
     ),
-    shouldExposeCourier && order.courier_id
+    shouldExposeCourier
       ? admin
           .from("profiles")
           .select("full_name")
@@ -198,6 +201,7 @@ export async function getSanitizedOrderTrackingByToken(
         : [],
     })),
     store: storeForTracking,
+    hasAssignedCourier,
     courierFullName:
       courierProfileRes.data && "full_name" in courierProfileRes.data
         ? String(courierProfileRes.data.full_name ?? "")

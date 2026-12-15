@@ -176,7 +176,11 @@ describe("GET /api/orders/track/[token] sanitization & courier visibility", () =
   it("never leaks sensitive fields and exposes courier + location ONLY when DISPATCHED + DELIVERY", async () => {
     const validToken = "550e8400-e29b-41d4-a716-446655440000";
 
-    const setupDb = (status: string, deliveryType = "DELIVERY") => {
+    const setupDb = (
+      status: string,
+      deliveryType = "DELIVERY",
+      courierId: string | null = "cour-1"
+    ) => {
       mockAdminFrom.mockImplementation((table: string) => {
         if (table === "orders") {
           return {
@@ -193,7 +197,7 @@ describe("GET /api/orders/track/[token] sanitization & courier visibility", () =
                     discount_amount: 5,
                     total: deliveryType === "DELIVERY" ? 46 : 40,
                     payment_method: "PIX",
-                    courier_id: "cour-1",
+                    courier_id: courierId,
                     created_at: "2026-12-14T20:00:00.000Z",
                     delivered_at:
                       status === "CONCLUDED"
@@ -343,6 +347,17 @@ describe("GET /api/orders/track/[token] sanitization & courier visibility", () =
       const body = await res.json();
       expect(body.courier).toBeNull();
     }
+
+    // DISPATCHED + DELIVERY without assigned courier (courier_id: null) => 200 with courier: null
+    setupDb("DISPATCHED", "DELIVERY", null);
+    const noCourierRes = await getTrackOrderRoute(
+      new Request(`http://localhost:3000/api/orders/track/${validToken}`),
+      { params: Promise.resolve({ token: validToken }) }
+    );
+    expect(noCourierRes.status).toBe(200);
+    const noCourierBody = await noCourierRes.json();
+    expect(noCourierBody.status).toBe("DISPATCHED");
+    expect(noCourierBody.courier).toBeNull();
 
     // Pure sanitizer check for PICKUP even if status is DISPATCHED
     const sanitizedPickup = sanitizeOrderTrackingPayload({

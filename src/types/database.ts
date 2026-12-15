@@ -44,6 +44,7 @@ export interface FeaturesConfig {
   enable_pickup: boolean;
   enable_dine_in: boolean;
   enable_coupons: boolean;
+  require_courier_on_dispatch: boolean;
   payment_methods: PaymentMethod[];
   card_brands: string[];
   pix_key: string;

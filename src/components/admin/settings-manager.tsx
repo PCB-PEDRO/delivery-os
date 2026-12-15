@@ -1119,6 +1119,34 @@ export function SettingsManager({
               </label>
             </div>
 
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-black/10 bg-gray-50/70 p-3.5 cursor-pointer">
+              <div className="space-y-0.5">
+                <span className="block text-xs font-semibold text-gray-900">
+                  Exigir motoboy ao despachar entrega
+                </span>
+                <span className="block text-[11px] leading-relaxed text-gray-500">
+                  Quando ativado, o KDS obriga selecionar um entregador antes
+                  de marcar um pedido de delivery como &apos;Saiu para
+                  entrega&apos;.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="require-courier-on-dispatch-toggle"
+                checked={settings.features_json.require_courier_on_dispatch}
+                onChange={(e) =>
+                  setSettings((p) => ({
+                    ...p,
+                    features_json: {
+                      ...p.features_json,
+                      require_courier_on_dispatch: e.target.checked,
+                    },
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+            </label>
+
             <div className="space-y-2">
               <p className="text-xs font-semibold text-gray-600">
                 Formas de Pagamento Aceitas
