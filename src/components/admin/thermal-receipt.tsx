@@ -4,7 +4,10 @@ import * as React from "react";
 import { ArrowLeft, Printer } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { formatSelectedAddonLabel } from "@/lib/domain/addons";
+import {
+  formatSelectedAddonLabel,
+  shouldShowIndividualAddonPrice,
+} from "@/lib/domain/addons";
 import { formatMaceioDateTime, formatMaceioTime } from "@/lib/domain/order-status";
 import {
   buildReceiptUrl,
@@ -192,7 +195,7 @@ export function ThermalReceipt({
                     <div className="mt-1 space-y-0.5 pl-2">
                       {item.addons_json.map((addon, idx) => (
                         <p key={idx} className="text-[13px] font-semibold">
-                          + {formatSelectedAddonLabel(addon)}
+                          + {formatSelectedAddonLabel(addon, item.addons_json)}
                         </p>
                       ))}
                     </div>
@@ -296,8 +299,10 @@ export function ThermalReceipt({
                       addon.price * Math.max(1, addon.quantity || 1);
                     return (
                       <p key={idx} className="pl-2 text-[11px]">
-                        + {formatSelectedAddonLabel(addon)}
-                        {addonTotal > 0 ? ` (${formatBRL(addonTotal)})` : ""}
+                        + {formatSelectedAddonLabel(addon, item.addons_json)}
+                        {shouldShowIndividualAddonPrice(addon)
+                          ? ` (${formatBRL(addonTotal)})`
+                          : ""}
                       </p>
                     );
                   })}

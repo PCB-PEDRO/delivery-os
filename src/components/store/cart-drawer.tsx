@@ -30,6 +30,7 @@ import { SideDrawer } from "@/components/ui/modal-sheet";
 import {
   expandSelectedAddonIds,
   formatSelectedAddonLabel,
+  shouldShowIndividualAddonPrice,
 } from "@/lib/domain/addons";
 import {
   calculateOrderTotals,
@@ -531,8 +532,12 @@ export function CartDrawer({
                           {item.selected_addons
                             .map((addon) => {
                               const addonTotal = addon.price * addon.quantity;
-                              return `${formatSelectedAddonLabel(addon)}${
-                                addonTotal > 0
+                              const label = formatSelectedAddonLabel(
+                                addon,
+                                item.selected_addons
+                              );
+                              return `${label}${
+                                shouldShowIndividualAddonPrice(addon)
                                   ? ` (+${formatBRL(addonTotal)})`
                                   : ""
                               }`;

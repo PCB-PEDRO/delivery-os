@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  formatSelectedAddonLabel,
+  shouldShowIndividualAddonPrice,
+} from "@/lib/domain/addons";
 import { roundCurrency } from "@/lib/utils/currency";
 import { normalizeBrazilWhatsAppDigits } from "@/lib/utils/whatsapp";
 import type {
@@ -235,18 +239,21 @@ export function sanitizeOrderTrackingPayload({
     orderType,
     createdAt: order.created_at,
     updatedAt,
-    items: items.map((item) => ({
-      name: String(item.product_name),
-      quantity: Number(item.quantity),
-      unitPrice: roundCurrency(Number(item.unit_price)),
-      addons: Array.isArray(item.addons_json)
-        ? item.addons_json.map((addon) => ({
-            name: String(addon.item_name ?? ""),
-            quantity: Number(addon.quantity ?? 1),
-            price: roundCurrency(Number(addon.price ?? 0)),
-          }))
-        : [],
-    })),
+    items: items.map((item) => {
+      const rawAddons = Array.isArray(item.addons_json) ? item.addons_json : [];
+      return {
+        name: String(item.product_name),
+        quantity: Number(item.quantity),
+        unitPrice: roundCurrency(Number(item.unit_price)),
+        addons: rawAddons.map((addon) => ({
+          name: formatSelectedAddonLabel(addon, rawAddons),
+          quantity: Number(addon.quantity ?? 1),
+          price: shouldShowIndividualAddonPrice(addon)
+            ? roundCurrency(Number(addon.price ?? 0))
+            : 0,
+        })),
+      };
+    }),
     subtotal: roundCurrency(Number(order.subtotal ?? 0)),
     deliveryFee: roundCurrency(Number(order.delivery_fee ?? 0)),
     discount: roundCurrency(Number(order.discount_amount ?? 0)),

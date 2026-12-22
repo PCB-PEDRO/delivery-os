@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { Plus } from "lucide-react";
+import { getProductDisplayPrice } from "@/lib/domain/addons";
 import { formatBRL } from "@/lib/utils/currency";
 import type { ProductWithAddons } from "@/types/database";
 
@@ -16,6 +17,11 @@ export function ProductCard({
   layoutMode,
   onSelect,
 }: ProductCardProps) {
+  const displayPrice = getProductDisplayPrice(product);
+  const priceLabel = displayPrice.isStartingFrom
+    ? `A partir de ${formatBRL(displayPrice.price)}`
+    : formatBRL(displayPrice.price);
+
   if (layoutMode === "grid") {
     return (
       <button
@@ -63,7 +69,16 @@ export function ProductCard({
           </div>
           <div className="mt-2.5 flex items-center justify-between gap-2">
             <p className="text-base font-semibold leading-6">
-              {formatBRL(product.base_price)}
+              {displayPrice.isStartingFrom ? (
+                <span className="flex flex-col leading-tight">
+                  <span className="text-[11px] font-normal opacity-75">
+                    A partir de
+                  </span>
+                  <span>{formatBRL(displayPrice.price)}</span>
+                </span>
+              ) : (
+                priceLabel
+              )}
             </p>
             <span
               aria-hidden="true"
@@ -116,9 +131,7 @@ export function ProductCard({
         </div>
 
         <div className="mt-3 flex items-center gap-2">
-          <p className="text-base font-semibold leading-6">
-            {formatBRL(product.base_price)}
-          </p>
+          <p className="text-base font-semibold leading-6">{priceLabel}</p>
           <span
             aria-hidden="true"
             style={{

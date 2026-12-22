@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
+  calculateAddonsTotalForSelectedAddons,
   calculateItemPrice,
   expandSelectedAddonIds,
+  normalizeAddonGroupPricingRule,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -134,6 +136,8 @@ export class SupabaseEditOrderItemRepository implements EditOrderItemRepository 
       items = (itemsData ?? []).map((item) => ({
         ...(item as AddonItem),
         price: Number(item.price),
+        description: item.description ? String(item.description) : null,
+        is_featured: Boolean(item.is_featured),
       }));
     }
 
@@ -146,6 +150,7 @@ export class SupabaseEditOrderItemRepository implements EditOrderItemRepository 
         min_select: Number(g.min_select),
         max_select: Number(g.max_select),
         sort_order: Number(g.sort_order),
+        pricing_rule: normalizeAddonGroupPricingRule(g.pricing_rule),
         items: items.filter((item) => item.group_id === g.id),
       })),
     };
@@ -390,6 +395,7 @@ export async function editOrderItemServerSide(
         {
           groupId: string;
           groupName: string;
+          pricingRule: ReturnType<typeof normalizeAddonGroupPricingRule>;
           name: string;
           price: number;
           available: boolean;
@@ -397,10 +403,12 @@ export async function editOrderItemServerSide(
       >();
 
       for (const group of dbProduct.addon_groups) {
+        const groupPricingRule = normalizeAddonGroupPricingRule(group.pricing_rule);
         for (const addonItem of group.items) {
           addonLookup.set(addonItem.id, {
             groupId: group.id,
             groupName: group.name,
+            pricingRule: groupPricingRule,
             name: addonItem.name,
             price: Number(addonItem.price),
             available: Boolean(addonItem.available),
@@ -453,6 +461,7 @@ export async function editOrderItemServerSide(
             item_name: found.name,
             price: found.price,
             quantity: 1,
+            pricing_rule: found.pricingRule,
           });
         }
       }
@@ -469,20 +478,21 @@ export async function editOrderItemServerSide(
         };
       }
 
-      // Compute effective base price (keeps existing base price even if catalog price changed, or uses difference in addon prices if product base unchanged)
-      const oldAddonsSum = targetItem.addons_json.reduce(
-        (sum, a) => sum + Number(a.price) * Math.max(1, a.quantity || 1),
-        0
+      // Compute effective base price using group-aware pricing rules (handles SUM, AVERAGE and HIGHEST)
+      const oldAddonsTotal = calculateAddonsTotalForSelectedAddons(
+        targetItem.addons_json,
+        dbProduct.addon_groups
       );
       const preservedBasePrice = Math.max(
         0,
-        roundCurrency(targetItem.unit_price - oldAddonsSum)
+        roundCurrency(targetItem.unit_price - oldAddonsTotal)
       );
 
       const { unitPrice } = calculateItemPrice({
         basePrice: preservedBasePrice,
         selectedAddons: resolvedAddons,
         quantity: targetItem.quantity,
+        addonGroups: dbProduct.addon_groups,
       });
 
       addonsChanged =

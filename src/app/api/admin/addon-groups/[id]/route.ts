@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { handleAdminDelete, parseAdminJson } from "@/lib/auth/admin-crud";
 import { requireAdminApi } from "@/lib/auth/server-admin";
-import { addonGroupSchema } from "@/lib/domain/admin-schemas";
+import { addonGroupPatchSchema } from "@/lib/domain/admin-schemas";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function PATCH(
@@ -15,8 +15,7 @@ export async function PATCH(
   const json = await parseAdminJson(request);
   if (!json.ok) return json.response;
 
-  const partialSchema = addonGroupSchema.innerType().partial();
-  const parsed = partialSchema.safeParse(json.data);
+  const parsed = addonGroupPatchSchema.safeParse(json.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },

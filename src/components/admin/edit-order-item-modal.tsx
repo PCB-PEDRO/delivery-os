@@ -8,8 +8,10 @@ import { AdminAddonGroupsPicker } from "@/components/admin/admin-addon-groups-pi
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  calculateAddonsTotalForSelectedAddons,
   calculateItemPrice,
   expandSelectedAddonIds,
+  normalizeAddonGroupPricingRule,
   selectedAddonsToSelectionsMap,
   validateAddonSelections,
   type AddonSelectionsMap,
@@ -160,6 +162,7 @@ export function EditOrderItemModal({
     const result: SelectedAddon[] = [];
     for (const grp of editableGroups) {
       const grpSel = selections[grp.id] ?? {};
+      const grpRule = normalizeAddonGroupPricingRule(grp.pricing_rule);
       for (const opt of grp.items) {
         const qty = grpSel[opt.id] ?? 0;
         if (qty > 0) {
@@ -170,6 +173,7 @@ export function EditOrderItemModal({
             item_name: opt.name,
             price: Number(opt.price),
             quantity: qty,
+            pricing_rule: grpRule,
           });
         }
       }
@@ -180,9 +184,9 @@ export function EditOrderItemModal({
   const previewUnitPrice = React.useMemo(() => {
     if (!selectedItem) return 0;
     if (editableGroups.length === 0) return Number(selectedItem.unit_price);
-    const oldAddonsTotal = selectedItem.addons_json.reduce(
-      (sum, a) => sum + Number(a.price) * Math.max(1, a.quantity || 1),
-      0
+    const oldAddonsTotal = calculateAddonsTotalForSelectedAddons(
+      selectedItem.addons_json,
+      editableGroups
     );
     const basePreserved = Math.max(
       0,
@@ -192,8 +196,9 @@ export function EditOrderItemModal({
       basePrice: basePreserved,
       selectedAddons: previewAddons,
       quantity: selectedItem.quantity,
+      addonGroups: editableGroups,
     }).unitPrice;
-  }, [editableGroups.length, previewAddons, selectedItem]);
+  }, [editableGroups, previewAddons, selectedItem]);
 
   const estimatedOrderDelta = React.useMemo(() => {
     if (!selectedItem) return 0;
@@ -355,6 +360,7 @@ export function EditOrderItemModal({
                       validation={validation}
                       onChange={setSelections}
                       touchSize="md"
+                      productBasePrice={catalogProduct ? Number(catalogProduct.base_price) : undefined}
                     />
                   </div>
                 ) : (

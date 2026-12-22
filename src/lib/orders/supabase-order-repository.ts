@@ -1,3 +1,4 @@
+import { normalizeAddonGroupPricingRule } from "@/lib/domain/addons";
 import type { CustomerUpsertInput } from "@/lib/domain/customers";
 import {
   applyLinkedProductAvailability,
@@ -94,6 +95,8 @@ export class SupabaseOrderRepository implements OrderRepository {
       items = (itemsData ?? []).map((item) => ({
         ...item,
         price: Number(item.price),
+        description: item.description ? String(item.description) : null,
+        is_featured: Boolean(item.is_featured),
         linked_product_id: item.linked_product_id
           ? String(item.linked_product_id)
           : null,
@@ -131,6 +134,7 @@ export class SupabaseOrderRepository implements OrderRepository {
           min_select: Number(g.min_select),
           max_select: Number(g.max_select),
           sort_order: Number(g.sort_order),
+          pricing_rule: normalizeAddonGroupPricingRule(g.pricing_rule),
           items: items.filter((item) => item.group_id === g.id),
         })),
     }));

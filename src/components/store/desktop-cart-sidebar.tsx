@@ -14,6 +14,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  formatSelectedAddonLabel,
+  shouldShowIndividualAddonPrice,
+} from "@/lib/domain/addons";
 import type { StoreOpenStatus } from "@/lib/domain/store-hours";
 import { useCartStore } from "@/lib/store/cart-store";
 import { formatBRL } from "@/lib/utils/currency";
@@ -252,11 +256,16 @@ export function DesktopCartSidebar({
                       {item.selected_addons.length > 0 ? (
                         <p className="mt-0.5 text-[11px] leading-snug opacity-70">
                           {item.selected_addons
-                            .map((a) =>
-                              a.quantity > 1
-                                ? `${a.quantity}x ${a.item_name}`
-                                : a.item_name
-                            )
+                            .map((a) => {
+                              const label = formatSelectedAddonLabel(
+                                a,
+                                item.selected_addons
+                              );
+                              if (shouldShowIndividualAddonPrice(a)) {
+                                return `${label} (+${formatBRL(a.price * a.quantity)})`;
+                              }
+                              return label;
+                            })
                             .join(", ")}
                         </p>
                       ) : null}

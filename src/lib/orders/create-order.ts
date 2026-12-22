@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   calculateItemPrice,
+  normalizeAddonGroupPricingRule,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -173,14 +174,22 @@ export async function createOrderServerSide(
     // Build lookup of available addon items belonging strictly to this product
     const addonLookup = new Map<
       string,
-      { groupId: string; groupName: string; name: string; price: number }
+      {
+        groupId: string;
+        groupName: string;
+        pricingRule: ReturnType<typeof normalizeAddonGroupPricingRule>;
+        name: string;
+        price: number;
+      }
     >();
     for (const group of dbProduct.addon_groups) {
+      const groupPricingRule = normalizeAddonGroupPricingRule(group.pricing_rule);
       for (const addonItem of group.items) {
         if (addonItem.available) {
           addonLookup.set(addonItem.id, {
             groupId: group.id,
             groupName: group.name,
+            pricingRule: groupPricingRule,
             name: addonItem.name,
             price: Number(addonItem.price),
           });
@@ -220,6 +229,7 @@ export async function createOrderServerSide(
           item_name: foundAddon.name,
           price: foundAddon.price,
           quantity: 1,
+          pricing_rule: foundAddon.pricingRule,
         });
       }
     }
@@ -240,6 +250,7 @@ export async function createOrderServerSide(
       basePrice: Number(dbProduct.base_price),
       selectedAddons,
       quantity: reqItem.quantity,
+      addonGroups: dbProduct.addon_groups,
     });
 
     const trimmedNotes = reqItem.notes?.trim() ?? "";

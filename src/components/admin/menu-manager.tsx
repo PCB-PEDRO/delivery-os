@@ -27,15 +27,19 @@ import { Label } from "@/components/ui/label";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  getProductDisplayPrice,
+  normalizeAddonGroupPricingRule,
+} from "@/lib/domain/addons";
+import {
   kgToGrams,
   type InventoryMovementInputUnit,
 } from "@/lib/domain/inventory";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
   AddonGroup,
+  AddonGroupPricingRule,
   AddonItem,
   Category,
-  FractionalPricingRule,
   InventoryItem,
   InventoryUnitType,
   Product,
@@ -82,9 +86,6 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [prodPrice, setProdPrice] = React.useState("");
   const [prodImageUrl, setProdImageUrl] = React.useState("");
   const [prodFeatured, setProdFeatured] = React.useState(false);
-  const [prodFractional, setProdFractional] = React.useState(false);
-  const [prodFractionalRule, setProdFractionalRule] =
-    React.useState<FractionalPricingRule>("HIGHEST");
   const [prodAvailable, setProdAvailable] = React.useState(true);
   const [prodExternalCode, setProdExternalCode] = React.useState("");
   const [uploadingImage, setUploadingImage] = React.useState(false);
@@ -111,18 +112,25 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [newGroupName, setNewGroupName] = React.useState("");
   const [newGroupMin, setNewGroupMin] = React.useState("0");
   const [newGroupMax, setNewGroupMax] = React.useState("1");
+  const [newGroupPricingRule, setNewGroupPricingRule] =
+    React.useState<AddonGroupPricingRule>("SUM");
   const [newItemDrafts, setNewItemDrafts] = React.useState<
     Record<
       string,
       {
         name: string;
         price: string;
+        description: string;
+        isFeatured: boolean;
         linkedProductId: string;
         externalCode: string;
       }
     >
   >({});
   const [addonSkuDrafts, setAddonSkuDrafts] = React.useState<
+    Record<string, string>
+  >({});
+  const [addonDescDrafts, setAddonDescDrafts] = React.useState<
     Record<string, string>
   >({});
   const [applyGroupTarget, setApplyGroupTarget] =
@@ -260,8 +268,6 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdPrice("");
     setProdImageUrl("/images/burger-smash.svg");
     setProdFeatured(false);
-    setProdFractional(false);
-    setProdFractionalRule("HIGHEST");
     setProdAvailable(true);
     setProdExternalCode("");
     setProdRecipeDrafts([]);
@@ -279,8 +285,6 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setProdPrice(String(prod.base_price));
     setProdImageUrl(prod.image_url);
     setProdFeatured(prod.is_featured);
-    setProdFractional(prod.allow_fractional);
-    setProdFractionalRule(prod.fractional_pricing_rule ?? "HIGHEST");
     setProdAvailable(prod.available);
     setProdExternalCode(prod.external_code ?? "");
     const linked = productRecipes
@@ -439,15 +443,16 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setSaving(true);
     setError(null);
     try {
+      const parsedBasePrice = Math.max(0, Number(prodPrice.replace(",", ".")) || 0);
       const payload = {
         category_id: prodCategoryId,
         name: prodName.trim(),
         description: prodDesc.trim(),
-        base_price: Number(prodPrice.replace(",", ".")),
+        base_price: parsedBasePrice,
         image_url: prodImageUrl.trim(),
         is_featured: prodFeatured,
-        allow_fractional: prodFractional,
-        fractional_pricing_rule: prodFractional ? prodFractionalRule : null,
+        allow_fractional: editingProd?.allow_fractional ?? false,
+        fractional_pricing_rule: editingProd?.fractional_pricing_rule ?? null,
         available: prodAvailable,
         external_code: prodExternalCode.trim() || null,
       };
@@ -573,6 +578,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
           min_select: Number(newGroupMin) || 0,
           max_select: Number(newGroupMax) || 1,
           sort_order: productGroupsCount + 1,
+          pricing_rule: newGroupPricingRule,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -581,11 +587,38 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         return;
       }
       setNewGroupName("");
+      setNewGroupPricingRule("SUM");
       await loadMenu();
     } catch {
       setError("Erro de conexão ao criar grupo.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const updateAddonGroupPricingRule = async (
+    groupId: string,
+    pricingRule: AddonGroupPricingRule
+  ) => {
+    if (busyActionId) return;
+    setBusyActionId(groupId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/addon-groups/${groupId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pricing_rule: pricingRule }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao atualizar regra de cobrança do grupo.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao atualizar regra de cobrança.");
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -620,6 +653,8 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         group_id: groupId,
         name: draft.name.trim(),
         price: Number((draft.price || "0").replace(",", ".")) || 0,
+        description: draft.description.trim() || null,
+        is_featured: Boolean(draft.isFeatured),
         available: true,
         linked_product_id: draft.linkedProductId || null,
       };
@@ -641,6 +676,8 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         [groupId]: {
           name: "",
           price: "0",
+          description: "",
+          isFeatured: false,
           linkedProductId: "",
           externalCode: "",
         },
@@ -648,6 +685,56 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       await loadMenu();
     } catch {
       setError("Erro de conexão ao criar opção.");
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const updateAddonItemDescription = async (
+    item: AddonItem,
+    rawDesc: string
+  ) => {
+    const nextDesc = rawDesc.trim() || null;
+    if ((item.description ?? null) === nextDesc || busyActionId) return;
+    setBusyActionId(item.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/addon-items/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: nextDesc }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao atualizar descrição da opção.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao atualizar descrição.");
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const toggleAddonItemFeatured = async (item: AddonItem) => {
+    if (busyActionId) return;
+    setBusyActionId(item.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/addon-items/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_featured: !item.is_featured }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? "Erro ao alterar selo Mais pedido.");
+        return;
+      }
+      await loadMenu();
+    } catch {
+      setError("Erro de conexão ao alterar selo Mais pedido.");
     } finally {
       setBusyActionId(null);
     }
@@ -916,7 +1003,22 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                       </p>
                       <p className="text-[11px] text-gray-500">
                         {categoryNameMap.get(prod.category_id) ?? "Sem categoria"}{" "}
-                        • {formatBRL(prod.base_price)}
+                        •{" "}
+                        {(() => {
+                          const prodGroups = addonGroups
+                            .filter((g) => g.product_id === prod.id)
+                            .map((g) => ({
+                              ...g,
+                              items: addonItems.filter((i) => i.group_id === g.id),
+                            }));
+                          const display = getProductDisplayPrice({
+                            base_price: prod.base_price,
+                            addon_groups: prodGroups,
+                          });
+                          return display.isStartingFrom
+                            ? `A partir de ${formatBRL(display.price)}`
+                            : formatBRL(display.price);
+                        })()}
                       </p>
                     </div>
                     <Badge variant={prod.available ? "success" : "danger"}>
@@ -1122,10 +1224,14 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                 id="prod-price"
                 type="number"
                 step="0.01"
+                min="0"
                 required
                 value={prodPrice}
                 onChange={(e) => setProdPrice(e.target.value)}
               />
+              <p className="mt-1 text-[10px] text-gray-500">
+                Use R$ 0,00 para pizzas/produtos precificados pelo grupo de sabores (exibirá &ldquo;A partir de&rdquo;).
+              </p>
             </div>
 
             <div className="flex flex-col justify-end gap-2 pb-1">
@@ -1176,27 +1282,10 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
             </div>
           </div>
 
-          <div className="rounded-lg bg-gray-50 p-3 space-y-2">
-            <label className="flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={prodFractional}
-                onChange={(e) => setProdFractional(e.target.checked)}
-              />
-              Permitir produto fracionado (meio-a-meio)
-            </label>
-            {prodFractional ? (
-              <select
-                value={prodFractionalRule}
-                onChange={(e) =>
-                  setProdFractionalRule(e.target.value as FractionalPricingRule)
-                }
-                className="h-9 w-full rounded-md border border-black/12 bg-white px-2 text-xs"
-              >
-                <option value="HIGHEST">Cobrar pelo maior valor</option>
-                <option value="AVERAGE">Cobrar pela média proporcional</option>
-              </select>
-            ) : null}
+          <div className="rounded-lg border border-black/10 bg-gray-50 p-3 text-[11px] text-gray-600">
+            Para pizzas ou produtos com sabores divididos (meio a meio), defina
+            a regra de cobrança (<strong>Média dos preços</strong> ou{" "}
+            <strong>Maior preço</strong>) diretamente no grupo de adicionais.
           </div>
 
           {/* Ficha Técnica (Insumos Utilizados) */}
@@ -1689,6 +1778,26 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                   />
                 </div>
               </div>
+              <div>
+                <Label className="mb-0.5">Regra de Cobrança</Label>
+                <select
+                  value={newGroupPricingRule}
+                  onChange={(e) =>
+                    setNewGroupPricingRule(e.target.value as AddonGroupPricingRule)
+                  }
+                  className="h-9 w-full rounded-md border border-black/15 bg-white px-2.5 text-xs text-gray-700"
+                >
+                  <option value="SUM">
+                    Somar preços (padrão — adicionais e combos)
+                  </option>
+                  <option value="AVERAGE">
+                    Média dos preços (ex.: pizza meio a meio pela média)
+                  </option>
+                  <option value="HIGHEST">
+                    Maior preço (ex.: pizza meio a meio pelo sabor mais caro)
+                  </option>
+                </select>
+              </div>
               <Button type="submit" size="sm" disabled={saving} className="w-full">
                 Adicionar Grupo
               </Button>
@@ -1701,9 +1810,14 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                   const items = addonItems.filter(
                     (i) => i.group_id === group.id
                   );
+                  const groupRule = normalizeAddonGroupPricingRule(
+                    group.pricing_rule
+                  );
                   const draft = newItemDrafts[group.id] ?? {
                     name: "",
                     price: "0",
+                    description: "",
+                    isFeatured: false,
                     linkedProductId: "",
                     externalCode: "",
                   };
@@ -1713,14 +1827,54 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                       key={group.id}
                       className="rounded-lg border border-black/10 bg-white p-3 space-y-2.5"
                     >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-sm font-semibold text-gray-800">
-                            {group.name}
-                          </p>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-semibold text-gray-800">
+                              {group.name}
+                            </p>
+                            {groupRule === "AVERAGE" ? (
+                              <Badge
+                                variant="neutral"
+                                className="bg-amber-100 text-amber-800 text-[10px]"
+                              >
+                                Média dos preços
+                              </Badge>
+                            ) : groupRule === "HIGHEST" ? (
+                              <Badge
+                                variant="neutral"
+                                className="bg-amber-100 text-amber-800 text-[10px]"
+                              >
+                                Maior preço
+                              </Badge>
+                            ) : null}
+                          </div>
                           <p className="text-[11px] text-gray-500">
                             min: {group.min_select} • max: {group.max_select}
                           </p>
+                          {!isAttendant ? (
+                            <select
+                              aria-label={`Regra de cobrança de ${group.name}`}
+                              value={groupRule}
+                              onChange={(e) =>
+                                updateAddonGroupPricingRule(
+                                  group.id,
+                                  e.target.value as AddonGroupPricingRule
+                                )
+                              }
+                              className="h-7 rounded border border-black/10 bg-gray-50 px-2 text-[11px] text-gray-700"
+                            >
+                              <option value="SUM">
+                                Regra: Somar preços (padrão)
+                              </option>
+                              <option value="AVERAGE">
+                                Regra: Média dos preços
+                              </option>
+                              <option value="HIGHEST">
+                                Regra: Maior preço
+                              </option>
+                            </select>
+                          ) : null}
                         </div>
                         {!isAttendant ? (
                           <div className="flex shrink-0 items-center gap-3">
@@ -1765,6 +1919,11 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                                   >
                                     {item.name} ({formatBRL(item.price)})
                                   </span>
+                                  {item.is_featured ? (
+                                    <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-800">
+                                      MAIS PEDIDO
+                                    </span>
+                                  ) : null}
                                   {linkedProduct ? (
                                     <span className="ml-1.5 inline-flex items-center rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
                                       Vínculo: {linkedProduct.name}
@@ -1811,8 +1970,48 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                                   ) : null}
                                 </div>
                               </div>
+                              {item.description && isAttendant ? (
+                                <p className="text-[11px] text-gray-500">
+                                  {item.description}
+                                </p>
+                              ) : null}
                               {!isAttendant ? (
-                                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_140px]">
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center gap-2">
+                                    <Input
+                                      aria-label={`Descrição / Ingredientes de ${item.name}`}
+                                      placeholder="Descrição / ingredientes do sabor (opcional)"
+                                      value={
+                                        addonDescDrafts[item.id] ??
+                                        item.description ??
+                                        ""
+                                      }
+                                      onChange={(e) =>
+                                        setAddonDescDrafts((prev) => ({
+                                          ...prev,
+                                          [item.id]: e.target.value,
+                                        }))
+                                      }
+                                      onBlur={(e) =>
+                                        updateAddonItemDescription(
+                                          item,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="h-7 flex-1 text-[11px]"
+                                    />
+                                    <label className="flex shrink-0 items-center gap-1 text-[11px] text-gray-600 cursor-pointer whitespace-nowrap">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(item.is_featured)}
+                                        onChange={() =>
+                                          toggleAddonItemFeatured(item)
+                                        }
+                                      />
+                                      Mais pedido
+                                    </label>
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_140px]">
                                   <select
                                     aria-label={`Vincular ${item.name} a produto do cardápio`}
                                     value={item.linked_product_id ?? ""}
@@ -1857,6 +2056,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                                     }
                                     className="h-7 text-[11px]"
                                   />
+                                  </div>
                                 </div>
                               ) : null}
                             </div>
@@ -1897,6 +2097,38 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                           >
                             +
                           </Button>
+                        </div>
+                        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                          <Input
+                            placeholder="Descrição / ingredientes (opcional)"
+                            value={draft.description}
+                            onChange={(e) =>
+                              setNewItemDrafts((prev) => ({
+                                ...prev,
+                                [group.id]: {
+                                  ...draft,
+                                  description: e.target.value,
+                                },
+                              }))
+                            }
+                            className="h-8 flex-1 text-[11px]"
+                          />
+                          <label className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-gray-700 cursor-pointer whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              checked={draft.isFeatured}
+                              onChange={(e) =>
+                                setNewItemDrafts((prev) => ({
+                                  ...prev,
+                                  [group.id]: {
+                                    ...draft,
+                                    isFeatured: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            Mais pedido
+                          </label>
                         </div>
                         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                           <select

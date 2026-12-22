@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   calculateItemPrice,
+  normalizeAddonGroupPricingRule,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -273,6 +274,8 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       const rawItems = (itemsData ?? []).map((item) => ({
         ...item,
         price: Number(item.price),
+        description: item.description ? String(item.description) : null,
+        is_featured: Boolean(item.is_featured),
       })) as AddonItem[];
 
       const linkedIds = Array.from(
@@ -311,6 +314,7 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
           min_select: Number(g.min_select),
           max_select: Number(g.max_select),
           sort_order: Number(g.sort_order),
+          pricing_rule: normalizeAddonGroupPricingRule(g.pricing_rule),
           items: items.filter((item) => item.group_id === g.id),
         })),
     }));
@@ -694,14 +698,22 @@ async function resolveValidatedOrderItems(
 
     const addonLookup = new Map<
       string,
-      { groupId: string; groupName: string; name: string; price: number }
+      {
+        groupId: string;
+        groupName: string;
+        pricingRule: ReturnType<typeof normalizeAddonGroupPricingRule>;
+        name: string;
+        price: number;
+      }
     >();
     for (const group of dbProduct.addon_groups) {
+      const groupPricingRule = normalizeAddonGroupPricingRule(group.pricing_rule);
       for (const addonItem of group.items) {
         if (addonItem.available) {
           addonLookup.set(addonItem.id, {
             groupId: group.id,
             groupName: group.name,
+            pricingRule: groupPricingRule,
             name: addonItem.name,
             price: Number(addonItem.price),
           });
@@ -741,6 +753,7 @@ async function resolveValidatedOrderItems(
           item_name: foundAddon.name,
           price: foundAddon.price,
           quantity: 1,
+          pricing_rule: foundAddon.pricingRule,
         });
       }
     }
@@ -761,6 +774,7 @@ async function resolveValidatedOrderItems(
       basePrice: Number(dbProduct.base_price),
       selectedAddons,
       quantity: reqItem.quantity,
+      addonGroups: dbProduct.addon_groups,
     });
 
     subtotalAccumulator = roundCurrency(subtotalAccumulator + totalPrice);

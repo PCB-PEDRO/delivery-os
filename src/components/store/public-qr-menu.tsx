@@ -15,6 +15,11 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import {
+  getProductDisplayPrice,
+  isSplitPricingGroup,
+  normalizeAddonGroupPricingRule,
+} from "@/lib/domain/addons";
+import {
   formatInstagramDisplayLabel,
   normalizeInstagramInput,
 } from "@/lib/domain/store-settings";
@@ -40,6 +45,13 @@ export function PublicQrMenu({
   const [activeCategoryId, setActiveCategoryId] = React.useState<string>("ALL");
   const [inspectProduct, setInspectProduct] =
     React.useState<ProductWithAddons | null>(null);
+  const [groupSearches, setGroupSearches] = React.useState<Record<string, string>>({});
+  const [openSearchGroupIds, setOpenSearchGroupIds] = React.useState<Record<string, boolean>>({});
+
+  React.useEffect(() => {
+    setGroupSearches({});
+    setOpenSearchGroupIds({});
+  }, [inspectProduct?.id]);
 
   const openStatus = React.useMemo(
     () => isStoreCurrentlyOpen(settings, new Date(), { hasOpenCashRegister }),
@@ -371,7 +383,12 @@ export function PublicQrMenu({
                             }}
                             className="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold"
                           >
-                            {formatBRL(product.base_price)}
+                            {(() => {
+                              const display = getProductDisplayPrice(product);
+                              return display.isStartingFrom
+                                ? `A partir de ${formatBRL(display.price)}`
+                                : formatBRL(display.price);
+                            })()}
                           </span>
                         </div>
 
@@ -487,20 +504,25 @@ export function PublicQrMenu({
               ) : null}
 
               <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-                    Valor base
-                  </span>
-                  <span
-                    style={{
-                      backgroundColor: "var(--brand-primary)",
-                      color: "var(--brand-primary-foreground)",
-                    }}
-                    className="rounded-md px-2.5 py-0.5 text-sm font-bold"
-                  >
-                    {formatBRL(inspectProduct.base_price)}
-                  </span>
-                </div>
+                {(() => {
+                  const display = getProductDisplayPrice(inspectProduct);
+                  return (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                        {display.isStartingFrom ? "A partir de" : "Valor base"}
+                      </span>
+                      <span
+                        style={{
+                          backgroundColor: "var(--brand-primary)",
+                          color: "var(--brand-primary-foreground)",
+                        }}
+                        className="rounded-md px-2.5 py-0.5 text-sm font-bold"
+                      >
+                        {formatBRL(display.price)}
+                      </span>
+                    </div>
+                  );
+                })()}
                 {inspectProduct.description ? (
                   <p className="mt-2 text-sm leading-relaxed text-zinc-600">
                     {inspectProduct.description}
@@ -516,32 +538,121 @@ export function PublicQrMenu({
                 {inspectProduct.addon_groups.map((group) => {
                   const availItems = group.items.filter((i) => i.available);
                   if (availItems.length === 0) return null;
+                  const rule = normalizeAddonGroupPricingRule(group.pricing_rule);
+                  const isSplit = isSplitPricingGroup(group);
+                  const showAbsolute =
+                    isSplit || Number(inspectProduct.base_price) === 0;
+                  const canSearch = availItems.length >= 6;
+                  const isSearchOpen = Boolean(openSearchGroupIds[group.id]);
+                  const q = (groupSearches[group.id] ?? "").trim().toLowerCase();
+                  const visibleItems =
+                    canSearch && q
+                      ? availItems.filter(
+                          (it) =>
+                            it.name.toLowerCase().includes(q) ||
+                            (it.description ?? "").toLowerCase().includes(q)
+                        )
+                      : availItems;
+
                   return (
                     <div
                       key={group.id}
-                      className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-1.5"
+                      className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 space-y-2"
                     >
-                      <div className="flex items-center justify-between">
-                        <p className="text-xs font-bold text-zinc-900">
-                          {group.name}
-                        </p>
-                        <span className="text-[11px] text-zinc-500">
-                          {group.min_select > 0
-                            ? `Obrigatório (mín. ${group.min_select})`
-                            : "Opcional"}
-                        </span>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-zinc-900">
+                            {group.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-500">
+                            {group.min_select > 0
+                              ? `Obrigatório (mín. ${group.min_select}${group.max_select > 0 ? `, máx. ${group.max_select}` : ""})`
+                              : group.max_select > 0
+                                ? `Opcional (até ${group.max_select})`
+                                : "Opcional"}
+                          </p>
+                        </div>
+                        {canSearch ? (
+                          <button
+                            type="button"
+                            aria-label={`Buscar em ${group.name}`}
+                            onClick={() =>
+                              setOpenSearchGroupIds((prev) => ({
+                                ...prev,
+                                [group.id]: !prev[group.id],
+                              }))
+                            }
+                            className="flex h-7 w-7 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 cursor-pointer"
+                          >
+                            <Search className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
                       </div>
+
+                      {rule === "AVERAGE" ? (
+                        <p className="rounded bg-amber-100/80 px-2 py-1 text-[11px] font-medium text-amber-900">
+                          O valor final será a média dos preços das opções escolhidas
+                        </p>
+                      ) : rule === "HIGHEST" ? (
+                        <p className="rounded bg-amber-100/80 px-2 py-1 text-[11px] font-medium text-amber-900">
+                          Será cobrado o maior valor entre as opções escolhidas
+                        </p>
+                      ) : null}
+
+                      {canSearch && isSearchOpen ? (
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                          <Input
+                            value={groupSearches[group.id] ?? ""}
+                            onChange={(e) =>
+                              setGroupSearches((prev) => ({
+                                ...prev,
+                                [group.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Buscar sabor ou ingrediente..."
+                            className="h-8 bg-white pl-8 pr-7 text-xs"
+                          />
+                        </div>
+                      ) : null}
+
                       <ul className="divide-y divide-zinc-200/70 text-xs">
-                        {availItems.map((item) => (
+                        {visibleItems.map((item) => (
                           <li
                             key={item.id}
-                            className="flex items-center justify-between py-1.5"
+                            className="flex items-start justify-between gap-2 py-2"
                           >
-                            <span className="text-zinc-800">{item.name}</span>
-                            <span className="font-semibold text-zinc-700">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium text-zinc-800">
+                                  {item.name}
+                                </span>
+                                {item.is_featured ? (
+                                  <span
+                                    style={{
+                                      backgroundColor: "var(--brand-secondary)",
+                                      color: "var(--brand-secondary-foreground)",
+                                    }}
+                                    className="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase"
+                                  >
+                                    MAIS PEDIDO
+                                  </span>
+                                ) : null}
+                              </div>
+                              {item.description ? (
+                                <p className="mt-0.5 text-[11px] text-zinc-500">
+                                  {item.description}
+                                </p>
+                              ) : null}
+                            </div>
+                            <span className="shrink-0 font-semibold text-zinc-700">
                               {item.price > 0
-                                ? `+ ${formatBRL(item.price)}`
-                                : "Incluso"}
+                                ? showAbsolute
+                                  ? formatBRL(item.price)
+                                  : `+ ${formatBRL(item.price)}`
+                                : isSplit
+                                  ? formatBRL(0)
+                                  : "Incluso"}
                             </span>
                           </li>
                         ))}

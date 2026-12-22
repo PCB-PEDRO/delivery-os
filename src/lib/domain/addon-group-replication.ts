@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeAddonGroupPricingRule } from "@/lib/domain/addons";
 import { isMissingTableError } from "@/lib/orders/supabase-order-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSafeUuid } from "@/lib/utils/security";
@@ -232,6 +233,7 @@ export class SupabaseAddonGroupReplicationRepository
       min_select: Number(groupData.min_select ?? 0),
       max_select: Number(groupData.max_select ?? 1),
       sort_order: Number(groupData.sort_order ?? 0),
+      pricing_rule: normalizeAddonGroupPricingRule(groupData.pricing_rule),
     };
 
     const { data: itemsData, error: itemsError } = await this.client
@@ -246,8 +248,13 @@ export class SupabaseAddonGroupReplicationRepository
       id: String(item.id),
       group_id: String(item.group_id),
       name: String(item.name),
+      description:
+        item.description !== null && item.description !== undefined
+          ? String(item.description)
+          : null,
       price: Number(item.price ?? 0),
       available: Boolean(item.available),
+      is_featured: Boolean(item.is_featured),
       external_code:
         item.external_code !== null && item.external_code !== undefined
           ? String(item.external_code)
@@ -329,7 +336,9 @@ export class SupabaseAddonGroupReplicationRepository
   }): Promise<string> {
     const { targetProductId, sortOrder, snapshot } = params;
 
-    const { data: createdGroup, error: groupError } = await this.client
+    const pricingRule = normalizeAddonGroupPricingRule(snapshot.group.pricing_rule);
+    let createdGroup: { id: string } | null = null;
+    const primaryGroupInsert = await this.client
       .from("addon_groups")
       .insert({
         product_id: targetProductId,
@@ -337,12 +346,37 @@ export class SupabaseAddonGroupReplicationRepository
         min_select: snapshot.group.min_select,
         max_select: snapshot.group.max_select,
         sort_order: sortOrder,
+        pricing_rule: pricingRule,
       })
       .select("id")
       .single();
 
-    if (groupError || !createdGroup) {
-      throw groupError ?? new Error("Falha ao criar grupo de adicionais.");
+    if (primaryGroupInsert.error) {
+      if (!isMissingColumnError(primaryGroupInsert.error)) {
+        throw primaryGroupInsert.error;
+      }
+      const fallbackGroupInsert = await this.client
+        .from("addon_groups")
+        .insert({
+          product_id: targetProductId,
+          name: snapshot.group.name,
+          min_select: snapshot.group.min_select,
+          max_select: snapshot.group.max_select,
+          sort_order: sortOrder,
+        })
+        .select("id")
+        .single();
+      if (fallbackGroupInsert.error || !fallbackGroupInsert.data) {
+        throw (
+          fallbackGroupInsert.error ??
+          new Error("Falha ao criar grupo de adicionais.")
+        );
+      }
+      createdGroup = { id: String(fallbackGroupInsert.data.id) };
+    } else if (!primaryGroupInsert.data) {
+      throw new Error("Falha ao criar grupo de adicionais.");
+    } else {
+      createdGroup = { id: String(primaryGroupInsert.data.id) };
     }
 
     const newGroupId = String(createdGroup.id);
@@ -361,8 +395,10 @@ export class SupabaseAddonGroupReplicationRepository
     const fullItemRows = snapshot.items.map((item) => ({
       group_id: newGroupId,
       name: item.name,
+      description: item.description ?? null,
       price: item.price,
       available: item.available,
+      is_featured: Boolean(item.is_featured),
       linked_product_id:
         item.linked_product_id && item.linked_product_id !== targetProductId
           ? item.linked_product_id
@@ -381,7 +417,7 @@ export class SupabaseAddonGroupReplicationRepository
         throw fullInsert.error;
       }
 
-      const fallbackWithLinkRows = snapshot.items.map((item) => ({
+      const pre0014Rows = snapshot.items.map((item) => ({
         group_id: newGroupId,
         name: item.name,
         price: item.price,
@@ -390,34 +426,59 @@ export class SupabaseAddonGroupReplicationRepository
           item.linked_product_id && item.linked_product_id !== targetProductId
             ? item.linked_product_id
             : null,
+        external_code: item.external_code ?? null,
       }));
-      const linkInsert = await this.client
+      const pre0014Insert = await this.client
         .from("addon_items")
-        .insert(fallbackWithLinkRows)
+        .insert(pre0014Rows)
         .select("id");
 
-      if (linkInsert.error) {
-        if (!isMissingColumnError(linkInsert.error)) {
-          throw linkInsert.error;
+      if (pre0014Insert.error) {
+        if (!isMissingColumnError(pre0014Insert.error)) {
+          throw pre0014Insert.error;
         }
-        const basicRows = snapshot.items.map((item) => ({
+        const fallbackWithLinkRows = snapshot.items.map((item) => ({
           group_id: newGroupId,
           name: item.name,
           price: item.price,
           available: item.available,
+          linked_product_id:
+            item.linked_product_id && item.linked_product_id !== targetProductId
+              ? item.linked_product_id
+              : null,
         }));
-        const basicInsert = await this.client
+        const linkInsert = await this.client
           .from("addon_items")
-          .insert(basicRows)
+          .insert(fallbackWithLinkRows)
           .select("id");
-        if (basicInsert.error) {
-          throw basicInsert.error;
+
+        if (linkInsert.error) {
+          if (!isMissingColumnError(linkInsert.error)) {
+            throw linkInsert.error;
+          }
+          const basicRows = snapshot.items.map((item) => ({
+            group_id: newGroupId,
+            name: item.name,
+            price: item.price,
+            available: item.available,
+          }));
+          const basicInsert = await this.client
+            .from("addon_items")
+            .insert(basicRows)
+            .select("id");
+          if (basicInsert.error) {
+            throw basicInsert.error;
+          }
+          insertedItems = (basicInsert.data ?? []).map((row) => ({
+            id: String(row.id),
+          }));
+        } else {
+          insertedItems = (linkInsert.data ?? []).map((row) => ({
+            id: String(row.id),
+          }));
         }
-        insertedItems = (basicInsert.data ?? []).map((row) => ({
-          id: String(row.id),
-        }));
       } else {
-        insertedItems = (linkInsert.data ?? []).map((row) => ({
+        insertedItems = (pre0014Insert.data ?? []).map((row) => ({
           id: String(row.id),
         }));
       }

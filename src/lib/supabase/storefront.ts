@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { normalizeAddonGroupPricingRule } from "@/lib/domain/addons";
 import {
   applyLinkedProductAvailability,
   evaluateMenuStockAvailability,
@@ -149,6 +150,7 @@ export const getStorefrontData = cache(
           min_select: Number(grp.min_select),
           max_select: Number(grp.max_select),
           sort_order: Number(grp.sort_order),
+          pricing_rule: normalizeAddonGroupPricingRule(grp.pricing_rule),
         })
       );
 
@@ -161,6 +163,8 @@ export const getStorefrontData = cache(
         (item) => ({
           ...item,
           price: Number(item.price),
+          description: item.description ? String(item.description) : null,
+          is_featured: Boolean(item.is_featured),
           linked_product_id: item.linked_product_id
             ? String(item.linked_product_id)
             : null,

@@ -2,7 +2,7 @@ import {
   handleAdminDelete,
   handleStaffAvailabilityOrAdminUpdate,
 } from "@/lib/auth/admin-crud";
-import { addonItemSchema } from "@/lib/domain/admin-schemas";
+import { addonItemPatchSchema } from "@/lib/domain/admin-schemas";
 
 export async function PATCH(
   request: Request,
@@ -13,7 +13,7 @@ export async function PATCH(
     request,
     "addon_items",
     id,
-    addonItemSchema.partial(),
+    addonItemPatchSchema,
     "addonItem"
   );
 }

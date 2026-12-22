@@ -31,6 +31,8 @@ import {
   calculateItemPrice,
   expandSelectedAddonIds,
   formatSelectedAddonLabel,
+  getProductDisplayPrice,
+  normalizeAddonGroupPricingRule,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -436,6 +438,7 @@ export function WaiterApp({
     const selectedAddons: SelectedAddon[] = [];
     for (const group of addonProduct.addon_groups) {
       const groupSel = addonSelections[group.id] ?? {};
+      const groupRule = normalizeAddonGroupPricingRule(group.pricing_rule);
       for (const item of group.items) {
         const qty = groupSel[item.id] ?? 0;
         if (qty > 0) {
@@ -446,6 +449,7 @@ export function WaiterApp({
             item_name: item.name,
             price: Number(item.price),
             quantity: qty,
+            pricing_rule: groupRule,
           });
         }
       }
@@ -455,6 +459,7 @@ export function WaiterApp({
       basePrice: Number(addonProduct.base_price),
       selectedAddons,
       quantity: addonQty,
+      addonGroups: addonProduct.addon_groups,
     });
 
     setCart((prev) => [
@@ -899,7 +904,13 @@ export function WaiterApp({
                           {line.selectedAddons.length > 0 ? (
                             <p className="text-[11px] text-gray-600">
                               {line.selectedAddons
-                                .map((a) => `+ ${formatSelectedAddonLabel(a)}`)
+                                .map(
+                                  (a) =>
+                                    `+ ${formatSelectedAddonLabel(
+                                      a,
+                                      line.selectedAddons
+                                    )}`
+                                )
                                 .join(", ")}
                             </p>
                           ) : null}
@@ -1017,9 +1028,16 @@ export function WaiterApp({
                       ) : null}
                     </div>
                     <div className="mt-2 flex items-center justify-between">
-                      <span className="text-sm font-bold text-zinc-900">
-                        {formatBRL(product.base_price)}
-                      </span>
+                      {(() => {
+                        const display = getProductDisplayPrice(product);
+                        return (
+                          <span className="text-sm font-bold text-zinc-900">
+                            {display.isStartingFrom
+                              ? `A partir de ${formatBRL(display.price)}`
+                              : formatBRL(display.price)}
+                          </span>
+                        );
+                      })()}
                       <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-white">
                         <Plus className="h-4 w-4" />
                       </span>
@@ -1096,7 +1114,9 @@ export function WaiterApp({
                               {" "}
                               (
                               {item.addons_json
-                                .map((a) => formatSelectedAddonLabel(a))
+                                .map((a) =>
+                                  formatSelectedAddonLabel(a, item.addons_json)
+                                )
                                 .join(", ")}
                               )
                             </span>
@@ -1187,7 +1207,12 @@ export function WaiterApp({
                 {addonProduct.name}
               </h3>
               <p className="text-xs text-gray-500">
-                {formatBRL(addonProduct.base_price)}
+                {(() => {
+                  const display = getProductDisplayPrice(addonProduct);
+                  return display.isStartingFrom
+                    ? `A partir de ${formatBRL(display.price)}`
+                    : formatBRL(display.price);
+                })()}
               </p>
             </div>
             <button
@@ -1206,6 +1231,7 @@ export function WaiterApp({
               validation={addonValidation}
               onChange={setAddonSelections}
               touchSize="md"
+              productBasePrice={Number(addonProduct.base_price)}
             />
 
             <Input

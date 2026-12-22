@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { handleStaffCreate } from "@/lib/auth/admin-crud";
 import { requireStaffApi } from "@/lib/auth/server-admin";
+import { normalizeAddonGroupPricingRule } from "@/lib/domain/addons";
 import { addonGroupSchema } from "@/lib/domain/admin-schemas";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -27,6 +28,7 @@ export async function GET() {
       min_select: Number(g.min_select),
       max_select: Number(g.max_select),
       sort_order: Number(g.sort_order),
+      pricing_rule: normalizeAddonGroupPricingRule(g.pricing_rule),
     })),
   });
 }

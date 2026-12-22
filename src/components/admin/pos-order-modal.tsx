@@ -23,6 +23,8 @@ import {
   calculateItemPrice,
   expandSelectedAddonIds,
   formatSelectedAddonLabel,
+  getProductDisplayPrice,
+  normalizeAddonGroupPricingRule,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -366,6 +368,7 @@ export function PosOrderModal({
     const selectedAddons: SelectedAddon[] = [];
     for (const group of addonModalProduct.addon_groups) {
       const groupSel = addonSelections[group.id] ?? {};
+      const groupRule = normalizeAddonGroupPricingRule(group.pricing_rule);
       for (const item of group.items) {
         const qty = groupSel[item.id] ?? 0;
         if (qty > 0) {
@@ -376,6 +379,7 @@ export function PosOrderModal({
             item_name: item.name,
             price: Number(item.price),
             quantity: qty,
+            pricing_rule: groupRule,
           });
         }
       }
@@ -385,6 +389,7 @@ export function PosOrderModal({
       basePrice: Number(addonModalProduct.base_price),
       selectedAddons,
       quantity: addonQty,
+      addonGroups: addonModalProduct.addon_groups,
     });
 
     setCart((prev) => [
@@ -665,9 +670,16 @@ export function PosOrderModal({
                             </div>
                           </div>
                           <div className="mt-2.5 flex items-center justify-between">
-                            <span className="text-sm font-bold text-zinc-900">
-                              {formatBRL(product.base_price)}
-                            </span>
+                            {(() => {
+                              const display = getProductDisplayPrice(product);
+                              return (
+                                <span className="text-sm font-bold text-zinc-900">
+                                  {display.isStartingFrom
+                                    ? `A partir de ${formatBRL(display.price)}`
+                                    : formatBRL(display.price)}
+                                </span>
+                              );
+                            })()}
                             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 text-zinc-800">
                               <Plus className="h-3.5 w-3.5" />
                             </span>
@@ -688,7 +700,12 @@ export function PosOrderModal({
                         {addonModalProduct.name}
                       </h4>
                       <p className="text-xs text-gray-500">
-                        Base: {formatBRL(addonModalProduct.base_price)}
+                        {(() => {
+                          const display = getProductDisplayPrice(addonModalProduct);
+                          return display.isStartingFrom
+                            ? `A partir de ${formatBRL(display.price)}`
+                            : `Base: ${formatBRL(display.price)}`;
+                        })()}
                       </p>
                     </div>
                     <button
@@ -706,6 +723,7 @@ export function PosOrderModal({
                       selections={addonSelections}
                       validation={addonValidation}
                       onChange={setAddonSelections}
+                      productBasePrice={Number(addonModalProduct.base_price)}
                     />
 
                     <div>
@@ -785,7 +803,13 @@ export function PosOrderModal({
                               {line.selectedAddons.length > 0 ? (
                                 <p className="mt-0.5 text-[11px] text-gray-600">
                                   {line.selectedAddons
-                                    .map((a) => `+ ${formatSelectedAddonLabel(a)}`)
+                                    .map(
+                                      (a) =>
+                                        `+ ${formatSelectedAddonLabel(
+                                          a,
+                                          line.selectedAddons
+                                        )}`
+                                    )
                                     .join(", ")}
                                 </p>
                               ) : null}

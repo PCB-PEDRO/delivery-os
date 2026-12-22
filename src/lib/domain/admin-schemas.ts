@@ -101,29 +101,70 @@ export const productSchema = z.object({
 
 export const productPatchSchema = productSchema.partial();
 
-export const addonGroupSchema = z
-  .object({
-    product_id: z.string().uuid("Produto inválido."),
-    name: z.string().trim().min(2, "Nome obrigatório.").max(100),
-    min_select: z.number().int().min(0).max(50),
-    max_select: z.number().int().min(0).max(50),
-    sort_order: z.number().int().min(0).max(999).default(0),
-  })
-  .superRefine((data, ctx) => {
-    if (data.max_select > 0 && data.max_select < data.min_select) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["max_select"],
-        message: "O máximo deve ser maior ou igual ao mínimo.",
-      });
-    }
-  });
+export const addonGroupBaseSchema = z.object({
+  product_id: z.string().uuid("Produto inválido."),
+  name: z.string().trim().min(2, "Nome obrigatório.").max(100),
+  min_select: z.number().int().min(0).max(50),
+  max_select: z.number().int().min(0).max(50),
+  sort_order: z.number().int().min(0).max(999).default(0),
+  pricing_rule: z.enum(["SUM", "AVERAGE", "HIGHEST"]).default("SUM"),
+});
+
+export const addonGroupSchema = addonGroupBaseSchema.superRefine((data, ctx) => {
+  if (data.max_select > 0 && data.max_select < data.min_select) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["max_select"],
+      message: "O máximo deve ser maior ou igual ao mínimo.",
+    });
+  }
+});
+
+export const addonGroupPatchSchema = z.object({
+  product_id: z.string().uuid("Produto inválido.").optional(),
+  name: z.string().trim().min(2, "Nome obrigatório.").max(100).optional(),
+  min_select: z.number().int().min(0).max(50).optional(),
+  max_select: z.number().int().min(0).max(50).optional(),
+  sort_order: z.number().int().min(0).max(999).optional(),
+  pricing_rule: z.enum(["SUM", "AVERAGE", "HIGHEST"]).optional(),
+});
 
 export const addonItemSchema = z.object({
   group_id: z.string().uuid("Grupo inválido."),
   name: z.string().trim().min(1, "Nome obrigatório.").max(100),
+  description: z
+    .string()
+    .trim()
+    .max(300, "Descrição muito longa.")
+    .nullable()
+    .optional()
+    .transform((val) => (val && val.length > 0 ? val : null)),
   price: z.number().min(0, "Preço não pode ser negativo."),
   available: z.boolean().default(true),
+  is_featured: z.boolean().default(false),
+  external_code: optionalExternalCodeSchema,
+  linked_product_id: z
+    .string()
+    .uuid("Produto vinculado inválido.")
+    .nullable()
+    .optional(),
+});
+
+export const addonItemPatchSchema = z.object({
+  group_id: z.string().uuid("Grupo inválido.").optional(),
+  name: z.string().trim().min(1, "Nome obrigatório.").max(100).optional(),
+  description: z
+    .string()
+    .trim()
+    .max(300, "Descrição muito longa.")
+    .nullable()
+    .optional()
+    .transform((val) =>
+      val === undefined ? undefined : val && val.length > 0 ? val : null
+    ),
+  price: z.number().min(0, "Preço não pode ser negativo.").optional(),
+  available: z.boolean().optional(),
+  is_featured: z.boolean().optional(),
   external_code: optionalExternalCodeSchema,
   linked_product_id: z
     .string()

@@ -2,13 +2,17 @@
 
 import * as React from "react";
 import Image from "next/image";
-import { AlertCircle, Minus, Plus, X } from "lucide-react";
+import { AlertCircle, Check, Minus, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { Textarea } from "@/components/ui/textarea";
 import {
   calculateItemPrice,
   getAddonOptionMaxSelectable,
+  getProductDisplayPrice,
+  isSplitPricingGroup,
+  normalizeAddonGroupPricingRule,
+  toggleSplitAddonOption,
   updateAddonSelectionQuantity,
   validateAddonSelections,
   type AddonSelectionsMap,
@@ -51,12 +55,16 @@ export function ProductModal({
   const addItem = useCartStore((state) => state.addItem);
 
   const [selections, setSelections] = React.useState<AddonSelectionsMap>({});
+  const [groupSearches, setGroupSearches] = React.useState<Record<string, string>>({});
+  const [openSearchGroupIds, setOpenSearchGroupIds] = React.useState<Record<string, boolean>>({});
   const [notes, setNotes] = React.useState("");
   const [quantity, setQuantity] = React.useState(1);
 
   React.useEffect(() => {
     if (open && product) {
       setSelections({});
+      setGroupSearches({});
+      setOpenSearchGroupIds({});
       setNotes("");
       setQuantity(1);
     }
@@ -66,11 +74,13 @@ export function ProductModal({
     return null;
   }
 
+  const displayPrice = getProductDisplayPrice(product);
   const validation = validateAddonSelections(product.addon_groups, selections);
 
   const selectedAddonsList: SelectedAddon[] = [];
   for (const group of product.addon_groups) {
     const groupSelections = selections[group.id] ?? {};
+    const groupPricingRule = normalizeAddonGroupPricingRule(group.pricing_rule);
     for (const item of group.items) {
       const itemQty = groupSelections[item.id] ?? 0;
       if (itemQty > 0) {
@@ -81,6 +91,7 @@ export function ProductModal({
           item_name: item.name,
           price: item.price,
           quantity: itemQty,
+          pricing_rule: groupPricingRule,
         });
       }
     }
@@ -90,6 +101,7 @@ export function ProductModal({
     basePrice: product.base_price,
     selectedAddons: selectedAddonsList,
     quantity,
+    addonGroups: product.addon_groups,
   });
 
   const handleToggleSingleOption = (
@@ -98,6 +110,17 @@ export function ProductModal({
   ) => {
     setSelections((prev) =>
       updateAddonSelectionQuantity(prev, group, item, 1, {
+        enforceStockCap: true,
+      })
+    );
+  };
+
+  const handleToggleSplitOption = (
+    group: AddonGroupWithItems,
+    item: AddonItem
+  ) => {
+    setSelections((prev) =>
+      toggleSplitAddonOption(prev, group, item, {
         enforceStockCap: true,
       })
     );
@@ -236,7 +259,9 @@ export function ProductModal({
                   product.description ? "mt-2.5" : ""
                 } text-base font-semibold`}
               >
-                {formatBRL(product.base_price)}
+                {displayPrice.isStartingFrom
+                  ? `A partir de ${formatBRL(displayPrice.price)}`
+                  : formatBRL(displayPrice.price)}
               </p>
             </div>
 
@@ -249,6 +274,21 @@ export function ProductModal({
                 const selectedCount = status?.selectedCount ?? 0;
                 const targetCount =
                   group.max_select > 0 ? group.max_select : group.min_select;
+                const groupRule = normalizeAddonGroupPricingRule(group.pricing_rule);
+                const isSplitGroup = isSplitPricingGroup(group);
+                const showAbsolutePrice =
+                  isSplitGroup || Number(product.base_price) === 0;
+                const canSearchGroup = group.items.length >= 6;
+                const isSearchOpen = Boolean(openSearchGroupIds[group.id]);
+                const groupQuery = (groupSearches[group.id] ?? "").trim().toLowerCase();
+                const visibleItems =
+                  canSearchGroup && groupQuery
+                    ? group.items.filter(
+                        (it) =>
+                          it.name.toLowerCase().includes(groupQuery) ||
+                          (it.description ?? "").toLowerCase().includes(groupQuery)
+                      )
+                    : group.items;
 
                 return (
                   <section key={group.id}>
@@ -258,51 +298,111 @@ export function ProductModal({
                         borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
                         color: "var(--brand-text, #1f2937)",
                       }}
-                      className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y px-5 py-3.5"
+                      className="sticky top-0 z-10 border-y px-5 py-3"
                     >
-                      <div>
-                        <h4 className="text-sm font-medium leading-5">
-                          {group.name}
-                        </h4>
-                        <p className="text-xs font-light leading-4 opacity-80">
-                          {getGroupRuleLabel(group)}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h4 className="text-sm font-semibold leading-5">
+                            {group.name}
+                          </h4>
+                          <p className="text-xs font-light leading-4 opacity-80">
+                            {getGroupRuleLabel(group)}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {canSearchGroup ? (
+                            <button
+                              type="button"
+                              aria-label={`Buscar em ${group.name}`}
+                              onClick={() =>
+                                setOpenSearchGroupIds((prev) => ({
+                                  ...prev,
+                                  [group.id]: !prev[group.id],
+                                }))
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-full border border-black/10 bg-white/80 text-gray-700 transition hover:bg-white cursor-pointer"
+                            >
+                              <Search className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+
+                          {targetCount > 0 ? (
+                            <span
+                              style={
+                                isRequired && isGroupSatisfied
+                                  ? undefined
+                                  : {
+                                      backgroundColor: "var(--brand-secondary)",
+                                      color: "var(--brand-secondary-foreground)",
+                                    }
+                              }
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold leading-3 ${
+                                isRequired && isGroupSatisfied
+                                  ? "bg-green-600 text-white"
+                                  : ""
+                              }`}
+                            >
+                              {selectedCount} / {targetCount}
+                            </span>
+                          ) : null}
+
+                          {isRequired && !isGroupSatisfied ? (
+                            <span
+                              style={{
+                                backgroundColor: "var(--brand-secondary)",
+                                color: "var(--brand-secondary-foreground)",
+                              }}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-3"
+                            >
+                              OBRIGATÓRIO
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {groupRule === "AVERAGE" ? (
+                        <p className="mt-1.5 rounded-md bg-amber-100/80 px-2.5 py-1 text-[11px] font-medium text-amber-900">
+                          O valor final será a média dos preços das opções escolhidas
                         </p>
-                      </div>
+                      ) : groupRule === "HIGHEST" ? (
+                        <p className="mt-1.5 rounded-md bg-amber-100/80 px-2.5 py-1 text-[11px] font-medium text-amber-900">
+                          Será cobrado o maior valor entre as opções escolhidas
+                        </p>
+                      ) : null}
 
-                      <div className="flex items-center gap-1">
-                        {targetCount > 0 ? (
-                          <span
-                            style={
-                              isRequired && isGroupSatisfied
-                                ? undefined
-                                : {
-                                    backgroundColor: "var(--brand-secondary)",
-                                    color: "var(--brand-secondary-foreground)",
-                                  }
+                      {canSearchGroup && isSearchOpen ? (
+                        <div className="relative mt-2">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-50" />
+                          <input
+                            type="text"
+                            value={groupSearches[group.id] ?? ""}
+                            onChange={(e) =>
+                              setGroupSearches((prev) => ({
+                                ...prev,
+                                [group.id]: e.target.value,
+                              }))
                             }
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold leading-3 ${
-                              isRequired && isGroupSatisfied
-                                ? "bg-green-600 text-white"
-                                : ""
-                            }`}
-                          >
-                            {selectedCount} / {targetCount}
-                            {group.max_select > 1 ? " selecionados" : ""}
-                          </span>
-                        ) : null}
-
-                        {isRequired && !isGroupSatisfied ? (
-                          <span
-                            style={{
-                              backgroundColor: "var(--brand-secondary)",
-                              color: "var(--brand-secondary-foreground)",
-                            }}
-                            className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-3"
-                          >
-                            OBRIGATÓRIO
-                          </span>
-                        ) : null}
-                      </div>
+                            placeholder="Buscar sabor ou ingrediente..."
+                            className="h-9 w-full rounded-lg border border-black/15 bg-white pl-8 pr-8 text-xs text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/40"
+                          />
+                          {groupSearches[group.id] ? (
+                            <button
+                              type="button"
+                              aria-label="Limpar busca do grupo"
+                              onClick={() =>
+                                setGroupSearches((prev) => ({
+                                  ...prev,
+                                  [group.id]: "",
+                                }))
+                              }
+                              className="absolute right-2 top-1/2 -translate-y-1/2 opacity-60 hover:opacity-100 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
 
                     <div
@@ -311,9 +411,23 @@ export function ProductModal({
                       }}
                       className="divide-y"
                     >
-                      {group.items.map((item) => {
+                      {visibleItems.length === 0 ? (
+                        <p className="px-5 py-4 text-center text-xs opacity-65">
+                          Nenhuma opção encontrada para &ldquo;{groupSearches[group.id]}&rdquo;.
+                        </p>
+                      ) : null}
+
+                      {visibleItems.map((item) => {
                         const itemQty = selections[group.id]?.[item.id] ?? 0;
                         const isChecked = itemQty > 0;
+                        const priceText =
+                          item.price > 0
+                            ? showAbsolutePrice
+                              ? formatBRL(item.price)
+                              : `+ ${formatBRL(item.price)}`
+                            : isSplitGroup
+                              ? formatBRL(0)
+                              : "Incluso";
 
                         if (group.max_select === 1) {
                           const maxAllowedSingle = getAddonOptionMaxSelectable({
@@ -335,12 +449,30 @@ export function ProductModal({
                               className="flex min-h-[54px] w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-black/[0.03] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-normal leading-5">
-                                  {item.name}
-                                </p>
-                                {item.price > 0 ? (
-                                  <p className="mt-0.5 text-xs font-medium leading-4 opacity-80">
-                                    + {formatBRL(item.price)}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="text-sm font-medium leading-5">
+                                    {item.name}
+                                  </p>
+                                  {item.is_featured ? (
+                                    <span
+                                      style={{
+                                        backgroundColor: "var(--brand-secondary)",
+                                        color: "var(--brand-secondary-foreground)",
+                                      }}
+                                      className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase leading-3"
+                                    >
+                                      MAIS PEDIDO
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {item.description ? (
+                                  <p className="mt-0.5 text-xs font-light leading-4 opacity-75">
+                                    {item.description}
+                                  </p>
+                                ) : null}
+                                {item.price > 0 || isSplitGroup ? (
+                                  <p className="mt-1 text-xs font-semibold leading-4 opacity-90">
+                                    {priceText}
                                   </p>
                                 ) : null}
                               </div>
@@ -355,6 +487,88 @@ export function ProductModal({
                                 {isChecked ? (
                                   <span className="h-2 w-2 rounded-full bg-current" />
                                 ) : null}
+                              </span>
+                            </button>
+                          );
+                        }
+
+                        if (isSplitGroup) {
+                          const atMax =
+                            group.max_select > 0 &&
+                            selectedCount >= group.max_select;
+                          const maxAllowedSplit = getAddonOptionMaxSelectable({
+                            group,
+                            item,
+                            currentItemQty: itemQty,
+                            currentGroupTotal: selectedCount,
+                            enforceStockCap: true,
+                          });
+                          const disabledSplit =
+                            !isChecked && (atMax || maxAllowedSplit < 1);
+                          const fractionLabel =
+                            isChecked && selectedCount >= 2
+                              ? `1/${selectedCount}`
+                              : null;
+
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              disabled={disabledSplit}
+                              onClick={() => handleToggleSplitOption(group, item)}
+                              aria-pressed={isChecked}
+                              className={`flex min-h-[58px] w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+                                isChecked
+                                  ? "bg-black/[0.03]"
+                                  : "hover:bg-black/[0.02]"
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {fractionLabel ? (
+                                    <span
+                                      style={{
+                                        backgroundColor: "var(--brand-primary)",
+                                        color: "var(--brand-primary-foreground)",
+                                      }}
+                                      className="rounded px-1.5 py-0.5 text-[10px] font-bold leading-3"
+                                    >
+                                      {fractionLabel}
+                                    </span>
+                                  ) : null}
+                                  <p className="text-sm font-medium leading-5">
+                                    {item.name}
+                                  </p>
+                                  {item.is_featured ? (
+                                    <span
+                                      style={{
+                                        backgroundColor: "var(--brand-secondary)",
+                                        color: "var(--brand-secondary-foreground)",
+                                      }}
+                                      className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase leading-3"
+                                    >
+                                      MAIS PEDIDO
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {item.description ? (
+                                  <p className="mt-0.5 text-xs font-light leading-4 opacity-75">
+                                    {item.description}
+                                  </p>
+                                ) : null}
+                                <p className="mt-1 text-xs font-semibold leading-4 opacity-90">
+                                  {priceText}
+                                </p>
+                              </div>
+
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 transition ${
+                                  isChecked
+                                    ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                                    : "border-gray-400 bg-transparent"
+                                }`}
+                              >
+                                {isChecked ? <Check className="h-3.5 w-3.5" /> : null}
                               </span>
                             </button>
                           );
@@ -380,13 +594,31 @@ export function ProductModal({
                             className="flex min-h-[58px] w-full items-center justify-between gap-3 px-5 py-3"
                           >
                             <div className="min-w-0 flex-1">
-                              <p className="text-sm font-normal leading-5">
-                                {item.name}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-sm font-medium leading-5">
+                                  {item.name}
+                                </p>
+                                {item.is_featured ? (
+                                  <span
+                                    style={{
+                                      backgroundColor: "var(--brand-secondary)",
+                                      color: "var(--brand-secondary-foreground)",
+                                    }}
+                                    className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase leading-3"
+                                  >
+                                    MAIS PEDIDO
+                                  </span>
+                                ) : null}
+                              </div>
+                              {item.description ? (
+                                <p className="mt-0.5 text-xs font-light leading-4 opacity-75">
+                                  {item.description}
+                                </p>
+                              ) : null}
                               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs">
                                 {item.price > 0 ? (
                                   <span className="font-medium opacity-80">
-                                    + {formatBRL(item.price)}
+                                    {priceText}
                                   </span>
                                 ) : (
                                   <span className="opacity-65">Incluso</span>

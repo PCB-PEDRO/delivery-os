@@ -128,6 +128,8 @@ export interface Product {
   available_units?: number | null;
 }
 
+export type AddonGroupPricingRule = "SUM" | "AVERAGE" | "HIGHEST";
+
 export interface AddonGroup {
   id: string;
   product_id: string;
@@ -135,14 +137,17 @@ export interface AddonGroup {
   min_select: number;
   max_select: number;
   sort_order: number;
+  pricing_rule?: AddonGroupPricingRule;
 }
 
 export interface AddonItem {
   id: string;
   group_id: string;
   name: string;
+  description?: string | null;
   price: number;
   available: boolean;
+  is_featured?: boolean;
   external_code?: string | null;
   linked_product_id?: string | null;
   in_stock?: boolean;
@@ -386,6 +391,7 @@ export interface SelectedAddon {
   item_name: string;
   price: number;
   quantity: number;
+  pricing_rule?: AddonGroupPricingRule;
 }
 
 export interface CartItem {

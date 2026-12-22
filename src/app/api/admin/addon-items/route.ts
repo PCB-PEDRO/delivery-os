@@ -25,6 +25,8 @@ export async function GET() {
     addonItems: (data ?? []).map((i) => ({
       ...i,
       price: Number(i.price),
+      description: i.description ? String(i.description) : null,
+      is_featured: Boolean(i.is_featured),
     })),
   });
 }

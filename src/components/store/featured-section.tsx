@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { Plus } from "lucide-react";
+import { getProductDisplayPrice } from "@/lib/domain/addons";
 import { formatBRL } from "@/lib/utils/currency";
 import type { ProductWithAddons } from "@/types/database";
 
@@ -77,9 +78,23 @@ export function FeaturedSection({
                 </p>
               </div>
               <div className="mt-2.5 flex items-center justify-between gap-2">
-                <p className="text-base font-semibold leading-6">
-                  {formatBRL(product.base_price)}
-                </p>
+                {(() => {
+                  const displayPrice = getProductDisplayPrice(product);
+                  return (
+                    <p className="text-base font-semibold leading-6">
+                      {displayPrice.isStartingFrom ? (
+                        <span className="flex flex-col leading-tight">
+                          <span className="text-[11px] font-normal opacity-75">
+                            A partir de
+                          </span>
+                          <span>{formatBRL(displayPrice.price)}</span>
+                        </span>
+                      ) : (
+                        formatBRL(displayPrice.price)
+                      )}
+                    </p>
+                  );
+                })()}
                 <span
                   aria-hidden="true"
                   style={{

@@ -11,6 +11,8 @@ import {
   calculateItemPrice,
   expandSelectedAddonIds,
   formatSelectedAddonLabel,
+  getProductDisplayPrice,
+  normalizeAddonGroupPricingRule,
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
@@ -199,6 +201,7 @@ export function AddOrderItemsModal({
     const selectedAddons: SelectedAddon[] = [];
     for (const group of addonModalProduct.addon_groups) {
       const groupSel = addonSelections[group.id] ?? {};
+      const groupRule = normalizeAddonGroupPricingRule(group.pricing_rule);
       for (const item of group.items) {
         const qty = groupSel[item.id] ?? 0;
         if (qty > 0) {
@@ -209,6 +212,7 @@ export function AddOrderItemsModal({
             item_name: item.name,
             price: Number(item.price),
             quantity: qty,
+            pricing_rule: groupRule,
           });
         }
       }
@@ -218,6 +222,7 @@ export function AddOrderItemsModal({
       basePrice: Number(addonModalProduct.base_price),
       selectedAddons,
       quantity: addonQty,
+      addonGroups: addonModalProduct.addon_groups,
     });
 
     setCart((prev) => [
@@ -399,9 +404,16 @@ export function AddOrderItemsModal({
                           {product.name}
                         </p>
                         <div className="mt-2 flex items-center justify-between">
-                          <span className="text-sm font-bold text-zinc-900">
-                            {formatBRL(product.base_price)}
-                          </span>
+                          {(() => {
+                            const display = getProductDisplayPrice(product);
+                            return (
+                              <span className="text-sm font-bold text-zinc-900">
+                                {display.isStartingFrom
+                                  ? `A partir de ${formatBRL(display.price)}`
+                                  : formatBRL(display.price)}
+                              </span>
+                            );
+                          })()}
                           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 text-zinc-800">
                             <Plus className="h-3.5 w-3.5" />
                           </span>
@@ -420,7 +432,12 @@ export function AddOrderItemsModal({
                         {addonModalProduct.name}
                       </h4>
                       <p className="text-xs text-gray-500">
-                        {formatBRL(addonModalProduct.base_price)}
+                        {(() => {
+                          const display = getProductDisplayPrice(addonModalProduct);
+                          return display.isStartingFrom
+                            ? `A partir de ${formatBRL(display.price)}`
+                            : formatBRL(display.price);
+                        })()}
                       </p>
                     </div>
                     <button
@@ -438,6 +455,7 @@ export function AddOrderItemsModal({
                       selections={addonSelections}
                       validation={addonValidation}
                       onChange={setAddonSelections}
+                      productBasePrice={Number(addonModalProduct.base_price)}
                     />
 
                     <Input
@@ -507,7 +525,13 @@ export function AddOrderItemsModal({
                             {line.selectedAddons.length > 0 ? (
                               <p className="text-[11px] text-gray-600">
                                 {line.selectedAddons
-                                  .map((a) => `+ ${formatSelectedAddonLabel(a)}`)
+                                  .map(
+                                    (a) =>
+                                      `+ ${formatSelectedAddonLabel(
+                                        a,
+                                        line.selectedAddons
+                                      )}`
+                                  )
                                   .join(", ")}
                               </p>
                             ) : null}

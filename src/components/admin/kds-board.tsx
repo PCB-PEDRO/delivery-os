@@ -287,7 +287,7 @@ function KdsOrderCard({
                 <p className="truncate pl-2 text-[11px] text-gray-500">
                   +{" "}
                   {item.addons_json
-                    .map((a) => formatSelectedAddonLabel(a))
+                    .map((a) => formatSelectedAddonLabel(a, item.addons_json))
                     .join(", ")}
                 </p>
               ) : null}
@@ -1704,7 +1704,7 @@ export function KdsBoard({
                       {item.addons_json.map((addon, idx) => (
                         <li key={idx}>
                           + {addon.group_name}:{" "}
-                          {formatSelectedAddonLabel(addon)}
+                          {formatSelectedAddonLabel(addon, item.addons_json)}
                         </li>
                       ))}
                     </ul>

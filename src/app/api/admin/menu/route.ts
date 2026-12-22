@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireStaffApi } from "@/lib/auth/server-admin";
+import { normalizeAddonGroupPricingRule } from "@/lib/domain/addons";
 import {
   applyLinkedProductAvailability,
   evaluateMenuStockAvailability,
@@ -63,6 +64,8 @@ export async function GET() {
   const rawAddonItems: AddonItem[] = (itemRes.data ?? []).map((i) => ({
     ...(i as AddonItem),
     price: Number(i.price),
+    description: i.description ? String(i.description) : null,
+    is_featured: Boolean(i.is_featured),
     external_code: i.external_code ? String(i.external_code) : null,
     linked_product_id: i.linked_product_id
       ? String(i.linked_product_id)
@@ -78,6 +81,7 @@ export async function GET() {
     min_select: Number(g.min_select),
     max_select: Number(g.max_select),
     sort_order: Number(g.sort_order),
+    pricing_rule: normalizeAddonGroupPricingRule(g.pricing_rule),
   }));
 
   const stockTableMissing =
