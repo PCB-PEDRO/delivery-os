@@ -4,6 +4,8 @@ import * as React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
+  CopyPlus,
+  Download,
   Edit2,
   Layers,
   Loader2,
@@ -14,7 +16,10 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { ApplyAddonGroupModal } from "@/components/admin/apply-addon-group-modal";
+import { ImportAddonGroupsModal } from "@/components/admin/import-addon-groups-modal";
 import { MenuQrModal } from "@/components/admin/menu-qr-modal";
+import type { ApplyAddonGroupSummary } from "@/lib/domain/addon-group-replication";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,6 +60,9 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [selectedCategoryId, setSelectedCategoryId] = React.useState<string>("ALL");
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = React.useState<string | null>(
+    null
+  );
   const [saving, setSaving] = React.useState(false);
   const [busyActionId, setBusyActionId] = React.useState<string | null>(null);
 
@@ -117,6 +125,10 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [addonSkuDrafts, setAddonSkuDrafts] = React.useState<
     Record<string, string>
   >({});
+  const [applyGroupTarget, setApplyGroupTarget] =
+    React.useState<AddonGroup | null>(null);
+  const [importTargetProduct, setImportTargetProduct] =
+    React.useState<Product | null>(null);
 
   const loadMenu = React.useCallback(async () => {
     try {
@@ -791,6 +803,20 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       {error ? (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
           {error}
+        </div>
+      ) : null}
+
+      {feedbackMessage ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+          <span>{feedbackMessage}</span>
+          <button
+            type="button"
+            aria-label="Fechar aviso"
+            onClick={() => setFeedbackMessage(null)}
+            className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       ) : null}
 
@@ -1521,6 +1547,48 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
               </div>
             )}
           </div>
+
+          {!isAttendant && editingProd ? (
+            <div className="rounded-xl border border-black/10 bg-gray-50/70 p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-gray-800">
+                    Grupos de Adicionais
+                  </p>
+                  <p className="text-[11px] text-gray-500">
+                    {
+                      addonGroups.filter((g) => g.product_id === editingProd.id)
+                        .length
+                    }{" "}
+                    grupo(s) vinculado(s) a este produto.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setImportTargetProduct(editingProd)}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Importar grupos de outro produto
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setProdModalOpen(false);
+                      setAddonProduct(editingProd);
+                    }}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    Gerenciar adicionais
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : null}
           </div>
 
           <div className="flex shrink-0 items-center justify-end gap-3 border-t border-black/10 bg-gray-50/70 px-6 py-4">
@@ -1552,14 +1620,41 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       >
         {addonProduct ? (
           <div className="max-h-[82dvh] overflow-y-auto space-y-4 p-5">
-            <div className="pr-8">
-              <h3 className="text-base font-semibold text-gray-900">
-                Adicionais — {addonProduct.name}
-              </h3>
-              <p className="text-xs text-gray-500">
-                Configure grupos obrigatórios ou opcionais e suas opções.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2 pr-8">
+              <div>
+                <h3 className="text-base font-semibold text-gray-900">
+                  Adicionais — {addonProduct.name}
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Configure grupos obrigatórios ou opcionais e suas opções.
+                </p>
+              </div>
+              {!isAttendant ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setImportTargetProduct(addonProduct)}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Importar de outro produto
+                </Button>
+              ) : null}
             </div>
+
+            {feedbackMessage ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+                <span>{feedbackMessage}</span>
+                <button
+                  type="button"
+                  aria-label="Fechar aviso"
+                  onClick={() => setFeedbackMessage(null)}
+                  className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : null}
 
             <form
               onSubmit={createAddonGroup}
@@ -1628,13 +1723,23 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                           </p>
                         </div>
                         {!isAttendant ? (
-                          <button
-                            type="button"
-                            onClick={() => deleteAddonGroup(group.id)}
-                            className="text-rose-600 hover:underline text-xs cursor-pointer"
-                          >
-                            Excluir grupo
-                          </button>
+                          <div className="flex shrink-0 items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setApplyGroupTarget(group)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-900 hover:underline cursor-pointer"
+                            >
+                              <CopyPlus className="h-3.5 w-3.5" />
+                              Aplicar em outros produtos
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteAddonGroup(group.id)}
+                              className="text-rose-600 hover:underline text-xs cursor-pointer"
+                            >
+                              Excluir grupo
+                            </button>
+                          </div>
                         ) : null}
                       </div>
 
@@ -1845,6 +1950,60 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
           </div>
         ) : null}
       </BottomSheetModal>
+      <ApplyAddonGroupModal
+        open={Boolean(applyGroupTarget)}
+        onOpenChange={(open) => {
+          if (!open) setApplyGroupTarget(null);
+        }}
+        sourceGroup={applyGroupTarget}
+        sourceProduct={addonProduct}
+        sourceItemsCount={
+          applyGroupTarget
+            ? addonItems.filter((i) => i.group_id === applyGroupTarget.id)
+                .length
+            : 0
+        }
+        categories={categories}
+        products={products}
+        addonGroups={addonGroups}
+        onApplied={async (summary: ApplyAddonGroupSummary) => {
+          const parts: string[] = [];
+          if (summary.createdCount > 0) {
+            parts.push(
+              `aplicado em ${summary.createdCount} produto${summary.createdCount === 1 ? "" : "s"}`
+            );
+          }
+          if (summary.updatedCount > 0) {
+            parts.push(
+              `substituído em ${summary.updatedCount} produto${summary.updatedCount === 1 ? "" : "s"}`
+            );
+          }
+          if (summary.skippedCount > 0) {
+            parts.push(
+              `${summary.skippedCount} pulado${summary.skippedCount === 1 ? "" : "s"} porque já possuíam o grupo`
+            );
+          }
+          setFeedbackMessage(
+            `Grupo "${summary.sourceGroupName}": ${parts.join(", ")}.`
+          );
+          await loadMenu();
+        }}
+      />
+      <ImportAddonGroupsModal
+        open={Boolean(importTargetProduct)}
+        onOpenChange={(open) => {
+          if (!open) setImportTargetProduct(null);
+        }}
+        targetProduct={importTargetProduct}
+        categories={categories}
+        products={products}
+        addonGroups={addonGroups}
+        addonItems={addonItems}
+        onImported={async (message) => {
+          setFeedbackMessage(message);
+          await loadMenu();
+        }}
+      />
       <MenuQrModal open={qrModalOpen} onOpenChange={setQrModalOpen} />
     </div>
   );
