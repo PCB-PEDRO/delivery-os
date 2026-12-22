@@ -31,9 +31,11 @@ export function CashClosingReceipt({
 }: CashClosingReceiptProps) {
   React.useEffect(() => {
     if (!autoPrint) return;
+    const isTopLevelWindow = window.self === window.top;
+    if (!isTopLevelWindow) return;
 
     const handleAfterPrint = () => {
-      if (window.opener) {
+      if (window.self === window.top && window.opener) {
         window.close();
       }
     };

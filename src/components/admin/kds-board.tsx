@@ -148,6 +148,7 @@ interface KdsOrderCardProps {
   onOpenAddItems: (order: OrderWithItems) => void;
   onOpenEditOrder: (order: OrderWithItems) => void;
   onOpenLiveMap: (orderId: string) => void;
+  onPrintReceipt: (order: OrderWithItems, type: "kitchen" | "delivery") => void;
 }
 
 function KdsOrderCard({
@@ -166,6 +167,7 @@ function KdsOrderCard({
   onOpenAddItems,
   onOpenEditOrder,
   onOpenLiveMap,
+  onPrintReceipt,
 }: KdsOrderCardProps) {
   const nextStatus = getNextPrimaryStatus(order.status, order.delivery_type);
   const isPayLater = order.payment_status === "PAY_LATER";
@@ -460,27 +462,25 @@ function KdsOrderCard({
           </Button>
         ) : null}
 
-        <a
-          href={buildReceiptUrl(order.id, "kitchen", true)}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={() => onPrintReceipt(order, "kitchen")}
           title="Reimprimir Comanda da Cozinha 80mm"
-          className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
         >
           <Printer className="h-3.5 w-3.5" />
           Cozinha
-        </a>
+        </button>
 
-        <a
-          href={buildReceiptUrl(order.id, "delivery", true)}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={() => onPrintReceipt(order, "delivery")}
           title="Reimprimir Cupom Cliente/Motoboy 80mm"
-          className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-md border border-black/12 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
         >
           <Printer className="h-3.5 w-3.5" />
           Cliente
-        </a>
+        </button>
 
         {order.status !== "CONCLUDED" && order.status !== "CANCELLED" ? (
           <button
@@ -526,6 +526,10 @@ export function KdsBoard({
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [printToast, setPrintToast] = React.useState<string | null>(null);
+  const [printError, setPrintError] = React.useState<{
+    message: string;
+    retryJob: KitchenPrintJob;
+  } | null>(null);
   const [divergenceNotice, setDivergenceNotice] = React.useState<string | null>(
     null
   );
@@ -651,7 +655,17 @@ export function KdsBoard({
   if (!printQueueRef.current) {
     printQueueRef.current = new SequentialPrintQueue<KitchenPrintJob>(
       async (job) => {
-        await printUrlViaHiddenIframe(job.url);
+        const res = await printUrlViaHiddenIframe(job.url);
+        if (!res.ok) {
+          setPrintError({
+            message: res.error,
+            retryJob: job,
+          });
+        } else {
+          setPrintError((prev) =>
+            prev?.retryJob.eventKey === job.eventKey ? null : prev
+          );
+        }
       },
       {
         onJobStart: (job) => {
@@ -676,6 +690,27 @@ export function KdsBoard({
       printQueueRef.current?.enqueue(jobs);
     },
     [persistPrintedEvents]
+  );
+
+  const handleManualReceiptPrint = React.useCallback(
+    (order: OrderWithItems, type: "kitchen" | "delivery") => {
+      setPrintError(null);
+      const label =
+        type === "kitchen"
+          ? `Imprimindo comanda cozinha — Pedido #${order.display_number}`
+          : `Imprimindo cupom cliente — Pedido #${order.display_number}`;
+      printQueueRef.current?.enqueue([
+        {
+          eventKey: `manual:${type}:${order.id}:${Date.now()}`,
+          kind: "NEW_ORDER",
+          orderId: order.id,
+          displayNumber: order.display_number,
+          url: buildReceiptUrl(order.id, type, false),
+          toastMessage: label,
+        },
+      ]);
+    },
+    []
   );
 
   React.useEffect(() => {
@@ -1384,6 +1419,40 @@ export function KdsBoard({
         </div>
       ) : null}
 
+      {printError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900 shadow-xs"
+        >
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+            <span>Erro na impressão: {printError.message}</span>
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const job = printError.retryJob;
+                setPrintError(null);
+                printQueueRef.current?.enqueue([job]);
+              }}
+              className="h-7 border-rose-300 bg-white px-2.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+            >
+              Tentar novamente
+            </Button>
+            <button
+              type="button"
+              onClick={() => setPrintError(null)}
+              className="text-[11px] underline text-rose-700 cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {divergenceNotice ? (
         <div
           role="status"
@@ -1475,6 +1544,7 @@ export function KdsBoard({
                         onOpenAddItems={setAddItemsTarget}
                         onOpenEditOrder={setEditOrderTarget}
                         onOpenLiveMap={setLiveMapOrderId}
+                        onPrintReceipt={handleManualReceiptPrint}
                       />
                     ))
                   )}
@@ -1507,6 +1577,7 @@ export function KdsBoard({
                 onOpenAddItems={setAddItemsTarget}
                 onOpenEditOrder={setEditOrderTarget}
                 onOpenLiveMap={setLiveMapOrderId}
+                        onPrintReceipt={handleManualReceiptPrint}
               />
             ))}
           </div>
@@ -1562,6 +1633,7 @@ export function KdsBoard({
                   onOpenAddItems={setAddItemsTarget}
                   onOpenEditOrder={setEditOrderTarget}
                   onOpenLiveMap={setLiveMapOrderId}
+                        onPrintReceipt={handleManualReceiptPrint}
                 />
               ))}
             </div>
@@ -1591,6 +1663,7 @@ export function KdsBoard({
               onOpenAddItems={setAddItemsTarget}
               onOpenEditOrder={setEditOrderTarget}
               onOpenLiveMap={setLiveMapOrderId}
+                        onPrintReceipt={handleManualReceiptPrint}
             />
           ))}
         </div>
@@ -1798,24 +1871,26 @@ export function KdsBoard({
               ) : null}
 
               <div className="grid grid-cols-2 gap-2">
-                <a
-                  href={buildReceiptUrl(detailOrder.id, "kitchen", true)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-zinc-900 bg-white px-3 text-xs font-semibold text-zinc-900 hover:bg-zinc-50"
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleManualReceiptPrint(detailOrder, "kitchen")
+                  }
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-zinc-900 bg-white px-3 text-xs font-semibold text-zinc-900 hover:bg-zinc-50 cursor-pointer"
                 >
                   <Printer className="h-4 w-4" />
                   Comanda Cozinha
-                </a>
-                <a
-                  href={buildReceiptUrl(detailOrder.id, "delivery", true)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-zinc-900 px-3 text-xs font-semibold text-white hover:bg-zinc-800"
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleManualReceiptPrint(detailOrder, "delivery")
+                  }
+                  className="flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-zinc-900 px-3 text-xs font-semibold text-white hover:bg-zinc-800 cursor-pointer"
                 >
                   <Printer className="h-4 w-4" />
                   Cupom Cliente/Motoboy
-                </a>
+                </button>
               </div>
             </div>
           </div>

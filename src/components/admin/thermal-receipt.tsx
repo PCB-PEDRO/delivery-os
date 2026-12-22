@@ -65,9 +65,12 @@ export function ThermalReceipt({
     receiptMode ?? (isAddition ? "addition" : "normal");
   React.useEffect(() => {
     if (!autoPrint) return;
+    // When rendered inside the hidden same-origin iframe, the parent controls printing & cleanup
+    const isTopLevelWindow = window.self === window.top;
+    if (!isTopLevelWindow) return;
 
     const handleAfterPrint = () => {
-      if (window.opener) {
+      if (window.self === window.top && window.opener) {
         window.close();
       }
     };

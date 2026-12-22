@@ -14,6 +14,7 @@ import {
   Unlock,
   Wallet,
 } from "lucide-react";
+import { printUrlViaHiddenIframe } from "@/components/admin/silent-iframe-printer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,7 +50,35 @@ export function CashRegisterManager() {
   const [data, setData] = React.useState<CashRegisterResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [printToast, setPrintToast] = React.useState<string | null>(null);
+  const [printError, setPrintError] = React.useState<{
+    message: string;
+    url: string;
+    label: string;
+  } | null>(null);
+  const [printingUrl, setPrintingUrl] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+
+  const triggerSilentReceiptPrint = React.useCallback(
+    async (url: string, label: string) => {
+      if (printingUrl) return;
+      setPrintingUrl(url);
+      setPrintError(null);
+      setPrintToast(`Imprimindo ${label}...`);
+      try {
+        const res = await printUrlViaHiddenIframe(url);
+        if (!res.ok) {
+          setPrintToast(null);
+          setPrintError({ message: res.error, url, label });
+        } else {
+          setTimeout(() => setPrintToast(null), 2500);
+        }
+      } finally {
+        setPrintingUrl(null);
+      }
+    },
+    [printingUrl]
+  );
 
   // Open register form
   const [openingBalanceStr, setOpeningBalanceStr] = React.useState("0");
@@ -194,9 +223,6 @@ export function CashRegisterManager() {
       return;
     }
 
-    // Open receipt popup synchronously before async fetch to bypass popup blocker
-    const receiptPopup = window.open("", "_blank", "width=420,height=720");
-
     setSubmitting(true);
     setError(null);
     try {
@@ -214,7 +240,6 @@ export function CashRegisterManager() {
         error?: string;
       };
       if (!res.ok || !body.register) {
-        receiptPopup?.close();
         if (Array.isArray(body.blockingOrders)) {
           setBlockingOrders(body.blockingOrders);
         }
@@ -222,16 +247,15 @@ export function CashRegisterManager() {
         return;
       }
 
-      if (receiptPopup) {
-        receiptPopup.location.href = `/admin/caixa/${body.register.id}/cupom?autoprint=1`;
-      }
-
       setCloseModalOpen(false);
       setCountedCashStr("");
       setCloseNotes("");
       await fetchCashRegister();
+      void triggerSilentReceiptPrint(
+        `/admin/caixa/${body.register.id}/cupom`,
+        "Fechamento 80mm"
+      );
     } catch {
-      receiptPopup?.close();
       setError("Erro de conexão ao fechar caixa.");
     } finally {
       setSubmitting(false);
@@ -305,6 +329,45 @@ export function CashRegisterManager() {
           className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
         >
           {error}
+        </div>
+      ) : null}
+
+      {printToast ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900"
+        >
+          <Printer className="h-4 w-4 shrink-0 text-emerald-700" />
+          <span>{printToast}</span>
+        </div>
+      ) : null}
+
+      {printError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900"
+        >
+          <span>Erro na impressão ({printError.label}): {printError.message}</span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void triggerSilentReceiptPrint(printError.url, printError.label)
+              }
+              className="h-7 border-rose-300 bg-white px-2.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+            >
+              Tentar novamente
+            </Button>
+            <button
+              type="button"
+              onClick={() => setPrintError(null)}
+              className="text-[11px] underline text-rose-700 cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -419,15 +482,20 @@ export function CashRegisterManager() {
                   <ArrowDownCircle className="h-4 w-4" />
                   Retirar
                 </Button>
-                <a
-                  href={`/admin/caixa/${openReg.id}/cupom`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-black/12 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                <button
+                  type="button"
+                  disabled={Boolean(printingUrl)}
+                  onClick={() =>
+                    void triggerSilentReceiptPrint(
+                      `/admin/caixa/${openReg.id}/cupom`,
+                      "Prévia 80mm"
+                    )
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-black/12 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
                 >
                   <Printer className="h-4 w-4" />
                   Prévia 80mm
-                </a>
+                </button>
                 <Button
                   type="button"
                   size="sm"
@@ -739,15 +807,20 @@ export function CashRegisterManager() {
                         {formatBRL(diff)}
                       </td>
                       <td className="py-2.5 text-right">
-                        <a
-                          href={`/admin/caixa/${reg.id}/cupom?autoprint=1`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-black/12 px-2.5 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                        <button
+                          type="button"
+                          disabled={Boolean(printingUrl)}
+                          onClick={() =>
+                            void triggerSilentReceiptPrint(
+                              `/admin/caixa/${reg.id}/cupom`,
+                              "Fechamento 80mm"
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-black/12 px-2.5 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
                         >
                           <Printer className="h-3 w-3" />
                           80mm
-                        </a>
+                        </button>
                       </td>
                     </tr>
                   );

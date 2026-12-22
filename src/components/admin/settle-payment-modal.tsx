@@ -27,6 +27,8 @@ export function SettlePaymentModal({
     React.useState<PaymentMethod>("PIX");
   const [paymentNotes, setPaymentNotes] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
+  const [printingReceipt, setPrintingReceipt] = React.useState(false);
+  const [printError, setPrintError] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -34,7 +36,24 @@ export function SettlePaymentModal({
     setPaymentMethod("PIX");
     setPaymentNotes(order.payment_notes ?? "");
     setError(null);
+    setPrintError(null);
   }, [order]);
+
+  const handlePrintConference = async () => {
+    if (!order || printingReceipt) return;
+    setPrintingReceipt(true);
+    setPrintError(null);
+    try {
+      const res = await printUrlViaHiddenIframe(
+        buildReceiptUrl(order.id, "delivery", false)
+      );
+      if (!res.ok) {
+        setPrintError(res.error);
+      }
+    } finally {
+      setPrintingReceipt(false);
+    }
+  };
 
   const handleConfirm = async () => {
     if (!order || submitting) return;
@@ -154,18 +173,33 @@ export function SettlePaymentModal({
               {submitting ? "Registrando..." : "Confirmar Recebimento"}
             </Button>
 
+            {printError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+              >
+                <span>{printError}</span>
+                <button
+                  type="button"
+                  onClick={() => void handlePrintConference()}
+                  className="font-semibold underline cursor-pointer"
+                >
+                  Tentar novamente
+                </button>
+              </div>
+            ) : null}
+
             <Button
               type="button"
               variant="outline"
-              onClick={() =>
-                void printUrlViaHiddenIframe(
-                  buildReceiptUrl(order.id, "delivery", false)
-                )
-              }
+              disabled={printingReceipt}
+              onClick={() => void handlePrintConference()}
               className="min-h-[40px] w-full border-black/15 text-xs font-semibold text-gray-700 hover:bg-gray-50"
             >
               <Printer className="h-3.5 w-3.5" />
-              Imprimir Conferência 80mm
+              {printingReceipt
+                ? "Imprimindo..."
+                : "Imprimir Conferência 80mm"}
             </Button>
           </div>
         </div>
