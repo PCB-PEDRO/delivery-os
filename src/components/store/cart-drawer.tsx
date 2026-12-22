@@ -22,6 +22,7 @@ import {
   Truck,
 } from "lucide-react";
 import { useForm } from "react-hook-form";
+import { NeighborhoodCombobox } from "@/components/shared/neighborhood-combobox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -156,13 +157,18 @@ export function CartDrawer({
     }
   }, [allowedPaymentMethods, paymentMethod, setPaymentMethod]);
 
+  const hasAutoSelectedNeighborhoodRef = React.useRef(false);
   React.useEffect(() => {
     if (
       deliveryType === "DELIVERY" &&
       !neighborhoodId &&
-      activeNeighborhoods.length > 0
+      activeNeighborhoods.length > 0 &&
+      !hasAutoSelectedNeighborhoodRef.current
     ) {
+      hasAutoSelectedNeighborhoodRef.current = true;
       setNeighborhoodId(activeNeighborhoods[0].id);
+    } else if (neighborhoodId) {
+      hasAutoSelectedNeighborhoodRef.current = true;
     }
   }, [deliveryType, neighborhoodId, activeNeighborhoods, setNeighborhoodId]);
 
@@ -225,8 +231,10 @@ export function CartDrawer({
   });
 
   React.useEffect(() => {
-    setValue("neighborhoodId", neighborhoodId);
-  }, [neighborhoodId, setValue]);
+    setValue("neighborhoodId", neighborhoodId, {
+      shouldValidate: Boolean(errors.neighborhoodId),
+    });
+  }, [neighborhoodId, setValue, errors.neighborhoodId]);
 
   React.useEffect(() => {
     setValue("paymentMethod", paymentMethod);
@@ -738,21 +746,17 @@ export function CartDrawer({
                     <Label htmlFor="neighborhood-select" className="mb-1">
                       Bairro *
                     </Label>
-                    <select
+                    <NeighborhoodCombobox
                       id="neighborhood-select"
-                      data-testid="neighborhood-select"
+                      dataTestId="neighborhood-select"
+                      neighborhoods={activeNeighborhoods}
                       value={neighborhoodId}
-                      onChange={(e) => setNeighborhoodId(e.target.value)}
-                      className="flex min-h-[44px] w-full rounded-md border border-black/12 bg-white px-3 text-sm text-gray-800 focus:border-[var(--brand-primary)] focus:outline-none"
-                    >
-                      <option value="">Selecione seu bairro...</option>
-                      {activeNeighborhoods.map((nb) => (
-                        <option key={nb.id} value={nb.id}>
-                          {nb.name} — {formatBRL(nb.delivery_fee)} (~
-                          {nb.estimated_minutes} min)
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setNeighborhoodId}
+                      variant="store"
+                      showEstimatedMinutes
+                      hasError={Boolean(errors.neighborhoodId)}
+                      placeholder="Digite ou selecione seu bairro..."
+                    />
                     {errors.neighborhoodId ? (
                       <p className="mt-1 text-xs text-rose-600">
                         {errors.neighborhoodId.message}

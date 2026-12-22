@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { AdminAddonGroupsPicker } from "@/components/admin/admin-addon-groups-picker";
+import { NeighborhoodCombobox } from "@/components/shared/neighborhood-combobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -895,20 +896,20 @@ export function PosOrderModal({
                   {deliveryType === "DELIVERY" ? (
                     <div className="mt-2.5 space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-2.5">
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-gray-700">
+                        <label
+                          htmlFor="pos-neighborhood-select"
+                          className="mb-1 block text-[11px] font-medium text-gray-700"
+                        >
                           Bairro *
                         </label>
-                        <select
+                        <NeighborhoodCombobox
+                          id="pos-neighborhood-select"
+                          neighborhoods={neighborhoods}
                           value={neighborhoodId}
-                          onChange={(e) => setNeighborhoodId(e.target.value)}
-                          className="h-9 w-full rounded-md border border-black/12 bg-white px-2 text-xs"
-                        >
-                          {neighborhoods.map((n) => (
-                            <option key={n.id} value={n.id}>
-                              {n.name} ({formatBRL(n.delivery_fee)})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setNeighborhoodId}
+                          variant="admin"
+                          placeholder="Buscar ou selecionar bairro..."
+                        />
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         <div className="col-span-2">
