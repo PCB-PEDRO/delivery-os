@@ -15,6 +15,7 @@ import {
 import { getIfoodConfigStatus } from "@/lib/ifood/config";
 import { getNinetyNineFoodConfigStatus } from "@/lib/integrations/99food/config";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { safeDeleteReplacedStorageObject } from "@/lib/supabase/storage-cleanup";
 import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import { getContrastTextColor } from "@/lib/utils/theme";
 
@@ -247,12 +248,34 @@ async function handleSaveSettings(request: Request, isPartialPatch: boolean) {
       );
     }
 
+    const updatedRow = updateRes.data as Record<string, unknown>;
+    if (existing) {
+      await Promise.allSettled([
+        safeDeleteReplacedStorageObject(
+          typeof existing.logo_url === "string" ? existing.logo_url : null,
+          typeof updatedRow.logo_url === "string" ? updatedRow.logo_url : null
+        ),
+        safeDeleteReplacedStorageObject(
+          typeof existing.banner_url === "string" ? existing.banner_url : null,
+          typeof updatedRow.banner_url === "string"
+            ? updatedRow.banner_url
+            : null
+        ),
+        safeDeleteReplacedStorageObject(
+          typeof existing.favicon_url === "string"
+            ? existing.favicon_url
+            : null,
+          typeof updatedRow.favicon_url === "string"
+            ? updatedRow.favicon_url
+            : null
+        ),
+      ]);
+    }
+
     revalidateCustomizationPaths();
     return NextResponse.json(
       {
-        settings: normalizeStoreSettings(
-          updateRes.data as Record<string, unknown>
-        ),
+        settings: normalizeStoreSettings(updatedRow),
       },
       { status: 200, headers: NO_STORE_HEADERS }
     );

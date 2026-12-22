@@ -374,6 +374,32 @@ export interface CashRegisterMovement {
   created_at: string;
 }
 
+export interface MonthlyPaymentBreakdownEntry {
+  count: number;
+  total: number;
+}
+
+export interface MonthlyTopProduct {
+  product_name: string;
+  quantity: number;
+  revenue: number;
+}
+
+export interface MonthlySalesSummary {
+  id?: string;
+  year_month: string;
+  orders_count: number;
+  canceled_count: number;
+  gross_revenue: number;
+  delivery_fees: number;
+  discounts_total: number;
+  net_revenue: number;
+  average_ticket: number;
+  payment_breakdown_json: Record<string, MonthlyPaymentBreakdownEntry>;
+  top_products_json: MonthlyTopProduct[];
+  updated_at: string;
+}
+
 // Composite UI & Cart contracts
 
 export interface AddonGroupWithItems extends AddonGroup {

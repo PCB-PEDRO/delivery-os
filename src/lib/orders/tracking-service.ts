@@ -4,6 +4,7 @@ import {
   type PublicOrderTrackingData,
 } from "@/lib/domain/tracking";
 import { normalizeStoreSettings } from "@/lib/domain/store-settings";
+import { safeCleanupStaleLocationsThrottled } from "@/lib/orders/maintenance-service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAdminSupabaseEnv } from "@/lib/supabase/config";
 import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
@@ -74,6 +75,8 @@ export async function safeNotifyOrderStatusChange(order: {
 }): Promise<void> {
   if (order.status === "CONCLUDED" || order.status === "CANCELLED") {
     await safeClearOrderLiveLocation(order.id);
+    // Fire-and-forget throttled cleanup of stale GPS logs (> 48h or finished orders)
+    void safeCleanupStaleLocationsThrottled();
   }
 
   if (order.tracking_token) {

@@ -31,6 +31,7 @@ import {
 } from "@/lib/domain/store-settings";
 import type { IfoodConfigStatus } from "@/lib/ifood/config";
 import type { NinetyNineFoodConfigStatus } from "@/lib/integrations/99food/config";
+import { compressImageToWebpInBrowser } from "@/lib/utils/client-image-optimizer";
 import { formatBRL } from "@/lib/utils/currency";
 import { buildThemeCssVariables, getContrastTextColor } from "@/lib/utils/theme";
 import { buildWhatsAppContactUrl } from "@/lib/utils/whatsapp";
@@ -249,8 +250,15 @@ export function SettingsManager({
     setUploadingField(field);
     setError(null);
     try {
+      const presetKey =
+        field === "banner_url"
+          ? "BANNER"
+          : field === "logo_url"
+            ? "LOGO"
+            : "FAVICON";
+      const optimizedFile = await compressImageToWebpInBrowser(file, presetKey);
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", optimizedFile);
       formData.append("folder", "store");
       const res = await fetch("/api/admin/upload", {
         method: "POST",

@@ -34,6 +34,7 @@ import {
   kgToGrams,
   type InventoryMovementInputUnit,
 } from "@/lib/domain/inventory";
+import { compressImageToWebpInBrowser } from "@/lib/utils/client-image-optimizer";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
   AddonGroup,
@@ -414,8 +415,9 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     setUploadingImage(true);
     setError(null);
     try {
+      const optimizedFile = await compressImageToWebpInBrowser(file, "PRODUCT");
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", optimizedFile);
       formData.append("folder", "products");
 
       const res = await fetch("/api/admin/upload", {

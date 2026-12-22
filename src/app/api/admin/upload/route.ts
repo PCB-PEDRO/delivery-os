@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/auth/server-admin";
+import {
+  STORAGE_BUCKET,
+  STORAGE_CACHE_CONTROL,
+} from "@/lib/domain/image-optimization";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -54,17 +58,20 @@ export async function POST(request: Request) {
     );
   }
 
-  const filePath = `${folder}/${Date.now()}-${Math.random()
-    .toString(36)
-    .slice(2, 8)}.${safeExt}`;
+  const uniqueSuffix =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  const filePath = `${folder}/${Date.now()}-${uniqueSuffix}.${safeExt}`;
 
   const buffer = new Uint8Array(await file.arrayBuffer());
   const admin = createAdminClient();
 
   const { error: uploadError } = await admin.storage
-    .from("menu-images")
+    .from(STORAGE_BUCKET)
     .upload(filePath, buffer, {
       contentType: file.type,
+      cacheControl: STORAGE_CACHE_CONTROL,
       upsert: false,
     });
 
@@ -77,6 +84,6 @@ export async function POST(request: Request) {
     );
   }
 
-  const { data } = admin.storage.from("menu-images").getPublicUrl(filePath);
+  const { data } = admin.storage.from(STORAGE_BUCKET).getPublicUrl(filePath);
   return NextResponse.json({ url: data.publicUrl }, { status: 201 });
 }
