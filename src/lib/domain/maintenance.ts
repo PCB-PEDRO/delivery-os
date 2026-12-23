@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  formatOrderOrigin,
+  formatOrderType,
+} from "@/lib/domain/order-status";
 import { roundCurrency } from "@/lib/utils/currency";
 import type {
   MonthlyPaymentBreakdownEntry,
@@ -399,9 +403,9 @@ export function buildOrdersCsv(
     return [
       order.display_number,
       order.created_at,
-      order.origin,
+      formatOrderOrigin(order.origin),
       order.status,
-      order.delivery_type,
+      formatOrderType(order.delivery_type),
       order.customer_name,
       order.customer_phone,
       itemsSummary,

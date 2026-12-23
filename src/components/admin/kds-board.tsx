@@ -69,6 +69,8 @@ import {
 import {
   formatMaceioDateTime,
   formatMaceioTime,
+  formatOrderOrigin,
+  formatOrderType,
   getNextPrimaryStatus,
   getOrderStatusLabel,
   isOrderOpenForItemAppend,
@@ -118,16 +120,6 @@ function getPaymentShortLabel(method: string): string {
   if (method === "CARD_ON_DELIVERY") return "Cartão";
   if (method === "PAY_LATER") return "Comanda Aberta";
   return "Dinheiro";
-}
-
-function getDeliveryModeLabel(order: OrderWithItems): string {
-  if (order.delivery_type === "DELIVERY") return "Delivery";
-  if (order.delivery_type === "PICKUP") return "Retirada";
-  if (order.delivery_type === "COUNTER") return "Balcão";
-  if (order.delivery_type === "TABLE" || order.delivery_type === "DINE_IN") {
-    return order.table_number ? `Mesa ${order.table_number}` : "Mesa";
-  }
-  return "Balcão";
 }
 
 function filterByQuery(list: OrderWithItems[], query: string): OrderWithItems[] {
@@ -235,7 +227,7 @@ function KdsOrderCard({
                 </span>
               ) : order.origin === "COUNTER" ? (
                 <span className="inline-flex items-center rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                  Balcão
+                  {formatOrderOrigin(order.origin)}
                 </span>
               ) : (
                 <Badge variant="secondary">Próprio</Badge>
@@ -267,7 +259,7 @@ function KdsOrderCard({
               {showFullDate
                 ? formatMaceioDateTime(order.created_at)
                 : formatMaceioTime(order.created_at)}{" "}
-              • {getDeliveryModeLabel(order)}
+              • {formatOrderType(order.delivery_type, order.table_number)}
             </p>
           </div>
 
@@ -1466,7 +1458,7 @@ export function KdsBoard({
                     [
                       [
                         "printNewWaiterOrders",
-                        "Pedidos novos do Garçom / Balcão",
+                        "Pedidos novos do Garçom / Mesa",
                       ],
                       ["printAdditions", "Acréscimos em pedidos abertos"],
                       ["printEdits", "Alterações em pedidos Em Preparo"],
@@ -1659,7 +1651,7 @@ export function KdsBoard({
           <div className="flex items-center gap-2 font-medium">
             <Lock className="h-4 w-4 shrink-0 text-rose-600" />
             <span>
-              <strong>Caixa fechado:</strong> a vitrine pública e o PDV/Balcão
+              <strong>Caixa fechado:</strong> a vitrine pública e o PDV/Mesa
               estão bloqueados para novos pedidos até a abertura do caixa.
             </span>
           </div>
@@ -2026,7 +2018,10 @@ export function KdsBoard({
               ) : (
                 <p>
                   <strong>Modalidade:</strong>{" "}
-                  {getDeliveryModeLabel(detailOrder)}
+                  {formatOrderType(
+                    detailOrder.delivery_type,
+                    detailOrder.table_number
+                  )}
                 </p>
               )}
               {detailOrder.payment_notes ? (

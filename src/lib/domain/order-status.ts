@@ -1,4 +1,9 @@
-import type { Order, OrderDeliveryType, OrderStatus } from "@/types/database";
+import type {
+  Order,
+  OrderDeliveryType,
+  OrderOrigin,
+  OrderStatus,
+} from "@/types/database";
 
 export function getAllowedNextStatuses(
   current: OrderStatus,
@@ -49,6 +54,33 @@ export function getNextPrimaryStatus(
     case "CANCELLED":
       return null;
   }
+}
+
+export function formatTableIdentifier(
+  tableNumber?: string | null
+): string | null {
+  const trimmed = tableNumber?.trim();
+  if (!trimmed) return null;
+  const withoutPrefix = trimmed
+    .replace(/^mesa\b[\s:\-\u2013\u2014]*/i, "")
+    .trim();
+  return withoutPrefix ? `Mesa ${withoutPrefix}` : "Mesa";
+}
+
+export function formatOrderType(
+  deliveryType: OrderDeliveryType | string,
+  tableNumber?: string | null
+): string {
+  if (deliveryType === "DELIVERY") return "Delivery";
+  if (deliveryType === "PICKUP") return "Retirada";
+  return formatTableIdentifier(tableNumber) ?? "Mesa";
+}
+
+export function formatOrderOrigin(origin: OrderOrigin | string): string {
+  if (origin === "IFOOD") return "iFood";
+  if (origin === "99FOOD") return "99Food";
+  if (origin === "COUNTER") return "Mesa";
+  return "Próprio";
 }
 
 export function getOrderStatusLabel(status: OrderStatus): string {

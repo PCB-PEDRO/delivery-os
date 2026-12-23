@@ -240,7 +240,7 @@ export function SalesDashboard() {
                   barColor: "bg-amber-500",
                 },
                 {
-                  label: "Local (Balcão / Mesa / Retirada)",
+                  label: "Local (Mesa / Retirada)",
                   entry: data.channels.local,
                   barColor: "bg-indigo-600",
                 },

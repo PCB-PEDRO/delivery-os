@@ -32,6 +32,7 @@ import {
 } from "@/lib/domain/addons";
 import { formatPhoneDisplay } from "@/lib/domain/customers";
 import { resolveProductPricing } from "@/lib/domain/nightly-offer";
+import { formatOrderType } from "@/lib/domain/order-status";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   AddonGroup,
@@ -549,7 +550,7 @@ export function PosOrderModal({
       resetForm();
       onOpenChange(false);
     } catch {
-      setError("Erro de conexão ao lançar pedido de balcão.");
+      setError("Erro de conexão ao lançar pedido.");
     } finally {
       setSubmitting(false);
     }
@@ -568,7 +569,7 @@ export function PosOrderModal({
               </div>
               <div>
                 <DialogPrimitive.Title className="text-base font-bold text-gray-900">
-                  Novo Pedido de Balcão / PDV
+                  Novo Pedido (Mesa / PDV)
                 </DialogPrimitive.Title>
                 <DialogPrimitive.Description className="text-xs text-gray-500">
                   Lançamento rápido direto na cozinha (entra automaticamente Em Preparo).
@@ -923,7 +924,7 @@ export function PosOrderModal({
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
-                        { id: "COUNTER", label: "Balcão" },
+                        { id: "COUNTER", label: formatOrderType("COUNTER") },
                         { id: "PICKUP", label: "Retirada" },
                         { id: "DELIVERY", label: "Delivery" },
                       ] as const
@@ -1121,7 +1122,7 @@ export function PosOrderModal({
                     />
                   </div>
 
-                  {/* Open Tab Toggle (Consumption on-site only: Mesa or Balcão) */}
+                  {/* Open Tab Toggle (Consumption on-site only: Mesa) */}
                   {canUseOpenTab ? (
                     <button
                       type="button"
@@ -1148,7 +1149,7 @@ export function PosOrderModal({
                     </button>
                   ) : (
                     <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-[11px] text-gray-500">
-                      Comanda Aberta disponível apenas para consumo no local (Balcão).
+                      Comanda Aberta disponível apenas para consumo no local (Mesa).
                     </p>
                   )}
 

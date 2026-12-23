@@ -830,7 +830,7 @@ export function CartDrawer({
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--brand-primary)]" />
                   <div>
                     <p className="font-semibold text-gray-800">
-                      Retirada no balcão (Taxa {formatBRL(0)})
+                      Retirada na loja (Taxa {formatBRL(0)})
                     </p>
                     <p className="mt-0.5">{settings.address_text}</p>
                   </div>

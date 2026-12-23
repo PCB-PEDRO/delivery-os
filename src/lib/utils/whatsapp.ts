@@ -67,7 +67,7 @@ function getDeliveryLabel(deliveryType: DeliveryType): string {
     case "DELIVERY":
       return "Entrega (Delivery)";
     case "PICKUP":
-      return "Retirada no Balcão";
+      return "Retirada na loja";
     case "DINE_IN":
       return "Consumo no Local";
   }

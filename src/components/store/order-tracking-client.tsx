@@ -95,7 +95,7 @@ function getTimelineSteps(orderType: TrackedOrderType): TimelineStep[] {
       {
         key: "PENDING",
         label: "Pedido recebido",
-        description: "Recebemos seu pedido no balcão.",
+        description: "Recebemos seu pedido na mesa.",
         icon: Clock,
       },
       {

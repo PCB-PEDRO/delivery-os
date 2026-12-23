@@ -266,4 +266,26 @@ describe("WhatsApp order message & link builder", () => {
     const url = buildWhatsAppOrderUrl("5582999887766", message);
     expect(url.startsWith("https://wa.me/5582999887766?text=")).toBe(true);
   });
+
+  it("formats PICKUP mode as Retirada na loja (never Balcão or Retirada na mesa)", () => {
+    const pickupMessage = buildWhatsAppOrderMessage({
+      storeName: "Delis Burger & Grill",
+      customerName: "João Pedro",
+      customerPhone: "82988776655",
+      deliveryType: "PICKUP",
+      address: null,
+      items: sampleItems,
+      subtotal: 69.8,
+      couponCode: null,
+      discountAmount: 0,
+      deliveryFee: 0,
+      total: 69.8,
+      paymentMethod: "PIX",
+      changeFor: null,
+    });
+
+    expect(pickupMessage).toContain("Retirada na loja");
+    expect(pickupMessage).not.toMatch(/balc[aã]o/i);
+    expect(pickupMessage).not.toMatch(/retirada na mesa/i);
+  });
 });

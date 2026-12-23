@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   } catch (err) {
     console.error("[api/admin/orders/pos] POST error:", err);
     return NextResponse.json(
-      { error: "Não foi possível lançar o pedido de balcão." },
+      { error: "Não foi possível lançar o pedido." },
       { status: 500, headers: NO_STORE }
     );
   }

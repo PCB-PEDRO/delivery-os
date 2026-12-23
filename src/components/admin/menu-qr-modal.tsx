@@ -156,7 +156,7 @@ export function MenuQrModal({ open, onOpenChange }: MenuQrModalProps) {
               QR Code do Cardápio Digital
             </h3>
             <p className="text-xs text-gray-500">
-              Visualização rápida para mesas e balcão (somente leitura).
+              Visualização rápida para mesas (somente leitura).
             </p>
           </div>
         </div>

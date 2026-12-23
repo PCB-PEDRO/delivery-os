@@ -1092,7 +1092,7 @@ export function SettingsManager({
                     }))
                   }
                 />
-                Retirada no Balcão
+                Retirada na loja
               </label>
 
               <label className="flex items-center gap-2 cursor-pointer">

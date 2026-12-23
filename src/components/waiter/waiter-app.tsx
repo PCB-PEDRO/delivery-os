@@ -50,6 +50,7 @@ import {
 import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import {
   formatMaceioTime,
+  formatOrderType,
   getOrderStatusLabel,
   isOrderOpenForItemAppend,
 } from "@/lib/domain/order-status";
@@ -1206,7 +1207,11 @@ export function WaiterApp({
                           {order.customer_name}
                         </p>
                         <p className="text-[11px] text-gray-500">
-                          {formatMaceioTime(order.created_at)}
+                          {formatMaceioTime(order.created_at)} •{" "}
+                          {formatOrderType(
+                            order.delivery_type,
+                            order.table_number
+                          )}
                         </p>
                       </div>
                       <span className="text-sm font-bold text-gray-900">

@@ -1,4 +1,13 @@
-import type { OrderDeliveryType, OrderStatus } from "@/types/database";
+import {
+  formatOrderType,
+  formatTableIdentifier,
+} from "@/lib/domain/order-status";
+import type {
+  Order,
+  OrderDeliveryType,
+  OrderOrigin,
+  OrderStatus,
+} from "@/types/database";
 
 export type ReceiptType = "kitchen" | "delivery";
 export type ReceiptMode = "normal" | "addition" | "edit";
@@ -52,6 +61,62 @@ export function getAutoPrintReceiptTypeForTransition(
   deliveryType?: OrderDeliveryType
 ): ReceiptType | null {
   return getAutoPrintReceiptTypesForTransition(nextStatus, deliveryType)[0] ?? null;
+}
+
+export function formatReceiptOriginLabel(origin: OrderOrigin): string {
+  if (origin === "IFOOD") return "IFOOD";
+  if (origin === "99FOOD") return "99FOOD";
+  if (origin === "COUNTER") return "MESA";
+  return "CARDÁPIO PRÓPRIO";
+}
+
+export function formatReceiptDeliveryLabel(
+  order: Pick<Order, "delivery_type" | "table_number">
+): string {
+  if (order.delivery_type === "DELIVERY") return "ENTREGA";
+  if (order.delivery_type === "PICKUP") return "RETIRADA";
+  return formatOrderType(order.delivery_type, order.table_number).toUpperCase();
+}
+
+export function formatReceiptBannerTitle(
+  order: Pick<Order, "origin" | "delivery_type" | "table_number">
+): string | null {
+  if (order.origin === "IFOOD") return "*** PEDIDO IFOOD ***";
+  if (order.origin === "99FOOD") return "*** PEDIDO 99FOOD ***";
+  const tableLabel = formatTableIdentifier(order.table_number);
+  if (tableLabel) {
+    return `*** ${tableLabel.toUpperCase()} ***`;
+  }
+  if (
+    order.delivery_type === "COUNTER" ||
+    order.delivery_type === "TABLE" ||
+    order.delivery_type === "DINE_IN"
+  ) {
+    return "*** PEDIDO MESA ***";
+  }
+  if (order.origin === "COUNTER" && order.delivery_type === "PICKUP") {
+    return "*** PEDIDO RETIRADA ***";
+  }
+  if (order.origin === "COUNTER" && order.delivery_type === "DELIVERY") {
+    return "*** PEDIDO DELIVERY ***";
+  }
+  return null;
+}
+
+export function formatReceiptMetaLine(
+  order: Pick<Order, "origin" | "delivery_type" | "table_number">,
+  variant: "kitchen" | "delivery"
+): string {
+  const deliveryLabel = formatReceiptDeliveryLabel(order);
+  const originLabel = formatReceiptOriginLabel(order.origin);
+  const isMesaBoth = originLabel === "MESA" && deliveryLabel.startsWith("MESA");
+
+  if (variant === "kitchen") {
+    return isMesaBoth ? deliveryLabel : `${deliveryLabel} • ${originLabel}`;
+  }
+  return isMesaBoth
+    ? `TIPO: ${deliveryLabel}`
+    : `ORIGEM: ${originLabel} • ${deliveryLabel}`;
 }
 
 export function formatReceiptPaymentMethod(method: string): string {

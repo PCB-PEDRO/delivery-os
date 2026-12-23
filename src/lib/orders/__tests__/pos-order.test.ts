@@ -296,7 +296,7 @@ describe("createPosOrderServerSide", () => {
         customerName: "Carlos Souza",
         paymentMethod: "PAY_LATER",
         paymentStatus: "PAY_LATER",
-        paymentNotes: "Comanda do balcão",
+        paymentNotes: "Comanda da mesa",
         items: [
           {
             productId: "prod-smash-classico",
@@ -324,7 +324,7 @@ describe("createPosOrderServerSide", () => {
     expect(saved.payment_status).toBe("PAY_LATER");
     expect(saved.paid_at).toBeNull();
     expect(saved.table_number).toBeNull();
-    expect(saved.payment_notes).toBe("Comanda do balcão");
+    expect(saved.payment_notes).toBe("Comanda da mesa");
   });
 
   it("rejects deliveryType TABLE in new POS/waiter orders", async () => {
@@ -362,7 +362,7 @@ describe("createPosOrderServerSide", () => {
     const res = await createPosOrderServerSide(
       {
         deliveryType: "COUNTER",
-        customerName: "João Balcão",
+        customerName: "João Mesa",
         manualDiscount: 10,
         paymentMethod: "PIX",
         paymentStatus: "PAID",
@@ -480,6 +480,10 @@ describe("createPosOrderServerSide", () => {
       repo,
       fixedNow
     );
+    const savedUnnamed = repo.insertedOrders[repo.insertedOrders.length - 1].input;
+    expect(savedUnnamed.origin).toBe("COUNTER");
+    expect(savedUnnamed.delivery_type).toBe("COUNTER");
+    expect(savedUnnamed.customer_name).toBe("Mesa");
     expect(overDiscount.ok).toBe(true);
     if (overDiscount.ok) {
       expect(overDiscount.data.discountAmount).toBe(29.9);

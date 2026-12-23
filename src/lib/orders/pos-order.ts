@@ -11,7 +11,10 @@ import {
   applyLinkedProductAvailability,
   type OrderItemForInventory,
 } from "@/lib/domain/inventory";
-import { isOrderOpenForItemAppend } from "@/lib/domain/order-status";
+import {
+  formatOrderType,
+  isOrderOpenForItemAppend,
+} from "@/lib/domain/order-status";
 import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { safeDeductInventoryForOrderItems } from "@/lib/orders/inventory-service";
@@ -56,7 +59,7 @@ export const createPosOrderSchema = z
   .object({
     deliveryType: z.enum(["COUNTER", "PICKUP", "DELIVERY"], {
       errorMap: () => ({
-        message: "Modalidade inválida. Utilize Balcão, Retirada ou Delivery.",
+        message: "Modalidade inválida. Utilize Mesa, Retirada ou Delivery.",
       }),
     }),
     customerName: z.string().trim().max(120).optional(),
@@ -88,7 +91,7 @@ export const createPosOrderSchema = z
         code: z.ZodIssueCode.custom,
         path: ["paymentStatus"],
         message:
-          "Comanda Aberta (Pagar ao final) é permitida apenas para consumo no local (Balcão).",
+          "Comanda Aberta (Pagar ao final) é permitida apenas para consumo no local (Mesa).",
       });
     }
 
@@ -407,7 +410,7 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       .single();
 
     if (orderError || !orderData) {
-      throw orderError ?? new Error("Erro ao gravar pedido de balcão.");
+      throw orderError ?? new Error("Erro ao gravar pedido.");
     }
 
     const orderItemsRowsWithProduct = input.items.map((item) => ({
@@ -937,7 +940,8 @@ export async function createPosOrderServerSide(
     }
   }
 
-  const resolvedCustomerName = payload.customerName?.trim() || "Balcão";
+  const resolvedCustomerName =
+    payload.customerName?.trim() || formatOrderType("COUNTER");
   const resolvedCustomerPhone = payload.customerPhone
     ? sanitizePhoneDigits(payload.customerPhone)
     : "";

@@ -656,7 +656,7 @@ export function CashRegisterManager() {
                     </div>
                     <div className="flex justify-between">
                       <span>
-                        Local — Balcão / Mesa / Retirada (
+                        Local — Mesa / Retirada (
                         {live.channels.local.count})
                       </span>
                       <strong>{formatBRL(live.channels.local.total)}</strong>

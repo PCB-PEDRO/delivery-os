@@ -90,7 +90,8 @@ export interface CustomerRepository {
 function isGenericOrderLabel(name: string): boolean {
   const clean = name.trim();
   if (!clean) return true;
-  if (clean.toLowerCase() === "balcão" || clean.toLowerCase() === "balcao") {
+  const lower = clean.toLowerCase();
+  if (lower === "balcão" || lower === "balcao" || lower === "mesa") {
     return true;
   }
   return /^mesa\s+/i.test(clean);

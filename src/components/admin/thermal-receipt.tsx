@@ -11,6 +11,8 @@ import {
 import { formatMaceioDateTime, formatMaceioTime } from "@/lib/domain/order-status";
 import {
   buildReceiptUrl,
+  formatReceiptBannerTitle,
+  formatReceiptMetaLine,
   formatReceiptPaymentMethod,
   type ReceiptMode,
   type ReceiptType,
@@ -27,23 +29,6 @@ interface ThermalReceiptProps {
   receiptType?: ReceiptType;
   receiptMode?: ReceiptMode;
   isAddition?: boolean;
-}
-
-function formatOriginLabel(origin: Order["origin"]): string {
-  if (origin === "IFOOD") return "IFOOD";
-  if (origin === "99FOOD") return "99FOOD";
-  if (origin === "COUNTER") return "BALCÃO";
-  return "CARDÁPIO PRÓPRIO";
-}
-
-function formatDeliveryLabel(order: Order): string {
-  if (order.delivery_type === "DELIVERY") return "ENTREGA";
-  if (order.delivery_type === "PICKUP") return "RETIRADA";
-  if (order.delivery_type === "COUNTER") return "BALCÃO";
-  if (order.delivery_type === "TABLE" || order.delivery_type === "DINE_IN") {
-    return order.table_number ? `MESA ${order.table_number}` : "MESA";
-  }
-  return "BALCÃO";
 }
 
 export function ThermalReceipt({
@@ -80,11 +65,7 @@ export function ThermalReceipt({
     };
   }, [autoPrint]);
 
-  const isCounterOrTable =
-    order.origin === "COUNTER" ||
-    order.delivery_type === "COUNTER" ||
-    order.delivery_type === "TABLE" ||
-    Boolean(order.table_number);
+  const bannerTitle = formatReceiptBannerTitle(order);
 
   const isPayLater = order.payment_status === "PAY_LATER";
 
@@ -155,7 +136,7 @@ export function ThermalReceipt({
               #{order.display_number}
             </p>
             <p className="mt-1.5 text-[14px] font-bold uppercase">
-              {formatDeliveryLabel(order)} • {formatOriginLabel(order.origin)}
+              {formatReceiptMetaLine(order, "kitchen")}
             </p>
             <p className="mt-0.5 text-[12px]">
               Hora:{" "}
@@ -209,19 +190,9 @@ export function ThermalReceipt({
         </article>
       ) : (
         <article className="mx-auto w-[80mm] bg-white p-[3mm] font-mono text-[12px] leading-snug text-black shadow-md print:m-0 print:w-[80mm] print:shadow-none">
-          {order.origin === "IFOOD" ? (
+          {bannerTitle ? (
             <div className="mb-2 bg-black py-1 text-center text-[12px] font-bold tracking-wider text-white">
-              *** PEDIDO IFOOD ***
-            </div>
-          ) : order.origin === "99FOOD" ? (
-            <div className="mb-2 bg-black py-1 text-center text-[12px] font-bold tracking-wider text-white">
-              *** PEDIDO 99FOOD ***
-            </div>
-          ) : isCounterOrTable ? (
-            <div className="mb-2 bg-black py-1 text-center text-[12px] font-bold tracking-wider text-white">
-              {order.table_number
-                ? `*** BALCÃO / MESA ${order.table_number.toUpperCase()} ***`
-                : "*** PEDIDO BALCÃO ***"}
+              {bannerTitle}
             </div>
           ) : null}
 
@@ -243,8 +214,7 @@ export function ThermalReceipt({
             </p>
             <p className="text-[11px]">{formatMaceioDateTime(order.created_at)}</p>
             <p className="mt-0.5 text-[11px] font-bold uppercase">
-              ORIGEM: {formatOriginLabel(order.origin)} •{" "}
-              {formatDeliveryLabel(order)}
+              {formatReceiptMetaLine(order, "delivery")}
             </p>
             {(order.origin === "IFOOD" || order.origin === "99FOOD") &&
             order.external_id ? (

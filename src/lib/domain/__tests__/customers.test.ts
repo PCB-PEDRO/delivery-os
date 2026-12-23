@@ -188,6 +188,21 @@ describe("customers domain helpers", () => {
     expect(third?.full_name).toBe("João Pereira Silva");
     expect(third?.street).toBe("Av. Júlio Marques Luz");
     expect(third?.neighborhood_id).toBe("nb-jatiuca");
+
+    // 4th order (Mesa generic label) -> also preserves previous name & address
+    const fourth = await upsertCustomerFromOrder(
+      {
+        phone: "82999112233",
+        fullName: "Mesa",
+        orderDate: new Date("2026-11-26T22:00:00.000Z"),
+      },
+      repo
+    );
+
+    expect(fourth?.orders_count).toBe(4);
+    expect(fourth?.full_name).toBe("João Pereira Silva");
+    expect(fourth?.street).toBe("Av. Júlio Marques Luz");
+    expect(fourth?.neighborhood_id).toBe("nb-jatiuca");
   });
 });
 

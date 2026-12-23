@@ -255,6 +255,32 @@ describe("CSV export & formula injection protection", () => {
     expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv).toContain(";'=HACK();");
     expect(csv).toContain("35,50;5,00;0,00;;40,50");
+
+    const counterCsv = buildOrdersCsv(
+      [
+        {
+          id: "o2",
+          display_number: 102,
+          origin: "COUNTER",
+          status: "CONCLUDED",
+          customer_name: "Mesa",
+          customer_phone: "",
+          delivery_type: "COUNTER",
+          subtotal: 25,
+          delivery_fee: 0,
+          discount_amount: 0,
+          total: 25,
+          payment_method: "PIX",
+          payment_status: "PAID",
+          coupon_code: null,
+          created_at: "2026-01-10T16:00:00.000Z",
+        },
+      ],
+      [{ order_id: "o2", product_name: "Suco", quantity: 1 }]
+    );
+
+    expect(counterCsv).toContain(";Mesa;CONCLUDED;Mesa;");
+    expect(counterCsv).not.toMatch(/balc[aã]o/i);
   });
 });
 

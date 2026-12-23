@@ -12,6 +12,10 @@ import {
   type WaiterReadyTrackerState,
 } from "@/lib/domain/kds-realtime";
 import {
+  formatOrderOrigin,
+  formatOrderType,
+} from "@/lib/domain/order-status";
+import {
   buildReceiptUrl,
   formatReceiptPaymentMethod,
   getAutoPrintReceiptTypeForTransition,
@@ -364,5 +368,110 @@ describe("2-stage thermal receipt helpers", () => {
     expect(cashHtml).toContain("Troco para:");
     expect(cashHtml).toContain("100,00");
     expect(cashHtml).not.toMatch(/\(pago\)/i);
+  });
+
+  it("displays COUNTER as Mesa across domain helpers and thermal receipt without redundancy", () => {
+    expect(formatOrderType("COUNTER")).toBe("Mesa");
+    expect(formatOrderType("COUNTER", "05")).toBe("Mesa 05");
+    expect(formatOrderType("COUNTER", "Mesa 05")).toBe("Mesa 05");
+    expect(formatOrderType("PICKUP")).toBe("Retirada");
+    expect(formatOrderType("DELIVERY")).toBe("Delivery");
+
+    expect(formatOrderOrigin("COUNTER")).toBe("Mesa");
+    expect(formatOrderOrigin("OWN_MENU")).toBe("Próprio");
+    expect(formatOrderOrigin("IFOOD")).toBe("iFood");
+    expect(formatOrderOrigin("99FOOD")).toBe("99Food");
+
+    const counterOrder: Order = {
+      id: "ord-counter-1",
+      display_number: 601,
+      origin: "COUNTER",
+      external_id: null,
+      status: "PREPARING",
+      customer_name: "Cliente Mesa",
+      customer_phone: "",
+      delivery_type: "COUNTER",
+      table_number: null,
+      address_json: null,
+      neighborhood_id: null,
+      coupon_code: null,
+      discount_amount: 0,
+      subtotal: 32,
+      delivery_fee: 0,
+      total: 32,
+      payment_method: "PIX",
+      payment_status: "PAID",
+      change_for: null,
+      courier_id: null,
+      courier_fee: 0,
+      created_at: "2026-12-22T20:00:00.000Z",
+      delivered_at: null,
+    };
+
+    const deliveryHtml = renderToStaticMarkup(
+      React.createElement(ThermalReceipt, {
+        order: counterOrder,
+        items: [],
+        settings: DEFAULT_STORE_SETTINGS,
+        autoPrint: false,
+        receiptType: "delivery",
+      })
+    );
+    expect(deliveryHtml).toContain("*** PEDIDO MESA ***");
+    expect(deliveryHtml).toContain("TIPO: MESA");
+    expect(deliveryHtml).not.toContain("MESA • MESA");
+    expect(deliveryHtml).not.toMatch(/balc[aã]o/i);
+
+    const kitchenHtml = renderToStaticMarkup(
+      React.createElement(ThermalReceipt, {
+        order: counterOrder,
+        items: [],
+        settings: DEFAULT_STORE_SETTINGS,
+        autoPrint: false,
+        receiptType: "kitchen",
+      })
+    );
+    expect(kitchenHtml).toContain("MESA");
+    expect(kitchenHtml).not.toContain("MESA • MESA");
+    expect(kitchenHtml).not.toMatch(/balc[aã]o/i);
+
+    const namedTableOrder: Order = {
+      ...counterOrder,
+      table_number: "Mesa 05",
+    };
+    const namedDeliveryHtml = renderToStaticMarkup(
+      React.createElement(ThermalReceipt, {
+        order: namedTableOrder,
+        items: [],
+        settings: DEFAULT_STORE_SETTINGS,
+        autoPrint: false,
+        receiptType: "delivery",
+      })
+    );
+    expect(namedDeliveryHtml).toContain("*** MESA 05 ***");
+    expect(namedDeliveryHtml).toContain("TIPO: MESA 05");
+    expect(namedDeliveryHtml).not.toMatch(/MESA\s*-\s*Mesa\s*05/i);
+    expect(namedDeliveryHtml).not.toMatch(/MESA\s+MESA\s+05/i);
+    expect(namedDeliveryHtml).not.toMatch(/balc[aã]o/i);
+
+    const namedKitchenHtml = renderToStaticMarkup(
+      React.createElement(ThermalReceipt, {
+        order: namedTableOrder,
+        items: [],
+        settings: DEFAULT_STORE_SETTINGS,
+        autoPrint: false,
+        receiptType: "kitchen",
+      })
+    );
+    expect(namedKitchenHtml).toContain("MESA 05");
+    expect(namedKitchenHtml).not.toMatch(/MESA\s*-\s*Mesa\s*05/i);
+    expect(namedKitchenHtml).not.toMatch(/MESA\s+MESA\s+05/i);
+    expect(namedKitchenHtml).not.toMatch(/balc[aã]o/i);
+
+    // Internal contract stays COUNTER
+    expect(counterOrder.origin).toBe("COUNTER");
+    expect(counterOrder.delivery_type).toBe("COUNTER");
+    expect(namedTableOrder.origin).toBe("COUNTER");
+    expect(namedTableOrder.delivery_type).toBe("COUNTER");
   });
 });
