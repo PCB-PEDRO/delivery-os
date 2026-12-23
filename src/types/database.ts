@@ -46,6 +46,7 @@ export interface FeaturesConfig {
   enable_coupons: boolean;
   require_courier_on_dispatch: boolean;
   enable_waiter_ready_alert: boolean;
+  auto_accept_orders: boolean;
   payment_methods: PaymentMethod[];
   card_brands: string[];
   pix_key: string;

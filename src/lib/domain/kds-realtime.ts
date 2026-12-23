@@ -205,3 +205,34 @@ export function findOverduePendingOrders<
     isOrderPendingOverdue(order, nowMs, thresholdMs)
   );
 }
+
+/**
+ * Selects newly arrived PENDING orders across all channels (Site, iFood, 99Food, etc.)
+ * that are eligible for KDS auto-accept. Never auto-accepts pre-existing orders on
+ * initial load or orders already being accepted concurrently.
+ */
+export function selectOrdersEligibleForAutoAccept<
+  T extends Pick<Order, "id" | "status" | "origin">,
+>(params: {
+  enabled: boolean;
+  isInitialLoad: boolean;
+  newlyArrivedPending: T[];
+  inFlightOrderIds: ReadonlySet<string>;
+}): T[] {
+  if (!params.enabled || params.isInitialLoad) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const eligible: T[] = [];
+
+  for (const order of params.newlyArrivedPending) {
+    if (order.status !== "PENDING") continue;
+    if (params.inFlightOrderIds.has(order.id)) continue;
+    if (seen.has(order.id)) continue;
+    seen.add(order.id);
+    eligible.push(order);
+  }
+
+  return eligible;
+}

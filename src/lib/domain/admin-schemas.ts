@@ -282,6 +282,7 @@ export const storeSettingsUpdateSchema = z
       enable_coupons: z.boolean(),
       require_courier_on_dispatch: z.boolean().default(true),
       enable_waiter_ready_alert: z.boolean().default(false),
+      auto_accept_orders: z.boolean().default(false),
       payment_methods: z
         .array(z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]))
         .min(1, "Selecione ao menos 1 forma de pagamento."),
@@ -377,6 +378,7 @@ export const storeSettingsPatchSchema = z
         enable_coupons: z.boolean(),
         require_courier_on_dispatch: z.boolean(),
         enable_waiter_ready_alert: z.boolean(),
+        auto_accept_orders: z.boolean(),
         payment_methods: z
           .array(z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]))
           .min(1, "Selecione ao menos 1 forma de pagamento."),

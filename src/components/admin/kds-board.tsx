@@ -21,6 +21,7 @@ import {
   Volume2,
   VolumeX,
   XCircle,
+  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
@@ -45,9 +46,11 @@ import {
   getRealtimeBadgeMeta,
   isOrderPendingOverdue,
   mapSupabaseChannelStatus,
+  selectOrdersEligibleForAutoAccept,
   type RealtimeConnectionState,
 } from "@/lib/domain/kds-realtime";
 import {
+  buildAcceptedOrderPrintJobs,
   buildAdditionPrintEventKey,
   buildOrderItemFingerprint,
   buildOrderPrintEventKey,
@@ -72,7 +75,7 @@ import {
 } from "@/lib/domain/order-status";
 import {
   buildReceiptUrl,
-  getAutoPrintReceiptTypeForTransition,
+  getAutoPrintReceiptTypesForTransition,
 } from "@/lib/domain/receipt";
 import { createClient } from "@/lib/supabase/client";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
@@ -501,11 +504,13 @@ function KdsOrderCard({
 interface KdsBoardProps {
   requireCourierOnDispatch?: boolean;
   enableWaiterReadyAlert?: boolean;
+  initialAutoAcceptOrders?: boolean;
 }
 
 export function KdsBoard({
   requireCourierOnDispatch = true,
   enableWaiterReadyAlert = false,
+  initialAutoAcceptOrders = false,
 }: KdsBoardProps) {
   const [orders, setOrders] = React.useState<OrderWithItems[]>([]);
   const [payLaterOrders, setPayLaterOrders] = React.useState<OrderWithItems[]>(
@@ -521,6 +526,10 @@ export function KdsBoard({
   const [search, setSearch] = React.useState("");
   const [showCancelled, setShowCancelled] = React.useState(false);
   const [soundEnabled, setSoundEnabled] = React.useState(true);
+  const [autoAcceptOrders, setAutoAcceptOrders] = React.useState(
+    initialAutoAcceptOrders
+  );
+  const [togglingAutoAccept, setTogglingAutoAccept] = React.useState(false);
   const [realtimeState, setRealtimeState] =
     React.useState<RealtimeConnectionState>("CONNECTING");
   const [loading, setLoading] = React.useState(true);
@@ -609,6 +618,9 @@ export function KdsBoard({
   const kitchenSnapshotRef = React.useRef<KitchenPrintSnapshot | null>(null);
   const printedEventsRef = React.useRef<Record<string, number>>({});
   const soundEnabledRef = React.useRef(soundEnabled);
+  const autoAcceptOrdersRef = React.useRef(autoAcceptOrders);
+  const togglingAutoAcceptRef = React.useRef(false);
+  const autoAcceptingOrderIdsRef = React.useRef<Set<string>>(new Set());
   const autoPrintSettingsRef = React.useRef(autoPrintSettings);
   const ordersRef = React.useRef<OrderWithItems[]>(orders);
   const isCashOpenRef = React.useRef(Boolean(openCashRegister));
@@ -717,6 +729,9 @@ export function KdsBoard({
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
   React.useEffect(() => {
+    autoAcceptOrdersRef.current = autoAcceptOrders;
+  }, [autoAcceptOrders]);
+  React.useEffect(() => {
     autoPrintSettingsRef.current = autoPrintSettings;
   }, [autoPrintSettings]);
   React.useEffect(() => {
@@ -741,6 +756,139 @@ export function KdsBoard({
     return () => clearInterval(interval);
   }, []);
 
+  const fetchOrdersRef = React.useRef<
+    (options?: { silent?: boolean }) => Promise<void>
+  >(async () => {});
+
+  const autoAcceptPendingOrder = React.useCallback(
+    async (order: OrderWithItems) => {
+      if (autoAcceptingOrderIdsRef.current.has(order.id)) return;
+      autoAcceptingOrderIdsRef.current.add(order.id);
+      try {
+        const res = await fetch(`/api/admin/orders/${order.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "PREPARING" }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          ifoodSync?: { synced: boolean; skipped: boolean; error?: string } | null;
+        };
+        if (!res.ok) {
+          setError(
+            `Falha ao aceitar automaticamente Pedido #${order.display_number}: ${
+              data.error ?? "tente aceitar manualmente."
+            }`
+          );
+          return;
+        }
+        if (data.ifoodSync?.error) {
+          setError(
+            `Pedido #${order.display_number} aceito no KDS. Aviso iFood: ${data.ifoodSync.error}`
+          );
+        }
+
+        const isMarketplace =
+          order.origin === "IFOOD" || order.origin === "99FOOD";
+        const receiptTypes = getAutoPrintReceiptTypesForTransition(
+          "PREPARING",
+          order.delivery_type
+        );
+        const jobs = buildAcceptedOrderPrintJobs(
+          order,
+          receiptTypes,
+          printedEventsRef.current,
+          isMarketplace ? "MARKETPLACE" : "NEW_ORDER",
+          `Pedido #${order.display_number} aceito e enviado para impressão (Cozinha + Cliente)`
+        );
+        if (jobs.length > 0) {
+          enqueuePrintJobs(jobs, { playChime: true });
+        } else {
+          if (soundEnabledRef.current) {
+            playOrderChime();
+          }
+          showPrintToast(
+            `Pedido #${order.display_number} aceito automaticamente.`
+          );
+        }
+        await fetchOrdersRef.current({ silent: true });
+      } catch {
+        setError(
+          `Erro de conexão ao aceitar automaticamente Pedido #${order.display_number}.`
+        );
+      } finally {
+        autoAcceptingOrderIdsRef.current.delete(order.id);
+      }
+    },
+    [enqueuePrintJobs, showPrintToast]
+  );
+
+  const handleToggleAutoAccept = async () => {
+    if (togglingAutoAcceptRef.current) return;
+    const prevValue = autoAcceptOrdersRef.current;
+    const nextValue = !prevValue;
+    togglingAutoAcceptRef.current = true;
+    setTogglingAutoAccept(true);
+    setAutoAcceptOrders(nextValue);
+    autoAcceptOrdersRef.current = nextValue;
+    setError(null);
+
+    try {
+      const res = await fetch("/api/admin/kds/auto-accept", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextValue }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        autoAcceptOrders?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        setAutoAcceptOrders(prevValue);
+        autoAcceptOrdersRef.current = prevValue;
+        setError(body.error ?? "Não foi possível alterar o aceite automático.");
+        return;
+      }
+
+      const persisted =
+        typeof body.autoAcceptOrders === "boolean"
+          ? body.autoAcceptOrders
+          : nextValue;
+      setAutoAcceptOrders(persisted);
+      autoAcceptOrdersRef.current = persisted;
+
+      if (persisted) {
+        if (
+          !autoPrintSettingsRef.current.enabled ||
+          !autoPrintSettingsRef.current.printMarketplaceAutoAccepted
+        ) {
+          updateAutoPrintSettings((p) => ({
+            ...p,
+            enabled: true,
+            printMarketplaceAutoAccepted: true,
+          }));
+        }
+        const existingPendingCount = ordersRef.current.filter(
+          (o) => o.status === "PENDING"
+        ).length;
+        showPrintToast(
+          existingPendingCount > 0
+            ? `Aceite automático ativado — novos pedidos serão aceitos e impressos (Cozinha + Cliente). Os ${existingPendingCount} pendente(s) atuais seguem para aceite manual.`
+            : "Aceite automático ativado — novos pedidos serão aceitos e impressos (Cozinha + Cliente)"
+        );
+      } else {
+        showPrintToast("Aceite automático desativado.");
+      }
+    } catch {
+      setAutoAcceptOrders(prevValue);
+      autoAcceptOrdersRef.current = prevValue;
+      setError("Erro de conexão ao alterar o aceite automático.");
+    } finally {
+      togglingAutoAcceptRef.current = false;
+      setTogglingAutoAccept(false);
+    }
+  };
+
   const fetchOrders = React.useCallback(
     async (options?: { silent?: boolean }) => {
       if (!options?.silent) {
@@ -763,6 +911,7 @@ export function KdsBoard({
             opened_at: string;
             opening_balance: number;
           } | null;
+          autoAcceptOrders?: boolean;
           error?: string;
         };
         if (!res.ok) {
@@ -770,13 +919,22 @@ export function KdsBoard({
           return;
         }
         const nextOrders = body.orders ?? [];
-        const { nextSeenIds, newlyArrivedPending } = detectNewOrders(
-          seenOrderIdsRef.current,
-          nextOrders
-        );
+        const { nextSeenIds, newlyArrivedPending, isInitialLoad } =
+          detectNewOrders(seenOrderIdsRef.current, nextOrders);
         seenOrderIdsRef.current = nextSeenIds;
 
-        if (newlyArrivedPending.length > 0 && soundEnabledRef.current) {
+        const eligibleForAutoAccept = selectOrdersEligibleForAutoAccept({
+          enabled: autoAcceptOrdersRef.current,
+          isInitialLoad,
+          newlyArrivedPending,
+          inFlightOrderIds: autoAcceptingOrderIdsRef.current,
+        });
+
+        if (
+          newlyArrivedPending.length > 0 &&
+          eligibleForAutoAccept.length === 0 &&
+          soundEnabledRef.current
+        ) {
           playOrderChime();
         }
 
@@ -801,16 +959,26 @@ export function KdsBoard({
         setCourierLocations(body.courierLocations ?? []);
         setOpenCashRegister(body.openCashRegister ?? null);
         setCashRegisterLoaded(true);
+        if (
+          typeof body.autoAcceptOrders === "boolean" &&
+          !togglingAutoAcceptRef.current
+        ) {
+          setAutoAcceptOrders(body.autoAcceptOrders);
+          autoAcceptOrdersRef.current = body.autoAcceptOrders;
+        }
+
+        for (const pendingOrder of eligibleForAutoAccept) {
+          void autoAcceptPendingOrder(pendingOrder);
+        }
       } catch {
         setError("Erro de conexão ao buscar pedidos.");
       } finally {
         setLoading(false);
       }
     },
-    [dateScope, enqueuePrintJobs]
+    [dateScope, enqueuePrintJobs, autoAcceptPendingOrder]
   );
 
-  const fetchOrdersRef = React.useRef(fetchOrders);
   React.useEffect(() => {
     fetchOrdersRef.current = fetchOrders;
   }, [fetchOrders]);
@@ -956,12 +1124,12 @@ export function KdsBoard({
     if (updatingOrderRef.current === order.id) return;
     updatingOrderRef.current = order.id;
 
-    const autoReceiptType = payload.status
-      ? getAutoPrintReceiptTypeForTransition(
+    const autoReceiptTypes = payload.status
+      ? getAutoPrintReceiptTypesForTransition(
           payload.status,
           order.delivery_type
         )
-      : null;
+      : [];
 
     setUpdatingOrderId(order.id);
     setError(null);
@@ -982,28 +1150,15 @@ export function KdsBoard({
       if (data.ifoodSync?.error) {
         setError(`Pedido atualizado no KDS. Aviso iFood: ${data.ifoodSync.error}`);
       }
-      if (autoReceiptType === "kitchen") {
-        enqueuePrintJobs([
-          {
-            eventKey: buildOrderPrintEventKey(order.id),
-            kind: "NEW_ORDER",
-            orderId: order.id,
-            displayNumber: order.display_number,
-            url: buildReceiptUrl(order.id, "kitchen", false),
-            toastMessage: `Imprimindo cozinha — Pedido #${order.display_number}`,
-          },
-        ]);
-      } else if (autoReceiptType === "delivery") {
-        enqueuePrintJobs([
-          {
-            eventKey: `delivery:${order.id}`,
-            kind: "NEW_ORDER",
-            orderId: order.id,
-            displayNumber: order.display_number,
-            url: buildReceiptUrl(order.id, "delivery", false),
-            toastMessage: `Imprimindo entrega — Pedido #${order.display_number}`,
-          },
-        ]);
+      if (autoReceiptTypes.length > 0) {
+        const jobs = buildAcceptedOrderPrintJobs(
+          order,
+          autoReceiptTypes,
+          printedEventsRef.current
+        );
+        if (jobs.length > 0) {
+          enqueuePrintJobs(jobs);
+        }
       }
       await fetchOrders({ silent: true });
     } catch {
@@ -1233,7 +1388,7 @@ export function KdsBoard({
                       ["printEdits", "Alterações em pedidos Em Preparo"],
                       [
                         "printMarketplaceAutoAccepted",
-                        "Pedidos auto-aceitos (iFood / 99Food)",
+                        "Pedidos aceitos / auto-aceitos (Site, iFood, 99Food)",
                       ],
                     ] as const
                   ).map(([key, label]) => (
@@ -1259,6 +1414,36 @@ export function KdsBoard({
               </div>
             ) : null}
           </div>
+
+          <button
+            type="button"
+            disabled={togglingAutoAccept}
+            onClick={handleToggleAutoAccept}
+            data-testid="kds-auto-accept-toggle"
+            aria-pressed={autoAcceptOrders}
+            title="Aceita e imprime automaticamente todos os pedidos novos do Site e iFood/99Food"
+            className={`inline-flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition cursor-pointer disabled:cursor-wait disabled:opacity-70 ${
+              autoAcceptOrders
+                ? "border-emerald-400 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                : "border-black/12 bg-white text-gray-600 hover:bg-gray-50"
+            }`}
+          >
+            <Zap
+              className={`h-3.5 w-3.5 ${
+                autoAcceptOrders ? "text-emerald-600" : "text-gray-500"
+              }`}
+            />
+            <span className="hidden sm:inline">Aceite auto:</span>
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                autoAcceptOrders
+                  ? "bg-emerald-600 text-white"
+                  : "bg-gray-200 text-gray-600"
+              }`}
+            >
+              {autoAcceptOrders ? "ON" : "OFF"}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -1906,7 +2091,7 @@ export function KdsBoard({
         onPrintKitchenOrder={(orderId, displayNumber) => {
           enqueuePrintJobs([
             {
-              eventKey: buildOrderPrintEventKey(orderId),
+              eventKey: buildOrderPrintEventKey(orderId, "kitchen"),
               kind: "NEW_ORDER",
               orderId,
               displayNumber: displayNumber ?? 0,

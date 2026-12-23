@@ -39,6 +39,7 @@ export const DEFAULT_FEATURES_CONFIG: FeaturesConfig = {
   enable_coupons: true,
   require_courier_on_dispatch: true,
   enable_waiter_ready_alert: false,
+  auto_accept_orders: false,
   payment_methods: ["PIX", "CARD_ON_DELIVERY", "CASH"],
   card_brands: ["Visa", "Mastercard", "Elo", "Hipercard"],
   pix_key: "",
@@ -341,6 +342,10 @@ function normalizeFeaturesConfig(value: unknown): FeaturesConfig {
       rec.enable_waiter_ready_alert !== undefined
         ? Boolean(rec.enable_waiter_ready_alert)
         : DEFAULT_FEATURES_CONFIG.enable_waiter_ready_alert,
+    auto_accept_orders:
+      rec.auto_accept_orders !== undefined
+        ? Boolean(rec.auto_accept_orders)
+        : DEFAULT_FEATURES_CONFIG.auto_accept_orders,
     payment_methods: normalizePaymentMethods(rec.payment_methods),
     card_brands: Array.isArray(rec.card_brands)
       ? rec.card_brands.map((b) => String(b)).filter(Boolean)

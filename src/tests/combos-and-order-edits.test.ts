@@ -17,7 +17,10 @@ import {
   SequentialPrintQueue,
   type KitchenPrintJob,
 } from "@/lib/domain/kitchen-print-queue";
-import { getAutoPrintReceiptTypeForTransition } from "@/lib/domain/receipt";
+import {
+  getAutoPrintReceiptTypeForTransition,
+  getAutoPrintReceiptTypesForTransition,
+} from "@/lib/domain/receipt";
 import {
   mergeStoreSettings,
   normalizeStoreSettings,
@@ -635,12 +638,17 @@ describe("Part 2: Editing already-placed open orders (notes, addons, delta inven
 });
 
 describe("Part 3 & 4: 80mm Receipt triggers, SequentialPrintQueue, 24h dedup, and Paper Kitchen mode", () => {
-  it("never auto-prints final receipt on READY or CONCLUDED, only KITCHEN on PREPARING and DELIVERY on DISPATCHED", () => {
+  it("auto-prints kitchen + customer slips on PREPARING and never auto-prints on DISPATCHED, READY or CONCLUDED", () => {
+    expect(getAutoPrintReceiptTypesForTransition("PREPARING", "COUNTER")).toEqual([
+      "kitchen",
+      "delivery",
+    ]);
     expect(getAutoPrintReceiptTypeForTransition("PREPARING", "COUNTER")).toBe("kitchen");
-    expect(getAutoPrintReceiptTypeForTransition("DISPATCHED", "DELIVERY")).toBe("delivery");
-    expect(getAutoPrintReceiptTypeForTransition("READY", "COUNTER")).toBeNull();
-    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "COUNTER")).toBeNull();
-    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "DELIVERY")).toBeNull();
+    expect(getAutoPrintReceiptTypesForTransition("DISPATCHED", "DELIVERY")).toEqual([]);
+    expect(getAutoPrintReceiptTypeForTransition("DISPATCHED", "DELIVERY")).toBeNull();
+    expect(getAutoPrintReceiptTypesForTransition("READY", "COUNTER")).toEqual([]);
+    expect(getAutoPrintReceiptTypesForTransition("CONCLUDED", "COUNTER")).toEqual([]);
+    expect(getAutoPrintReceiptTypesForTransition("CONCLUDED", "DELIVERY")).toEqual([]);
   });
 
   it("detects new waiter orders, additions, and edits without printing historical orders on initial load, and deduplicates for 24h", () => {

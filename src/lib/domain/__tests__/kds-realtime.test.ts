@@ -6,11 +6,13 @@ import {
   getRealtimeBadgeMeta,
   isOrderPendingOverdue,
   mapSupabaseChannelStatus,
+  selectOrdersEligibleForAutoAccept,
   type WaiterReadyTrackerState,
 } from "@/lib/domain/kds-realtime";
 import {
   buildReceiptUrl,
   getAutoPrintReceiptTypeForTransition,
+  getAutoPrintReceiptTypesForTransition,
   parseReceiptItemIds,
   parseReceiptType,
 } from "@/lib/domain/receipt";
@@ -198,21 +200,27 @@ describe("2-stage thermal receipt helpers", () => {
   });
 
   it("selects the right auto-print receipt stage per KDS transition", () => {
+    // Accepting (PREPARING) prints BOTH kitchen and customer/delivery receipts in sequence
+    expect(getAutoPrintReceiptTypesForTransition("PREPARING", "DELIVERY")).toEqual([
+      "kitchen",
+      "delivery",
+    ]);
+    expect(getAutoPrintReceiptTypesForTransition("PREPARING", "TABLE")).toEqual([
+      "kitchen",
+      "delivery",
+    ]);
     expect(getAutoPrintReceiptTypeForTransition("PREPARING", "DELIVERY")).toBe(
       "kitchen"
     );
-    expect(getAutoPrintReceiptTypeForTransition("PREPARING", "TABLE")).toBe(
-      "kitchen"
-    );
-    expect(getAutoPrintReceiptTypeForTransition("DISPATCHED", "DELIVERY")).toBe(
-      "delivery"
-    );
-    // Delivery receipt is already printed at DISPATCHED, and CONCLUDED/READY never auto-prints
-    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "DELIVERY")).toBeNull();
-    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "COUNTER")).toBeNull();
-    expect(getAutoPrintReceiptTypeForTransition("CONCLUDED", "TABLE")).toBeNull();
-    expect(getAutoPrintReceiptTypeForTransition("READY", "COUNTER")).toBeNull();
-    expect(getAutoPrintReceiptTypeForTransition("CANCELLED", "DELIVERY")).toBeNull();
+
+    // Dispatching (DISPATCHED), READY, CONCLUDED and CANCELLED never auto-print
+    expect(getAutoPrintReceiptTypesForTransition("DISPATCHED", "DELIVERY")).toEqual([]);
+    expect(getAutoPrintReceiptTypeForTransition("DISPATCHED", "DELIVERY")).toBeNull();
+    expect(getAutoPrintReceiptTypesForTransition("CONCLUDED", "DELIVERY")).toEqual([]);
+    expect(getAutoPrintReceiptTypesForTransition("CONCLUDED", "COUNTER")).toEqual([]);
+    expect(getAutoPrintReceiptTypesForTransition("CONCLUDED", "TABLE")).toEqual([]);
+    expect(getAutoPrintReceiptTypesForTransition("READY", "COUNTER")).toEqual([]);
+    expect(getAutoPrintReceiptTypesForTransition("CANCELLED", "DELIVERY")).toEqual([]);
 
     expect(buildReceiptUrl("abc-123", "kitchen", true)).toBe(
       "/admin/pedidos/abc-123/cupom?type=kitchen&autoprint=1"
@@ -234,5 +242,39 @@ describe("2-stage thermal receipt helpers", () => {
     expect(buildReceiptUrl("abc-123", "delivery", false)).toBe(
       "/admin/pedidos/abc-123/cupom?type=delivery"
     );
+  });
+
+  it("selects newly arrived PENDING orders for auto-accept while blocking initial load and duplicates", () => {
+    const siteOrder = { id: "o-site", status: "PENDING" as const, origin: "OWN_MENU" as const };
+    const ifoodOrder = { id: "o-ifood", status: "PENDING" as const, origin: "IFOOD" as const };
+    const food99Order = { id: "o-99", status: "PENDING" as const, origin: "99FOOD" as const };
+    const preparingOrder = { id: "o-prep", status: "PREPARING" as const, origin: "OWN_MENU" as const };
+
+    expect(
+      selectOrdersEligibleForAutoAccept({
+        enabled: false,
+        isInitialLoad: false,
+        newlyArrivedPending: [siteOrder, ifoodOrder],
+        inFlightOrderIds: new Set(),
+      })
+    ).toEqual([]);
+
+    expect(
+      selectOrdersEligibleForAutoAccept({
+        enabled: true,
+        isInitialLoad: true,
+        newlyArrivedPending: [siteOrder, ifoodOrder],
+        inFlightOrderIds: new Set(),
+      })
+    ).toEqual([]);
+
+    expect(
+      selectOrdersEligibleForAutoAccept({
+        enabled: true,
+        isInitialLoad: false,
+        newlyArrivedPending: [siteOrder, ifoodOrder, food99Order, preparingOrder, siteOrder],
+        inFlightOrderIds: new Set(["o-ifood"]),
+      }).map((o) => o.id)
+    ).toEqual(["o-site", "o-99"]);
   });
 });

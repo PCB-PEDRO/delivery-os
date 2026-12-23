@@ -14,6 +14,7 @@ export default async function AdminDashboardPage() {
       enableWaiterReadyAlert={
         settings.features_json.enable_waiter_ready_alert
       }
+      initialAutoAcceptOrders={settings.features_json.auto_accept_orders}
     />
   );
 }

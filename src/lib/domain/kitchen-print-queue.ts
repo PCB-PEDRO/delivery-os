@@ -1,5 +1,5 @@
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
-import { buildReceiptUrl } from "@/lib/domain/receipt";
+import { buildReceiptUrl, type ReceiptType } from "@/lib/domain/receipt";
 import type { OrderItem, OrderStatus } from "@/types/database";
 
 export const KITCHEN_AUTO_PRINT_SETTINGS_KEY = "kds_auto_print_kitchen";
@@ -19,7 +19,7 @@ export const DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS: KitchenAutoPrintSettings = {
   printNewWaiterOrders: true,
   printAdditions: true,
   printEdits: true,
-  printMarketplaceAutoAccepted: false,
+  printMarketplaceAutoAccepted: true,
 };
 
 export function parseKitchenAutoPrintSettings(
@@ -157,8 +157,48 @@ function hashDigest(input: string): string {
   return (hash >>> 0).toString(36);
 }
 
-export function buildOrderPrintEventKey(orderId: string): string {
-  return `order:${orderId}`;
+export function buildOrderPrintEventKey(
+  orderId: string,
+  receiptType: "kitchen" | "customer" = "kitchen"
+): string {
+  return `order:${orderId}:${receiptType}`;
+}
+
+export function buildAcceptedOrderPrintJobs(
+  order: { id: string; display_number: number },
+  receiptTypes: ReceiptType[],
+  printedEvents: Record<string, number> = {},
+  kind: KitchenPrintJobKind = "NEW_ORDER",
+  customFirstToast?: string
+): KitchenPrintJob[] {
+  const jobs: KitchenPrintJob[] = [];
+
+  for (let i = 0; i < receiptTypes.length; i += 1) {
+    const type = receiptTypes[i];
+    const eventKey = buildOrderPrintEventKey(
+      order.id,
+      type === "kitchen" ? "kitchen" : "customer"
+    );
+    if (printedEvents[eventKey]) {
+      continue;
+    }
+
+    const defaultToast =
+      type === "kitchen"
+        ? `Imprimindo cozinha — Pedido #${order.display_number}`
+        : `Imprimindo via do cliente — Pedido #${order.display_number}`;
+
+    jobs.push({
+      eventKey,
+      kind,
+      orderId: order.id,
+      displayNumber: order.display_number,
+      url: buildReceiptUrl(order.id, type, false),
+      toastMessage: i === 0 && customFirstToast ? customFirstToast : defaultToast,
+    });
+  }
+
+  return jobs;
 }
 
 export function buildAdditionPrintEventKey(
@@ -200,22 +240,58 @@ export function detectKitchenAutoPrintJobs(
       (!prevOrder || prevOrder.status === "PENDING");
 
     if (transitionedIntoPreparing) {
-      const shouldPrintThisOrigin =
-        (isCounterOrWaiter && settings.printNewWaiterOrders) ||
-        (isMarketplace && settings.printMarketplaceAutoAccepted);
+      const isLocalCounterOrTab =
+        isCounterOrWaiter &&
+        (order.payment_status === "PAY_LATER" ||
+          order.delivery_type === "COUNTER" ||
+          order.delivery_type === "TABLE" ||
+          order.delivery_type === "DINE_IN");
 
-      if (shouldPrintThisOrigin) {
-        const eventKey = buildOrderPrintEventKey(order.id);
-        if (!prunedPrintedEvents[eventKey]) {
-          jobs.push({
-            eventKey,
-            kind: isMarketplace ? "MARKETPLACE" : "NEW_ORDER",
-            orderId: order.id,
-            displayNumber: order.display_number,
-            url: buildReceiptUrl(order.id, "kitchen", false),
-            toastMessage: `Imprimindo cozinha — Pedido #${order.display_number}`,
-          });
+      if (isLocalCounterOrTab) {
+        if (settings.printNewWaiterOrders) {
+          jobs.push(
+            ...buildAcceptedOrderPrintJobs(
+              order,
+              ["kitchen"],
+              prunedPrintedEvents,
+              "NEW_ORDER"
+            )
+          );
         }
+      } else if (isCounterOrWaiter) {
+        // Paid COUNTER order for DELIVERY or PICKUP
+        if (settings.printNewWaiterOrders) {
+          jobs.push(
+            ...buildAcceptedOrderPrintJobs(
+              order,
+              ["kitchen", "delivery"],
+              prunedPrintedEvents,
+              "NEW_ORDER"
+            )
+          );
+        }
+      } else if (isMarketplace) {
+        // Marketplace order (iFood / 99Food) auto-accepted or accepted elsewhere
+        if (settings.printMarketplaceAutoAccepted) {
+          jobs.push(
+            ...buildAcceptedOrderPrintJobs(
+              order,
+              ["kitchen", "delivery"],
+              prunedPrintedEvents,
+              "MARKETPLACE"
+            )
+          );
+        }
+      } else if (settings.printMarketplaceAutoAccepted || settings.enabled) {
+        // Storefront (OWN_MENU) accepted on another device
+        jobs.push(
+          ...buildAcceptedOrderPrintJobs(
+            order,
+            ["kitchen", "delivery"],
+            prunedPrintedEvents,
+            "NEW_ORDER"
+          )
+        );
       }
       continue;
     }

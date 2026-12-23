@@ -1158,6 +1158,34 @@ export function SettingsManager({
             <label className="flex items-start justify-between gap-3 rounded-xl border border-black/10 bg-gray-50/70 p-3.5 cursor-pointer">
               <div className="space-y-0.5">
                 <span className="block text-xs font-semibold text-gray-900">
+                  Aceite automático de pedidos (KDS)
+                </span>
+                <span className="block text-[11px] leading-relaxed text-gray-500">
+                  Quando ativado, o KDS aceita automaticamente todos os pedidos
+                  novos (Site, iFood e 99Food) e imprime as vias da Cozinha e do
+                  Cliente em sequência. Sincronizado com o botão no topo do KDS.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="auto-accept-orders-toggle"
+                checked={settings.features_json.auto_accept_orders}
+                onChange={(e) =>
+                  setSettings((p) => ({
+                    ...p,
+                    features_json: {
+                      ...p.features_json,
+                      auto_accept_orders: e.target.checked,
+                    },
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-black/10 bg-gray-50/70 p-3.5 cursor-pointer">
+              <div className="space-y-0.5">
+                <span className="block text-xs font-semibold text-gray-900">
                   Alertas de &apos;Pedido Pronto&apos; para o Garçom
                 </span>
                 <span className="block text-[11px] leading-relaxed text-gray-500">

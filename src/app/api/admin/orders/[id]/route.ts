@@ -62,6 +62,25 @@ export async function PATCH(
     );
   }
 
+  if (
+    parsed.data.status === "PREPARING" &&
+    currentOrder.status === "PREPARING" &&
+    parsed.data.courier_id === undefined
+  ) {
+    const { data: existingOrder } = await admin
+      .from("orders")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+
+    return NextResponse.json({
+      order: existingOrder ?? currentOrder,
+      alreadyAccepted: true,
+      ifoodSync: null,
+      ninetyNineFoodSync: null,
+    });
+  }
+
   const updatePayload: Record<string, unknown> = {};
 
   if (parsed.data.status !== undefined) {
@@ -156,6 +175,21 @@ export async function PATCH(
 
   if (updateError || !updated) {
     if (updateError?.code === "PGRST116" || (!updateError && !updated)) {
+      if (parsed.data.status === "PREPARING") {
+        const { data: latestOrder } = await admin
+          .from("orders")
+          .select("*")
+          .eq("id", id)
+          .maybeSingle();
+        if (latestOrder && latestOrder.status === "PREPARING") {
+          return NextResponse.json({
+            order: latestOrder,
+            alreadyAccepted: true,
+            ifoodSync: null,
+            ninetyNineFoodSync: null,
+          });
+        }
+      }
       return NextResponse.json(
         {
           error:

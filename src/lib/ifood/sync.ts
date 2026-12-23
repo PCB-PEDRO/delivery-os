@@ -44,10 +44,15 @@ export class SupabaseIfoodSyncRepository implements IfoodSyncRepository {
       this.admin as unknown as Parameters<
         typeof queryCanonicalStoreSettingsRow
       >[0],
-      "auto_accept_ifood"
+      "auto_accept_ifood, features_json"
     );
 
-    return Boolean(data?.auto_accept_ifood ?? false);
+    const features =
+      data?.features_json && typeof data.features_json === "object"
+        ? (data.features_json as Record<string, unknown>)
+        : null;
+
+    return Boolean(data?.auto_accept_ifood || features?.auto_accept_orders);
   }
 
   async findOrderByExternalId(

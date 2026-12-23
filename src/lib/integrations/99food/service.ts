@@ -55,16 +55,23 @@ export class SupabaseNinetyNineFoodRepository
       this.admin as unknown as Parameters<
         typeof queryCanonicalStoreSettingsRow
       >[0],
-      "ninety_nine_food_enabled, ninety_nine_food_auto_accept, ninety_nine_food_store_id"
+      "ninety_nine_food_enabled, ninety_nine_food_auto_accept, ninety_nine_food_store_id, features_json"
     );
 
     if (error && error.code === "42703") {
       return { enabled: false, autoAccept: false, storeId: null };
     }
 
+    const features =
+      data?.features_json && typeof data.features_json === "object"
+        ? (data.features_json as Record<string, unknown>)
+        : null;
+
     return {
       enabled: Boolean(data?.ninety_nine_food_enabled),
-      autoAccept: Boolean(data?.ninety_nine_food_auto_accept),
+      autoAccept: Boolean(
+        data?.ninety_nine_food_auto_accept || features?.auto_accept_orders
+      ),
       storeId: data?.ninety_nine_food_store_id
         ? String(data.ninety_nine_food_store_id)
         : null,

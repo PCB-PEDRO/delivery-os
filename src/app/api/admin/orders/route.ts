@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireStaffApi } from "@/lib/auth/server-admin";
 import { getMaceioTodayRange } from "@/lib/domain/order-status";
+import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import { roundCurrency } from "@/lib/utils/currency";
 import type { CourierLocation, Order, OrderItem, Profile } from "@/types/database";
 
@@ -63,24 +65,34 @@ export async function GET(request: Request) {
     .order("created_at", { ascending: false })
     .limit(200);
 
-  const [ordersRes, payLaterRes, couriersRes, locationsRes, openCashRes] =
-    await Promise.all([
-      ordersQuery,
-      payLaterQuery,
-      admin
-        .from("profiles")
-        .select("id, full_name, phone, role, active")
-        .eq("role", "COURIER")
-        .eq("active", true)
-        .order("full_name", { ascending: true }),
-      admin.from("courier_locations").select("*"),
-      admin
-        .from("cash_registers")
-        .select("id, opened_at, opening_balance")
-        .eq("status", "OPEN")
-        .limit(1)
-        .maybeSingle(),
-    ]);
+  const [
+    ordersRes,
+    payLaterRes,
+    couriersRes,
+    locationsRes,
+    openCashRes,
+    settingsRes,
+  ] = await Promise.all([
+    ordersQuery,
+    payLaterQuery,
+    admin
+      .from("profiles")
+      .select("id, full_name, phone, role, active")
+      .eq("role", "COURIER")
+      .eq("active", true)
+      .order("full_name", { ascending: true }),
+    admin.from("courier_locations").select("*"),
+    admin
+      .from("cash_registers")
+      .select("id, opened_at, opening_balance")
+      .eq("status", "OPEN")
+      .limit(1)
+      .maybeSingle(),
+    queryCanonicalStoreSettingsRow(
+      admin as unknown as Parameters<typeof queryCanonicalStoreSettingsRow>[0],
+      "features_json"
+    ),
+  ]);
 
   if (ordersRes.error) {
     return NextResponse.json(
@@ -138,6 +150,10 @@ export async function GET(request: Request) {
         }
       : null;
 
+  const autoAcceptOrders = Boolean(
+    normalizeStoreSettings(settingsRes.data).features_json.auto_accept_orders
+  );
+
   return NextResponse.json(
     {
       orders: ordersWithItems,
@@ -146,6 +162,7 @@ export async function GET(request: Request) {
       couriers: (couriersRes.data ?? []) as Profile[],
       courierLocations: (locationsRes.data ?? []) as CourierLocation[],
       openCashRegister,
+      autoAcceptOrders,
     },
     {
       headers: {
