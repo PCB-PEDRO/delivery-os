@@ -213,6 +213,24 @@ export const couponSchema = z
 export const nightlyOfferConfigSchema = z.object({
   enabled: z.boolean(),
   product_id: z.string().uuid("Produto inválido.").nullable().default(null),
+  product_ids: z
+    .array(z.string().uuid("Produto inválido."))
+    .max(20, "Limite máximo de 20 produtos por oferta.")
+    .optional(),
+  title: z
+    .string()
+    .trim()
+    .max(60, "O título da oferta deve ter no máximo 60 caracteres.")
+    .nullable()
+    .optional()
+    .default(null),
+  description: z
+    .string()
+    .trim()
+    .max(140, "A descrição da oferta deve ter no máximo 140 caracteres.")
+    .nullable()
+    .optional()
+    .default(null),
   promo_price: z
     .number()
     .positive("O valor promocional deve ser maior que zero.")
@@ -238,6 +256,24 @@ export const nightlyOfferConfigSchema = z.object({
 export const nightlyOfferMutationSchema = z.object({
   enabled: z.boolean(),
   product_id: z.string().trim().nullable().optional().default(null),
+  product_ids: z
+    .array(z.string().trim())
+    .max(20, "Limite máximo de 20 produtos por oferta.")
+    .optional(),
+  title: z
+    .string()
+    .trim()
+    .max(60, "O título da oferta deve ter no máximo 60 caracteres.")
+    .nullable()
+    .optional()
+    .default(null),
+  description: z
+    .string()
+    .trim()
+    .max(140, "A descrição da oferta deve ter no máximo 140 caracteres.")
+    .nullable()
+    .optional()
+    .default(null),
   promo_price: z
     .union([z.number(), z.null()])
     .optional()

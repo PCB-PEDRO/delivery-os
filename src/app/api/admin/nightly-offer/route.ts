@@ -3,7 +3,10 @@ import { NextResponse } from "next/server";
 import { parseAdminJson } from "@/lib/auth/admin-crud";
 import { requireAdminApi } from "@/lib/auth/server-admin";
 import { nightlyOfferMutationSchema } from "@/lib/domain/admin-schemas";
-import { DEFAULT_NIGHTLY_OFFER_BADGE } from "@/lib/domain/nightly-offer";
+import {
+  DEFAULT_NIGHTLY_OFFER_BADGE,
+  getNightlyOfferProductIds,
+} from "@/lib/domain/nightly-offer";
 import {
   mergeStoreSettings,
   normalizeStoreSettings,
@@ -72,49 +75,59 @@ export async function PATCH(request: Request) {
   let nextOffer: NightlyOfferConfig = {
     enabled: false,
     product_id: null,
+    product_ids: [],
+    title: null,
+    description: null,
     promo_price: null,
     promo_image_url: null,
     badge_text: badgeText,
   };
 
   if (parsed.data.enabled) {
-    const productId = parsed.data.product_id?.trim() ?? "";
-    if (!isSafeUuid(productId)) {
+    const candidateIds = getNightlyOfferProductIds({
+      product_id: parsed.data.product_id,
+      product_ids: parsed.data.product_ids,
+    });
+
+    if (candidateIds.length === 0) {
       return NextResponse.json(
-        { error: "Selecione um produto válido para a Oferta da Noite." },
+        { error: "Selecione pelo menos 1 produto válido para a Oferta da Noite." },
         { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
-    const { data: product, error: prodError } = await admin
+    for (const pid of candidateIds) {
+      if (!isSafeUuid(pid)) {
+        return NextResponse.json(
+          { error: "Um ou mais produtos selecionados são inválidos." },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+    }
+
+    const { data: productsData, error: prodError } = await admin
       .from("products")
       .select("id, name, base_price, image_url, available")
-      .eq("id", productId)
-      .maybeSingle();
+      .in("id", candidateIds);
 
     if (prodError) {
       console.error("[PATCH /api/admin/nightly-offer] product error:", prodError);
       return NextResponse.json(
-        { error: "Erro ao validar o produto selecionado." },
+        { error: "Erro ao validar os produtos selecionados." },
         { status: 500, headers: NO_STORE_HEADERS }
       );
     }
 
-    if (!product) {
-      return NextResponse.json(
-        { error: "Produto selecionado não foi encontrado no cardápio." },
-        { status: 404, headers: NO_STORE_HEADERS }
-      );
-    }
+    const productRows = Array.isArray(productsData) ? productsData : [];
+    const byId = new Map(productRows.map((row) => [String(row.id), row]));
+    const orderedProducts = candidateIds
+      .map((id) => byId.get(id))
+      .filter((row): row is NonNullable<typeof row> => Boolean(row));
 
-    const originalPrice = roundCurrency(Number(product.base_price ?? 0));
-    if (originalPrice <= 0) {
+    if (orderedProducts.length !== candidateIds.length) {
       return NextResponse.json(
-        {
-          error:
-            "Produtos com preço base R$ 0,00 (precificados por sabor/opção) não suportam Oferta da Noite por valor fixo.",
-        },
-        { status: 400, headers: NO_STORE_HEADERS }
+        { error: "Um ou mais produtos selecionados não foram encontrados no cardápio." },
+        { status: 404, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -131,21 +144,38 @@ export async function PATCH(request: Request) {
       );
     }
 
-    if (promoPrice >= originalPrice) {
-      return NextResponse.json(
-        {
-          error:
-            "O valor promocional deve ser menor que o preço original do produto.",
-        },
-        { status: 400, headers: NO_STORE_HEADERS }
-      );
+    for (const product of orderedProducts) {
+      const originalPrice = roundCurrency(Number(product.base_price ?? 0));
+      if (originalPrice <= 0) {
+        return NextResponse.json(
+          {
+            error: `O produto "${product.name}" tem preço base R$ 0,00 (precificado por sabor/opção) e não suporta Oferta da Noite por valor fixo.`,
+          },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      if (promoPrice >= originalPrice) {
+        return NextResponse.json(
+          {
+            error: `O valor promocional deve ser menor que o preço original de "${product.name}" (R$ ${originalPrice.toFixed(2).replace(".", ",")}).`,
+          },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
     }
 
     const nextPromoImage = parsed.data.promo_image_url?.trim() || null;
+    const title = parsed.data.title?.trim().slice(0, 60) || null;
+    const description = parsed.data.description?.trim().slice(0, 140) || null;
+    const orderedIds = orderedProducts.map((p) => String(p.id));
 
     nextOffer = {
       enabled: true,
-      product_id: String(product.id),
+      product_id: orderedIds[0] ?? null,
+      product_ids: orderedIds,
+      title,
+      description,
       promo_price: promoPrice,
       promo_image_url: nextPromoImage,
       badge_text: badgeText,

@@ -21,7 +21,10 @@ import {
   isSplitPricingGroup,
   normalizeAddonGroupPricingRule,
 } from "@/lib/domain/addons";
-import { resolveProductPricing } from "@/lib/domain/nightly-offer";
+import {
+  resolveProductPricing,
+  type ResolvedNightlyOfferGroup,
+} from "@/lib/domain/nightly-offer";
 import {
   formatInstagramDisplayLabel,
   normalizeInstagramInput,
@@ -48,6 +51,8 @@ export function PublicQrMenu({
   const [activeCategoryId, setActiveCategoryId] = React.useState<string>("ALL");
   const [inspectProduct, setInspectProduct] =
     React.useState<ProductWithAddons | null>(null);
+  const [inspectOfferGroup, setInspectOfferGroup] =
+    React.useState<ResolvedNightlyOfferGroup<ProductWithAddons> | null>(null);
   const [groupSearches, setGroupSearches] = React.useState<Record<string, string>>({});
   const [openSearchGroupIds, setOpenSearchGroupIds] = React.useState<Record<string, boolean>>({});
 
@@ -229,6 +234,7 @@ export function PublicQrMenu({
             products={products}
             nightlyOffer={settings.features_json.nightly_offer}
             onSelectProduct={setInspectProduct}
+            onSelectOfferGroup={setInspectOfferGroup}
           />
         ) : null}
       </div>
@@ -498,6 +504,101 @@ export function PublicQrMenu({
           </div>
         ) : null}
       </footer>
+
+      {/* Multi-product Nightly Offer Options Sheet */}
+      <BottomSheetModal
+        open={Boolean(inspectOfferGroup)}
+        onOpenChange={(open) => {
+          if (!open) setInspectOfferGroup(null);
+        }}
+        title={inspectOfferGroup?.title ?? "Oferta da Noite"}
+        hideDefaultClose
+        className="max-h-[90dvh] sm:max-w-xl"
+      >
+        {inspectOfferGroup ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              style={{
+                backgroundColor: "var(--brand-surface, #ffffff)",
+                borderColor: "var(--brand-border, rgba(0,0,0,0.12))",
+                color: "var(--brand-text, #1f2937)",
+              }}
+              className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5"
+            >
+              <h3 className="truncate text-base font-bold">
+                {inspectOfferGroup.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setInspectOfferGroup(null)}
+                aria-label="Fechar oferta"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-75 transition hover:bg-black/5 hover:opacity-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {inspectOfferGroup.displayImageUrl ? (
+                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-zinc-100">
+                  <Image
+                    src={inspectOfferGroup.displayImageUrl}
+                    alt={inspectOfferGroup.title}
+                    fill
+                    className="object-cover object-center"
+                  />
+                  <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm">
+                    <Flame className="h-3.5 w-3.5" />
+                    {inspectOfferGroup.badgeText}
+                  </span>
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="text-sm text-zinc-400 line-through">
+                  {inspectOfferGroup.hasUniformOriginalPrice
+                    ? formatBRL(inspectOfferGroup.originalPriceMin)
+                    : `${formatBRL(inspectOfferGroup.originalPriceMin)} – ${formatBRL(inspectOfferGroup.originalPriceMax)}`}
+                </span>
+                <span className="text-lg font-bold text-emerald-600">
+                  {formatBRL(inspectOfferGroup.promoPrice)}
+                </span>
+              </div>
+
+              {inspectOfferGroup.description ? (
+                <p className="text-sm text-zinc-600">
+                  {inspectOfferGroup.description}
+                </p>
+              ) : null}
+
+              <div className="divide-y divide-zinc-200 overflow-hidden rounded-xl border border-zinc-200">
+                {inspectOfferGroup.eligibleProducts.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setInspectOfferGroup(null);
+                      setInspectProduct(opt);
+                    }}
+                    className="flex w-full items-center justify-between gap-3 bg-white px-4 py-3 text-left transition hover:bg-zinc-50 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-zinc-900">
+                        {opt.name}
+                      </p>
+                      {opt.description ? (
+                        <p className="mt-0.5 text-xs text-zinc-500">
+                          {opt.description}
+                        </p>
+                      ) : null}
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </BottomSheetModal>
 
       {/* Read-only Product & Addons Details Modal */}
       <BottomSheetModal

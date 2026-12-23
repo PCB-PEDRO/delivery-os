@@ -2,12 +2,15 @@
 
 import * as React from "react";
 import Image from "next/image";
-import { Flame, Loader2, Search, Upload, X } from "lucide-react";
+import { Check, Flame, Loader2, Search, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
-import { DEFAULT_NIGHTLY_OFFER_BADGE } from "@/lib/domain/nightly-offer";
+import {
+  DEFAULT_NIGHTLY_OFFER_BADGE,
+  getNightlyOfferProductIds,
+} from "@/lib/domain/nightly-offer";
 import { compressImageToWebpInBrowser } from "@/lib/utils/client-image-optimizer";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type { NightlyOfferConfig, Product } from "@/types/database";
@@ -34,7 +37,11 @@ export function NightlyOfferModal({
   onSaved,
 }: NightlyOfferModalProps) {
   const [search, setSearch] = React.useState("");
-  const [selectedProductId, setSelectedProductId] = React.useState<string>("");
+  const [selectedProductIds, setSelectedProductIds] = React.useState<string[]>(
+    []
+  );
+  const [offerTitle, setOfferTitle] = React.useState("");
+  const [offerDescription, setOfferDescription] = React.useState("");
   const [promoPriceInput, setPromoPriceInput] = React.useState("");
   const [badgeText, setBadgeText] = React.useState(DEFAULT_NIGHTLY_OFFER_BADGE);
   const [promoImageUrl, setPromoImageUrl] = React.useState<string>("");
@@ -46,7 +53,9 @@ export function NightlyOfferModal({
     if (!open) return;
     setError(null);
     setSearch("");
-    setSelectedProductId(currentOffer?.product_id ?? "");
+    setSelectedProductIds(getNightlyOfferProductIds(currentOffer));
+    setOfferTitle(currentOffer?.title ?? "");
+    setOfferDescription(currentOffer?.description ?? "");
     setPromoPriceInput(
       currentOffer?.promo_price !== null &&
         currentOffer?.promo_price !== undefined
@@ -57,14 +66,27 @@ export function NightlyOfferModal({
     setPromoImageUrl(currentOffer?.promo_image_url ?? "");
   }, [open, currentOffer]);
 
-  const selectedProduct = React.useMemo(
-    () => products.find((p) => p.id === selectedProductId) ?? null,
-    [products, selectedProductId]
+  const productsById = React.useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products]
   );
+
+  const selectedProducts = React.useMemo(
+    () =>
+      selectedProductIds
+        .map((id) => productsById.get(id))
+        .filter((p): p is Product => Boolean(p)),
+    [selectedProductIds, productsById]
+  );
+
+  const isMultiProduct = selectedProducts.length >= 2;
 
   const filteredProducts = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     const sorted = [...products].sort((a, b) => {
+      const aSelected = selectedProductIds.includes(a.id) ? 0 : 1;
+      const bSelected = selectedProductIds.includes(b.id) ? 0 : 1;
+      if (aSelected !== bSelected) return aSelected - bSelected;
       const aEligible = a.available && Number(a.base_price) > 0 ? 0 : 1;
       const bEligible = b.available && Number(b.base_price) > 0 ? 0 : 1;
       if (aEligible !== bEligible) return aEligible - bEligible;
@@ -76,27 +98,69 @@ export function NightlyOfferModal({
         p.name.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q)
     );
-  }, [products, search]);
+  }, [products, search, selectedProductIds]);
+
+  const originalPrices = selectedProducts.map((p) =>
+    roundCurrency(Number(p.base_price))
+  );
+  const originalPriceMin =
+    originalPrices.length > 0 ? Math.min(...originalPrices) : 0;
+  const originalPriceMax =
+    originalPrices.length > 0 ? Math.max(...originalPrices) : 0;
+  const hasUniformOriginalPrice = originalPriceMin === originalPriceMax;
 
   const parsedPromoPrice = parseMoneyInput(promoPriceInput);
-  const originalPrice = selectedProduct
-    ? roundCurrency(Number(selectedProduct.base_price))
-    : 0;
+  const roundedPromo = Number.isFinite(parsedPromoPrice)
+    ? roundCurrency(parsedPromoPrice)
+    : NaN;
+
+  const blockingProduct =
+    selectedProducts.length > 0 && Number.isFinite(roundedPromo) && roundedPromo > 0
+      ? selectedProducts.find(
+          (p) => roundCurrency(Number(p.base_price)) <= roundedPromo
+        ) ?? null
+      : null;
+
   const isPromoPriceValid =
-    selectedProduct !== null &&
-    originalPrice > 0 &&
-    Number.isFinite(parsedPromoPrice) &&
-    parsedPromoPrice > 0 &&
-    roundCurrency(parsedPromoPrice) < originalPrice;
-  const savingsAmount = isPromoPriceValid
-    ? roundCurrency(originalPrice - roundCurrency(parsedPromoPrice))
+    selectedProducts.length > 0 &&
+    originalPriceMin > 0 &&
+    Number.isFinite(roundedPromo) &&
+    roundedPromo > 0 &&
+    roundedPromo < originalPriceMin;
+
+  const discountMin = isPromoPriceValid
+    ? Math.max(1, Math.round(((originalPriceMin - roundedPromo) / originalPriceMin) * 100))
     : 0;
-  const discountPercent = isPromoPriceValid
-    ? Math.max(1, Math.round((savingsAmount / originalPrice) * 100))
+  const discountMax = isPromoPriceValid
+    ? Math.max(1, Math.round(((originalPriceMax - roundedPromo) / originalPriceMax) * 100))
+    : 0;
+  const maxSavings = isPromoPriceValid
+    ? roundCurrency(originalPriceMax - roundedPromo)
     : 0;
 
-  const previewImageUrl = promoImageUrl.trim() || selectedProduct?.image_url || "";
+  const previewImageUrl =
+    promoImageUrl.trim() || selectedProducts[0]?.image_url || "";
   const previewBadge = badgeText.trim() || DEFAULT_NIGHTLY_OFFER_BADGE;
+  const previewTitle = isMultiProduct
+    ? offerTitle.trim() || selectedProducts.map((p) => p.name).join(" • ")
+    : selectedProducts[0]?.name ?? "";
+  const previewDescription = isMultiProduct
+    ? offerDescription.trim() ||
+      `Escolha entre ${selectedProducts.map((p) => p.name).join(", ")}`
+    : selectedProducts[0]?.description ?? "";
+
+  const toggleProductSelection = (product: Product) => {
+    const isAlreadySelected = selectedProductIds.includes(product.id);
+    if (!isAlreadySelected && (!product.available || Number(product.base_price) <= 0)) {
+      return;
+    }
+    setError(null);
+    setSelectedProductIds((prev) =>
+      prev.includes(product.id)
+        ? prev.filter((id) => id !== product.id)
+        : [...prev, product.id]
+    );
+  };
 
   const handleImageUpload = async (
     event: React.ChangeEvent<HTMLInputElement>
@@ -137,24 +201,17 @@ export function NightlyOfferModal({
     event.preventDefault();
     if (saving) return;
 
-    if (!selectedProduct) {
-      setError("Selecione um produto do cardápio.");
+    if (selectedProducts.length === 0) {
+      setError("Selecione pelo menos 1 produto do cardápio.");
       return;
     }
-    if (originalPrice <= 0) {
-      setError(
-        "Produtos com preço base R$ 0,00 (precificados por sabor) não suportam Oferta da Noite por valor fixo."
-      );
-      return;
-    }
-    if (!Number.isFinite(parsedPromoPrice) || parsedPromoPrice <= 0) {
+    if (!Number.isFinite(roundedPromo) || roundedPromo <= 0) {
       setError("Informe um valor promocional maior que zero.");
       return;
     }
-    const roundedPromo = roundCurrency(parsedPromoPrice);
-    if (roundedPromo >= originalPrice) {
+    if (blockingProduct) {
       setError(
-        `O valor promocional deve ser menor que o preço original (${formatBRL(originalPrice)}).`
+        `O valor promocional deve ser menor que o preço original de "${blockingProduct.name}" (${formatBRL(blockingProduct.base_price)}).`
       );
       return;
     }
@@ -167,7 +224,10 @@ export function NightlyOfferModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           enabled: true,
-          product_id: selectedProduct.id,
+          product_ids: selectedProductIds,
+          product_id: selectedProductIds[0] ?? null,
+          title: isMultiProduct ? offerTitle.trim() || null : null,
+          description: isMultiProduct ? offerDescription.trim() || null : null,
           promo_price: roundedPromo,
           promo_image_url: promoImageUrl.trim() || null,
           badge_text: previewBadge.slice(0, 32),
@@ -195,7 +255,7 @@ export function NightlyOfferModal({
       open={open}
       onOpenChange={onOpenChange}
       title="Oferta da Noite"
-      description="Escolha 1 produto do cardápio para destaque promocional estilo iFood."
+      description="Escolha 1 ou mais produtos do cardápio pelo mesmo valor promocional."
       hideDefaultClose
       className="max-h-[92dvh] sm:max-w-2xl"
     >
@@ -213,7 +273,8 @@ export function NightlyOfferModal({
                 Configurar Oferta da Noite
               </h3>
               <p className="text-xs text-gray-500">
-                O preço e a foto originais do produto permanecem intactos.
+                Selecione 1 item (oferta simples) ou vários (cliente escolhe a
+                opção no mesmo valor).
               </p>
             </div>
           </div>
@@ -234,11 +295,42 @@ export function NightlyOfferModal({
             </div>
           ) : null}
 
-          {/* Product Picker */}
+          {/* Multi-Product Picker */}
           <div className="space-y-2">
-            <Label htmlFor="nightly-offer-search">
-              1. Selecione o produto da oferta *
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="nightly-offer-search">
+                1. Selecione os produtos participantes *
+              </Label>
+              <span className="text-[11px] font-semibold text-emerald-700">
+                {selectedProducts.length}{" "}
+                {selectedProducts.length === 1 ? "selecionado" : "selecionados"}
+              </span>
+            </div>
+
+            {selectedProducts.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {selectedProducts.map((product) => (
+                  <span
+                    key={product.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 py-1 pl-2.5 pr-1.5 text-[11px] font-semibold text-emerald-900"
+                  >
+                    <span className="max-w-[180px] truncate">{product.name}</span>
+                    <span className="text-emerald-700">
+                      ({formatBRL(product.base_price)})
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remover ${product.name}`}
+                      onClick={() => toggleProductSelection(product)}
+                      className="rounded-full p-0.5 text-emerald-700 hover:bg-emerald-200/70 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <Input
@@ -257,27 +349,33 @@ export function NightlyOfferModal({
                 </p>
               ) : (
                 filteredProducts.map((product) => {
-                  const isSelected = product.id === selectedProductId;
+                  const isSelected = selectedProductIds.includes(product.id);
                   const eligible =
                     product.available && Number(product.base_price) > 0;
                   return (
                     <button
                       key={product.id}
                       type="button"
-                      disabled={!eligible}
-                      onClick={() => {
-                        setSelectedProductId(product.id);
-                        setError(null);
-                      }}
+                      disabled={!eligible && !isSelected}
+                      onClick={() => toggleProductSelection(product)}
                       className={`flex w-full items-center gap-3 px-3 py-2 text-left transition ${
                         isSelected
-                          ? "bg-emerald-50 ring-1 ring-inset ring-emerald-400"
+                          ? "bg-emerald-50"
                           : eligible
                           ? "hover:bg-gray-50 cursor-pointer"
                           : "cursor-not-allowed bg-gray-50/70 opacity-55"
                       }`}
                     >
-                      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-gray-100">
+                      <span
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
+                          isSelected
+                            ? "border-emerald-600 bg-emerald-600 text-white"
+                            : "border-gray-300 bg-white"
+                        }`}
+                      >
+                        {isSelected ? <Check className="h-3.5 w-3.5" /> : null}
+                      </span>
+                      <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-gray-100">
                         {product.image_url ? (
                           <Image
                             src={product.image_url}
@@ -299,11 +397,6 @@ export function NightlyOfferModal({
                             : `Preço atual: ${formatBRL(product.base_price)}`}
                         </p>
                       </div>
-                      {isSelected ? (
-                        <span className="shrink-0 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                          Selecionado
-                        </span>
-                      ) : null}
                     </button>
                   );
                 })
@@ -311,34 +404,72 @@ export function NightlyOfferModal({
             </div>
           </div>
 
+          {/* Multi-product unified title & subtitle */}
+          {isMultiProduct ? (
+            <div className="grid grid-cols-1 gap-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="nightly-offer-title">
+                  Título do card unificado (opcional)
+                </Label>
+                <Input
+                  id="nightly-offer-title"
+                  maxLength={60}
+                  placeholder="Ex: Passaporte — Carne, Frango ou Misto"
+                  value={offerTitle}
+                  onChange={(e) => setOfferTitle(e.target.value)}
+                  className="mt-1 bg-white"
+                />
+              </div>
+              <div>
+                <Label htmlFor="nightly-offer-description">
+                  Descrição curta (opcional)
+                </Label>
+                <Input
+                  id="nightly-offer-description"
+                  maxLength={140}
+                  placeholder="Ex: Escolha o sabor preferido no mesmo valor"
+                  value={offerDescription}
+                  onChange={(e) => setOfferDescription(e.target.value)}
+                  className="mt-1 bg-white"
+                />
+              </div>
+            </div>
+          ) : null}
+
           {/* Pricing + Label */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <Label htmlFor="nightly-offer-price">
-                2. Valor promocional (R$) *
+                2. Valor promocional único (R$) *
               </Label>
               <Input
                 id="nightly-offer-price"
                 inputMode="decimal"
-                placeholder="Ex: 26,90"
+                placeholder="Ex: 15,00"
                 value={promoPriceInput}
                 onChange={(e) => setPromoPriceInput(e.target.value)}
                 className="mt-1"
               />
-              {selectedProduct ? (
+              {selectedProducts.length > 0 ? (
                 <p className="mt-1 text-[11px]">
                   <span className="text-gray-500">
-                    Original: <strong>{formatBRL(originalPrice)}</strong>
+                    Original:{" "}
+                    <strong>
+                      {hasUniformOriginalPrice
+                        ? formatBRL(originalPriceMin)
+                        : `${formatBRL(originalPriceMin)} a ${formatBRL(originalPriceMax)}`}
+                    </strong>
                   </span>
                   {isPromoPriceValid ? (
                     <span className="ml-2 font-semibold text-emerald-700">
-                      -{discountPercent}% (economia de {formatBRL(savingsAmount)})
+                      {discountMin === discountMax
+                        ? `-${discountMax}%`
+                        : `Até -${discountMax}%`}{" "}
+                      (economia de até {formatBRL(maxSavings)})
                     </span>
-                  ) : promoPriceInput.trim() &&
-                    Number.isFinite(parsedPromoPrice) &&
-                    parsedPromoPrice >= originalPrice ? (
+                  ) : blockingProduct ? (
                     <span className="ml-2 font-medium text-rose-600">
-                      Deve ser menor que {formatBRL(originalPrice)}
+                      Deve ser menor que {formatBRL(blockingProduct.base_price)} ({blockingProduct.name})
                     </span>
                   ) : null}
                 </p>
@@ -396,7 +527,7 @@ export function NightlyOfferModal({
           </div>
 
           {/* Live iFood-style Preview */}
-          {selectedProduct ? (
+          {selectedProducts.length > 0 ? (
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
                 Prévia ao vivo (estilo iFood)
@@ -406,33 +537,49 @@ export function NightlyOfferModal({
                   {previewImageUrl ? (
                     <Image
                       src={previewImageUrl}
-                      alt={selectedProduct.name}
+                      alt={previewTitle}
                       fill
                       className="object-cover"
                     />
                   ) : null}
                   {isPromoPriceValid ? (
                     <span className="absolute left-1 top-1 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                      -{discountPercent}%
+                      {discountMin === discountMax
+                        ? `-${discountMax}%`
+                        : `Até -${discountMax}%`}
                     </span>
                   ) : null}
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                    <Flame className="h-3 w-3" />
-                    {previewBadge}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                      <Flame className="h-3 w-3" />
+                      {previewBadge}
+                    </span>
+                    {isMultiProduct ? (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        Escolha entre {selectedProducts.length} opções
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="truncate text-sm font-bold text-gray-900">
-                    {selectedProduct.name}
+                    {previewTitle}
                   </p>
+                  {previewDescription ? (
+                    <p className="line-clamp-1 text-xs text-gray-500">
+                      {previewDescription}
+                    </p>
+                  ) : null}
                   <div className="flex flex-wrap items-baseline gap-2">
                     <span className="text-xs text-zinc-400 line-through">
-                      {formatBRL(originalPrice)}
+                      {hasUniformOriginalPrice
+                        ? formatBRL(originalPriceMin)
+                        : `${formatBRL(originalPriceMin)} – ${formatBRL(originalPriceMax)}`}
                     </span>
                     <span className="text-base font-bold text-emerald-600">
                       {isPromoPriceValid
-                        ? formatBRL(roundCurrency(parsedPromoPrice))
-                        : formatBRL(originalPrice)}
+                        ? formatBRL(roundedPromo)
+                        : formatBRL(originalPriceMin)}
                     </span>
                   </div>
                 </div>

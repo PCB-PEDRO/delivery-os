@@ -1,6 +1,7 @@
 import {
   DEFAULT_NIGHTLY_OFFER_BADGE,
   DEFAULT_NIGHTLY_OFFER_CONFIG,
+  getNightlyOfferProductIds,
 } from "@/lib/domain/nightly-offer";
 import { getContrastTextColor } from "@/lib/utils/theme";
 import type {
@@ -320,13 +321,16 @@ function normalizePaymentMethods(value: unknown): PaymentMethod[] {
 
 function normalizeNightlyOfferConfig(value: unknown): NightlyOfferConfig {
   if (!value || typeof value !== "object") {
-    return { ...DEFAULT_NIGHTLY_OFFER_CONFIG };
+    return { ...DEFAULT_NIGHTLY_OFFER_CONFIG, product_ids: [] };
   }
   const rec = value as Record<string, unknown>;
-  const rawProductId =
-    typeof rec.product_id === "string" && rec.product_id.trim().length > 0
-      ? rec.product_id.trim()
-      : null;
+  const productIds = getNightlyOfferProductIds({
+    product_id: typeof rec.product_id === "string" ? rec.product_id : null,
+    product_ids: Array.isArray(rec.product_ids)
+      ? rec.product_ids.filter((id): id is string => typeof id === "string")
+      : undefined,
+  });
+  const primaryProductId = productIds[0] ?? null;
 
   let promoPrice: number | null = null;
   if (rec.promo_price !== null && rec.promo_price !== undefined && rec.promo_price !== "") {
@@ -345,14 +349,27 @@ function normalizeNightlyOfferConfig(value: unknown): NightlyOfferConfig {
     promoImageUrl = rec.promo_image_url.trim();
   }
 
+  const title =
+    typeof rec.title === "string" && rec.title.trim().length > 0
+      ? rec.title.trim().slice(0, 60)
+      : null;
+
+  const description =
+    typeof rec.description === "string" && rec.description.trim().length > 0
+      ? rec.description.trim().slice(0, 140)
+      : null;
+
   const badgeText =
     typeof rec.badge_text === "string" && rec.badge_text.trim().length > 0
       ? rec.badge_text.trim().slice(0, 32)
       : DEFAULT_NIGHTLY_OFFER_BADGE;
 
   return {
-    enabled: Boolean(rec.enabled) && Boolean(rawProductId) && promoPrice !== null,
-    product_id: rawProductId,
+    enabled: Boolean(rec.enabled) && productIds.length > 0 && promoPrice !== null,
+    product_id: primaryProductId,
+    product_ids: productIds,
+    title,
+    description,
     promo_price: promoPrice,
     promo_image_url: promoImageUrl,
     badge_text: badgeText,

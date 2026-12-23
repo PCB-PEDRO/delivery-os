@@ -37,7 +37,7 @@ import {
   type InventoryMovementInputUnit,
 } from "@/lib/domain/inventory";
 import {
-  findActiveNightlyOfferProduct,
+  resolveNightlyOfferGroupDisplay,
   resolveProductPricing,
 } from "@/lib/domain/nightly-offer";
 import { compressImageToWebpInBrowser } from "@/lib/utils/client-image-optimizer";
@@ -226,8 +226,8 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
     }
   };
 
-  const activeNightlyOffer = React.useMemo(
-    () => findActiveNightlyOfferProduct(products, nightlyOffer),
+  const activeNightlyOfferGroup = React.useMemo(
+    () => resolveNightlyOfferGroupDisplay(products, nightlyOffer),
     [products, nightlyOffer]
   );
 
@@ -961,11 +961,11 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       <section className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50/90 via-white to-white p-4 shadow-xs">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
-            {activeNightlyOffer?.pricing.displayImageUrl ? (
+            {activeNightlyOfferGroup?.displayImageUrl ? (
               <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-emerald-200 bg-white">
                 <Image
-                  src={activeNightlyOffer.pricing.displayImageUrl}
-                  alt={activeNightlyOffer.product.name}
+                  src={activeNightlyOfferGroup.displayImageUrl}
+                  alt={activeNightlyOfferGroup.title}
                   fill
                   className="object-cover"
                 />
@@ -978,24 +978,38 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-sm font-bold text-gray-900">
                 <span>Oferta da Noite</span>
-                {activeNightlyOffer ? (
+                {activeNightlyOfferGroup ? (
                   <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                    -{activeNightlyOffer.pricing.discountPercent}%
+                    {activeNightlyOfferGroup.discountPercentMin ===
+                    activeNightlyOfferGroup.discountPercentMax
+                      ? `-${activeNightlyOfferGroup.discountPercentMax}%`
+                      : `Até -${activeNightlyOfferGroup.discountPercentMax}%`}
                   </span>
                 ) : null}
               </p>
-              {activeNightlyOffer ? (
-                <p className="truncate text-xs text-gray-700">
-                  Ativa: <strong>{activeNightlyOffer.product.name}</strong> — de{" "}
-                  <span className="text-zinc-400 line-through">
-                    {formatBRL(activeNightlyOffer.pricing.originalBasePrice)}
-                  </span>{" "}
-                  por{" "}
-                  <strong className="text-emerald-600">
-                    {formatBRL(activeNightlyOffer.pricing.effectiveBasePrice)}
-                  </strong>{" "}
-                  (-{activeNightlyOffer.pricing.discountPercent}%)
-                </p>
+              {activeNightlyOfferGroup ? (
+                activeNightlyOfferGroup.isMultiProduct ? (
+                  <p className="truncate text-xs text-gray-700">
+                    Ativa: <strong>{activeNightlyOfferGroup.title}</strong> (
+                    {activeNightlyOfferGroup.eligibleProducts.length} opções) —
+                    por{" "}
+                    <strong className="text-emerald-600">
+                      {formatBRL(activeNightlyOfferGroup.promoPrice)}
+                    </strong>
+                  </p>
+                ) : (
+                  <p className="truncate text-xs text-gray-700">
+                    Ativa: <strong>{activeNightlyOfferGroup.title}</strong> — de{" "}
+                    <span className="text-zinc-400 line-through">
+                      {formatBRL(activeNightlyOfferGroup.originalPriceMin)}
+                    </span>{" "}
+                    por{" "}
+                    <strong className="text-emerald-600">
+                      {formatBRL(activeNightlyOfferGroup.promoPrice)}
+                    </strong>{" "}
+                    (-{activeNightlyOfferGroup.discountPercentMax}%)
+                  </p>
+                )
               ) : (
                 <p className="text-xs text-gray-500">
                   Nenhuma oferta ativa hoje.
@@ -1006,7 +1020,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
 
           {!isAttendant ? (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {activeNightlyOffer ? (
+              {activeNightlyOfferGroup ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -1025,7 +1039,7 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                 className="bg-emerald-600 text-white hover:bg-emerald-700"
               >
                 <Flame className="h-3.5 w-3.5" />
-                {activeNightlyOffer
+                {activeNightlyOfferGroup
                   ? "Configurar / Trocar oferta"
                   : "Configurar oferta"}
               </Button>

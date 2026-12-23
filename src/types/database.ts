@@ -42,6 +42,9 @@ export type DeliveryType = "DELIVERY" | "PICKUP" | "DINE_IN";
 export interface NightlyOfferConfig {
   enabled: boolean;
   product_id: string | null;
+  product_ids?: string[];
+  title?: string | null;
+  description?: string | null;
   promo_price: number | null;
   promo_image_url: string | null;
   badge_text: string;

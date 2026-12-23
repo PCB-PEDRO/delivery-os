@@ -33,6 +33,10 @@ interface ProductModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   nightlyOffer?: NightlyOfferConfig | null;
+  offerOptions?: ProductWithAddons[] | null;
+  offerGroupTitle?: string | null;
+  offerGroupDescription?: string | null;
+  offerGroupImageUrl?: string | null;
 }
 
 function getGroupRuleLabel(group: AddonGroupWithItems): string {
@@ -55,59 +59,133 @@ export function ProductModal({
   open,
   onOpenChange,
   nightlyOffer,
+  offerOptions = null,
+  offerGroupTitle = null,
+  offerGroupDescription = null,
+  offerGroupImageUrl = null,
 }: ProductModalProps) {
   const addItem = useCartStore((state) => state.addItem);
 
+  const [selectedOfferProductId, setSelectedOfferProductId] = React.useState<
+    string | null
+  >(null);
   const [selections, setSelections] = React.useState<AddonSelectionsMap>({});
   const [groupSearches, setGroupSearches] = React.useState<Record<string, string>>({});
   const [openSearchGroupIds, setOpenSearchGroupIds] = React.useState<Record<string, boolean>>({});
   const [notes, setNotes] = React.useState("");
   const [quantity, setQuantity] = React.useState(1);
 
+  const isMultiOfferMode = Boolean(offerOptions && offerOptions.length >= 2);
+  const offerOptionsKey = offerOptions?.map((p) => p.id).join(",") ?? "";
+
   React.useEffect(() => {
-    if (open && product) {
+    if (open && (product || isMultiOfferMode)) {
+      setSelectedOfferProductId(null);
       setSelections({});
       setGroupSearches({});
       setOpenSearchGroupIds({});
       setNotes("");
       setQuantity(1);
     }
-  }, [open, product]);
+  }, [open, product, isMultiOfferMode, offerOptionsKey]);
 
-  if (!product) {
+  const activeProduct: ProductWithAddons | null = isMultiOfferMode
+    ? selectedOfferProductId
+      ? offerOptions?.find((p) => p.id === selectedOfferProductId) ?? null
+      : null
+    : product;
+
+  const displaySubject: ProductWithAddons | null =
+    activeProduct ?? (isMultiOfferMode ? offerOptions?.[0] ?? null : null);
+
+  if (!displaySubject) {
     return null;
   }
 
-  const pricing = resolveProductPricing(product, nightlyOffer);
-  const displayPrice = getProductDisplayPrice(product);
-  const validation = validateAddonSelections(product.addon_groups, selections);
+  const pricing = resolveProductPricing(displaySubject, nightlyOffer);
+  const displayPrice = getProductDisplayPrice(displaySubject);
+  const validation = activeProduct
+    ? validateAddonSelections(activeProduct.addon_groups, selections)
+    : {
+        isValid: false,
+        missingRequiredGroupsCount: 1,
+        groupStatus: {},
+      };
+
+  const offerPrices = isMultiOfferMode && offerOptions
+    ? offerOptions.map((p) => resolveProductPricing(p, nightlyOffer))
+    : [];
+  const offerOrigMin =
+    offerPrices.length > 0
+      ? Math.min(...offerPrices.map((p) => p.originalBasePrice))
+      : pricing.originalBasePrice;
+  const offerOrigMax =
+    offerPrices.length > 0
+      ? Math.max(...offerPrices.map((p) => p.originalBasePrice))
+      : pricing.originalBasePrice;
+  const offerPromoPrice =
+    offerPrices.length > 0
+      ? offerPrices[0].effectiveBasePrice
+      : pricing.effectiveBasePrice;
+  const offerMaxDiscount =
+    offerPrices.length > 0
+      ? Math.max(...offerPrices.map((p) => p.discountPercent))
+      : pricing.discountPercent;
+  const offerMinDiscount =
+    offerPrices.length > 0
+      ? Math.min(...offerPrices.map((p) => p.discountPercent))
+      : pricing.discountPercent;
+  const offerDiscountBadge =
+    offerMinDiscount === offerMaxDiscount
+      ? `-${offerMaxDiscount}%`
+      : `Até -${offerMaxDiscount}%`;
 
   const selectedAddonsList: SelectedAddon[] = [];
-  for (const group of product.addon_groups) {
-    const groupSelections = selections[group.id] ?? {};
-    const groupPricingRule = normalizeAddonGroupPricingRule(group.pricing_rule);
-    for (const item of group.items) {
-      const itemQty = groupSelections[item.id] ?? 0;
-      if (itemQty > 0) {
-        selectedAddonsList.push({
-          group_id: group.id,
-          group_name: group.name,
-          item_id: item.id,
-          item_name: item.name,
-          price: item.price,
-          quantity: itemQty,
-          pricing_rule: groupPricingRule,
-        });
+  if (activeProduct) {
+    for (const group of activeProduct.addon_groups) {
+      const groupSelections = selections[group.id] ?? {};
+      const groupPricingRule = normalizeAddonGroupPricingRule(group.pricing_rule);
+      for (const item of group.items) {
+        const itemQty = groupSelections[item.id] ?? 0;
+        if (itemQty > 0) {
+          selectedAddonsList.push({
+            group_id: group.id,
+            group_name: group.name,
+            item_id: item.id,
+            item_name: item.name,
+            price: item.price,
+            quantity: itemQty,
+            pricing_rule: groupPricingRule,
+          });
+        }
       }
     }
   }
 
+  const effectiveBaseForCalc = isMultiOfferMode
+    ? offerPromoPrice
+    : pricing.effectiveBasePrice;
+
   const { unitPrice, totalPrice } = calculateItemPrice({
-    basePrice: pricing.effectiveBasePrice,
+    basePrice: effectiveBaseForCalc,
     selectedAddons: selectedAddonsList,
     quantity,
-    addonGroups: product.addon_groups,
+    addonGroups: activeProduct?.addon_groups ?? [],
   });
+
+  const hasChosenOfferOption = !isMultiOfferMode || Boolean(activeProduct);
+  const canAddToCart = hasChosenOfferOption && validation.isValid;
+  const totalMissingRequiredGroups =
+    (hasChosenOfferOption ? 0 : 1) +
+    (activeProduct ? validation.missingRequiredGroupsCount : 0);
+
+  const handleSelectOfferOption = (optionProduct: ProductWithAddons) => {
+    if (selectedOfferProductId === optionProduct.id) return;
+    setSelectedOfferProductId(optionProduct.id);
+    setSelections({});
+    setGroupSearches({});
+    setOpenSearchGroupIds({});
+  };
 
   const handleToggleSingleOption = (
     group: AddonGroupWithItems,
@@ -144,13 +222,14 @@ export function ProductModal({
   };
 
   const handleAddToCart = () => {
-    if (!validation.isValid) return;
+    if (!canAddToCart || !activeProduct) return;
 
+    const chosenPricing = resolveProductPricing(activeProduct, nightlyOffer);
     addItem({
-      product_id: product.id,
-      product_name: product.name,
-      product_image: pricing.displayImageUrl,
-      base_price: pricing.effectiveBasePrice,
+      product_id: activeProduct.id,
+      product_name: activeProduct.name,
+      product_image: chosenPricing.displayImageUrl || heroImageUrl,
+      base_price: chosenPricing.effectiveBasePrice,
       quantity,
       selected_addons: selectedAddonsList,
       unit_price: unitPrice,
@@ -159,14 +238,28 @@ export function ProductModal({
     onOpenChange(false);
   };
 
-  const hasImage = Boolean(pricing.displayImageUrl);
+  const modalTitle = isMultiOfferMode
+    ? offerGroupTitle?.trim() || pricing.badgeText
+    : displaySubject.name;
+  const modalDescription = isMultiOfferMode
+    ? offerGroupDescription?.trim() ||
+      `Escolha entre ${offerOptions?.map((p) => p.name).join(", ") ?? ""}`
+    : displaySubject.description;
+  const heroImageUrl = isMultiOfferMode
+    ? offerGroupImageUrl?.trim() || pricing.displayImageUrl
+    : pricing.displayImageUrl;
+  const hasImage = Boolean(heroImageUrl);
+  const heroBadgeLabel = isMultiOfferMode
+    ? `${pricing.badgeText} • ${offerDiscountBadge}`
+    : `${pricing.badgeText} • -${pricing.discountPercent}%`;
+  const isPromoDisplay = isMultiOfferMode || pricing.isNightlyOffer;
 
   return (
     <BottomSheetModal
       open={open}
       onOpenChange={onOpenChange}
-      title={product.name}
-      description={product.description}
+      title={modalTitle}
+      description={modalDescription}
       hideDefaultClose
       className={
         hasImage
@@ -191,15 +284,15 @@ export function ProductModal({
             className="hidden md:relative md:block md:col-span-5 md:h-full md:w-full md:overflow-hidden md:border-r"
           >
             <Image
-              src={pricing.displayImageUrl}
-              alt={product.name}
+              src={heroImageUrl}
+              alt={modalTitle}
               fill
               className="object-cover object-center"
             />
-            {pricing.isNightlyOffer ? (
+            {isPromoDisplay ? (
               <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm">
                 <Flame className="h-3.5 w-3.5" />
-                {pricing.badgeText} • -{pricing.discountPercent}%
+                {heroBadgeLabel}
               </span>
             ) : null}
           </div>
@@ -222,7 +315,7 @@ export function ProductModal({
             }}
             className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5 shadow-xs"
           >
-            <h2 className="truncate text-base font-semibold">{product.name}</h2>
+            <h2 className="truncate text-base font-semibold">{modalTitle}</h2>
             <button
               type="button"
               onClick={() => onOpenChange(false)}
@@ -250,15 +343,15 @@ export function ProductModal({
                 }}
               >
                 <Image
-                  src={pricing.displayImageUrl}
-                  alt={product.name}
+                  src={heroImageUrl}
+                  alt={modalTitle}
                   fill
                   className="object-cover object-center"
                 />
-                {pricing.isNightlyOffer ? (
+                {isPromoDisplay ? (
                   <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm">
                     <Flame className="h-3.5 w-3.5" />
-                    {pricing.badgeText} • -{pricing.discountPercent}%
+                    {heroBadgeLabel}
                   </span>
                 ) : null}
               </div>
@@ -266,31 +359,43 @@ export function ProductModal({
 
             {/* Product Summary (without duplicating title) */}
             <div className="px-5 py-4">
-              {product.description ? (
+              {modalDescription ? (
                 <p className="text-sm font-light leading-relaxed opacity-80">
-                  {product.description}
+                  {modalDescription}
                 </p>
               ) : null}
-              {pricing.isNightlyOffer ? (
+              {isPromoDisplay ? (
                 <div
                   className={`${
-                    product.description ? "mt-2.5" : ""
+                    modalDescription ? "mt-2.5" : ""
                   } flex flex-wrap items-baseline gap-2`}
                 >
                   <span className="text-sm text-zinc-400 line-through">
-                    {formatBRL(pricing.originalBasePrice)}
+                    {isMultiOfferMode && offerOrigMin !== offerOrigMax
+                      ? `${formatBRL(offerOrigMin)} – ${formatBRL(offerOrigMax)}`
+                      : formatBRL(
+                          isMultiOfferMode
+                            ? offerOrigMin
+                            : pricing.originalBasePrice
+                        )}
                   </span>
                   <span className="text-lg font-bold text-emerald-600">
-                    {formatBRL(pricing.effectiveBasePrice)}
+                    {formatBRL(
+                      isMultiOfferMode
+                        ? offerPromoPrice
+                        : pricing.effectiveBasePrice
+                    )}
                   </span>
                   <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-                    -{pricing.discountPercent}%
+                    {isMultiOfferMode
+                      ? offerDiscountBadge
+                      : `-${pricing.discountPercent}%`}
                   </span>
                 </div>
               ) : (
                 <p
                   className={`${
-                    product.description ? "mt-2.5" : ""
+                    modalDescription ? "mt-2.5" : ""
                   } text-base font-semibold`}
                 >
                   {displayPrice.isStartingFrom
@@ -300,9 +405,105 @@ export function ProductModal({
               )}
             </div>
 
+            {/* Multi-product Nightly Offer Mandatory Option Selector */}
+            {isMultiOfferMode && offerOptions ? (
+              <section aria-label="Escolha sua opção">
+                <div
+                  style={{
+                    backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
+                    borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
+                    color: "var(--brand-text, #1f2937)",
+                  }}
+                  className="sticky top-0 z-10 border-y px-5 py-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h4 className="text-sm font-semibold leading-5">
+                        Escolha sua opção
+                      </h4>
+                      <p className="text-xs font-light leading-4 opacity-80">
+                        Escolha 1 opção
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        style={
+                          activeProduct
+                            ? undefined
+                            : {
+                                backgroundColor: "var(--brand-secondary)",
+                                color: "var(--brand-secondary-foreground)",
+                              }
+                        }
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold leading-3 ${
+                          activeProduct ? "bg-green-600 text-white" : ""
+                        }`}
+                      >
+                        {activeProduct ? "1 / 1" : "0 / 1"}
+                      </span>
+                      {!activeProduct ? (
+                        <span
+                          style={{
+                            backgroundColor: "var(--brand-secondary)",
+                            color: "var(--brand-secondary-foreground)",
+                          }}
+                          className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-3"
+                        >
+                          OBRIGATÓRIO
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    borderColor: "var(--brand-border, rgba(0,0,0,0.08))",
+                  }}
+                  className="divide-y"
+                >
+                  {offerOptions.map((optionProd) => {
+                    const isChecked = selectedOfferProductId === optionProd.id;
+                    return (
+                      <button
+                        key={optionProd.id}
+                        type="button"
+                        onClick={() => handleSelectOfferOption(optionProd)}
+                        aria-pressed={isChecked}
+                        data-testid={`nightly-offer-option-${optionProd.id}`}
+                        className="flex min-h-[54px] w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-black/[0.03] cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium leading-5">
+                            {optionProd.name}
+                          </p>
+                          {optionProd.description ? (
+                            <p className="mt-0.5 text-xs font-light leading-4 opacity-75">
+                              {optionProd.description}
+                            </p>
+                          ) : null}
+                        </div>
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
+                            isChecked
+                              ? "border-[var(--brand-primary)] bg-[var(--brand-primary)] text-[var(--brand-primary-foreground)]"
+                              : "border-gray-400 bg-transparent"
+                          }`}
+                        >
+                          {isChecked ? (
+                            <span className="h-2 w-2 rounded-full bg-current" />
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+
             {/* Addon Groups */}
             <div>
-              {product.addon_groups.map((group) => {
+              {(activeProduct?.addon_groups ?? []).map((group) => {
                 const status = validation.groupStatus[group.id];
                 const isRequired = group.min_select > 0;
                 const isGroupSatisfied = status?.isSatisfied ?? false;
@@ -312,7 +513,7 @@ export function ProductModal({
                 const groupRule = normalizeAddonGroupPricingRule(group.pricing_rule);
                 const isSplitGroup = isSplitPricingGroup(group);
                 const showAbsolutePrice =
-                  isSplitGroup || Number(product.base_price) === 0;
+                  isSplitGroup || Number(activeProduct?.base_price ?? 0) === 0;
                 const canSearchGroup = group.items.length >= 6;
                 const isSearchOpen = Boolean(openSearchGroupIds[group.id]);
                 const groupQuery = (groupSearches[group.id] ?? "").trim().toLowerCase();
@@ -750,7 +951,7 @@ export function ProductModal({
             }}
             className="shrink-0 border-t px-5 py-3.5 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]"
           >
-            {!validation.isValid ? (
+            {!canAddToCart ? (
               <div
                 style={{
                   backgroundColor: "var(--brand-surface-muted, #f3f4f6)",
@@ -760,9 +961,9 @@ export function ProductModal({
                 <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--brand-primary)]" />
                 <span>
                   Selecione{" "}
-                  {validation.missingRequiredGroupsCount === 1
+                  {totalMissingRequiredGroups === 1
                     ? "1 grupo obrigatório"
-                    : `${validation.missingRequiredGroupsCount} grupos obrigatórios`}{" "}
+                    : `${totalMissingRequiredGroups} grupos obrigatórios`}{" "}
                   para continuar.
                 </span>
               </div>
@@ -803,7 +1004,7 @@ export function ProductModal({
               <Button
                 type="button"
                 variant="brand"
-                disabled={!validation.isValid}
+                disabled={!canAddToCart}
                 onClick={handleAddToCart}
                 data-testid="add-to-cart-btn"
                 className="h-11 flex-1 justify-between rounded-md px-3.5 text-sm font-medium"

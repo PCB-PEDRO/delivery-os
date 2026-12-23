@@ -13,6 +13,7 @@ import { ProductCard } from "@/components/store/product-card";
 import { ProductModal } from "@/components/store/product-modal";
 import { PromoBanners } from "@/components/store/promo-banners";
 import { StoreHeader } from "@/components/store/store-header";
+import type { ResolvedNightlyOfferGroup } from "@/lib/domain/nightly-offer";
 import {
   formatInstagramDisplayLabel,
   normalizeInstagramInput,
@@ -71,6 +72,8 @@ export function StorefrontClient({
   const [searchQuery, setSearchQuery] = React.useState("");
   const [selectedProduct, setSelectedProduct] =
     React.useState<ProductWithAddons | null>(null);
+  const [selectedOfferGroup, setSelectedOfferGroup] =
+    React.useState<ResolvedNightlyOfferGroup<ProductWithAddons> | null>(null);
   const [isProductModalOpen, setIsProductModalOpen] = React.useState(false);
   const [isCartOpen, setIsCartOpen] = React.useState(false);
   const [activeTrackedOrder, setActiveTrackedOrder] = React.useState<{
@@ -182,7 +185,16 @@ export function StorefrontClient({
   };
 
   const handleOpenProduct = (product: ProductWithAddons) => {
+    setSelectedOfferGroup(null);
     setSelectedProduct(product);
+    setIsProductModalOpen(true);
+  };
+
+  const handleOpenOfferGroup = (
+    group: ResolvedNightlyOfferGroup<ProductWithAddons>
+  ) => {
+    setSelectedOfferGroup(group);
+    setSelectedProduct(group.primaryProduct);
     setIsProductModalOpen(true);
   };
 
@@ -228,6 +240,7 @@ export function StorefrontClient({
               products={products}
               nightlyOffer={settings.features_json.nightly_offer}
               onSelectProduct={handleOpenProduct}
+              onSelectOfferGroup={handleOpenOfferGroup}
             />
           ) : null}
 
@@ -382,8 +395,19 @@ export function StorefrontClient({
       <ProductModal
         product={selectedProduct}
         open={isProductModalOpen}
-        onOpenChange={setIsProductModalOpen}
+        onOpenChange={(open) => {
+          setIsProductModalOpen(open);
+          if (!open) setSelectedOfferGroup(null);
+        }}
         nightlyOffer={settings.features_json.nightly_offer}
+        offerOptions={
+          selectedOfferGroup?.isMultiProduct
+            ? selectedOfferGroup.eligibleProducts
+            : null
+        }
+        offerGroupTitle={selectedOfferGroup?.title ?? null}
+        offerGroupDescription={selectedOfferGroup?.description ?? null}
+        offerGroupImageUrl={selectedOfferGroup?.displayImageUrl ?? null}
       />
 
       {activeTrackedOrder ? (

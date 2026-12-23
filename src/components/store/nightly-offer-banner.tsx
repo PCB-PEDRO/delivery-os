@@ -2,7 +2,10 @@
 
 import Image from "next/image";
 import { ChevronRight, Flame } from "lucide-react";
-import { findActiveNightlyOfferProduct } from "@/lib/domain/nightly-offer";
+import {
+  resolveNightlyOfferGroupDisplay,
+  type ResolvedNightlyOfferGroup,
+} from "@/lib/domain/nightly-offer";
 import { formatBRL } from "@/lib/utils/currency";
 import type { NightlyOfferConfig, ProductWithAddons } from "@/types/database";
 
@@ -10,6 +13,7 @@ interface NightlyOfferBannerProps {
   products: ProductWithAddons[];
   nightlyOffer?: NightlyOfferConfig | null;
   onSelectProduct: (product: ProductWithAddons) => void;
+  onSelectOfferGroup?: (group: ResolvedNightlyOfferGroup<ProductWithAddons>) => void;
   className?: string;
 }
 
@@ -17,22 +21,38 @@ export function NightlyOfferBanner({
   products,
   nightlyOffer,
   onSelectProduct,
+  onSelectOfferGroup,
   className,
 }: NightlyOfferBannerProps) {
-  const activeOffer = findActiveNightlyOfferProduct(products, nightlyOffer);
-  if (!activeOffer) return null;
+  const offerGroup = resolveNightlyOfferGroupDisplay(products, nightlyOffer);
+  if (!offerGroup) return null;
 
-  const { product, pricing } = activeOffer;
+  const discountLabel =
+    offerGroup.discountPercentMin === offerGroup.discountPercentMax
+      ? `-${offerGroup.discountPercentMax}%`
+      : `Até -${offerGroup.discountPercentMax}%`;
+
+  const originalPriceLabel = offerGroup.hasUniformOriginalPrice
+    ? formatBRL(offerGroup.originalPriceMin)
+    : `${formatBRL(offerGroup.originalPriceMin)} – ${formatBRL(offerGroup.originalPriceMax)}`;
+
+  const handleClick = () => {
+    if (offerGroup.isMultiProduct && onSelectOfferGroup) {
+      onSelectOfferGroup(offerGroup);
+      return;
+    }
+    onSelectProduct(offerGroup.primaryProduct);
+  };
 
   return (
     <section
-      aria-label={pricing.badgeText}
+      aria-label={offerGroup.badgeText}
       data-testid="nightly-offer-banner"
       className={["px-3 pt-4 lg:px-0 lg:pt-5", className].filter(Boolean).join(" ")}
     >
       <button
         type="button"
-        onClick={() => onSelectProduct(product)}
+        onClick={handleClick}
         style={{
           backgroundColor: "var(--brand-surface)",
           color: "var(--brand-text)",
@@ -43,10 +63,10 @@ export function NightlyOfferBanner({
           style={{ backgroundColor: "var(--brand-surface-muted)" }}
           className="relative h-24 w-24 shrink-0 self-center overflow-hidden rounded-lg sm:h-28 sm:w-32 lg:h-32 lg:w-36"
         >
-          {pricing.displayImageUrl ? (
+          {offerGroup.displayImageUrl ? (
             <Image
-              src={pricing.displayImageUrl}
-              alt={product.name}
+              src={offerGroup.displayImageUrl}
+              alt={offerGroup.title}
               fill
               className="object-cover object-center transition duration-300 group-hover:scale-105"
             />
@@ -56,7 +76,7 @@ export function NightlyOfferBanner({
             </div>
           )}
           <span className="absolute left-1.5 top-1.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow-xs">
-            -{pricing.discountPercent}%
+            {discountLabel}
           </span>
         </div>
 
@@ -65,20 +85,26 @@ export function NightlyOfferBanner({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
                 <Flame className="h-3 w-3" />
-                {pricing.badgeText}
+                {offerGroup.badgeText}
               </span>
-              <span className="text-[11px] font-semibold text-emerald-600">
-                Economize {formatBRL(pricing.savingsAmount)}
-              </span>
+              {offerGroup.isMultiProduct ? (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                  {offerGroup.eligibleProducts.length} opções
+                </span>
+              ) : (
+                <span className="text-[11px] font-semibold text-emerald-600">
+                  Economize {formatBRL(offerGroup.maxSavingsAmount)}
+                </span>
+              )}
             </div>
 
             <h2 className="mt-1.5 line-clamp-1 text-base font-bold leading-snug sm:text-lg">
-              {product.name}
+              {offerGroup.title}
             </h2>
 
-            {product.description ? (
+            {offerGroup.description ? (
               <p className="mt-0.5 line-clamp-2 text-xs font-light leading-relaxed opacity-75 sm:text-sm">
-                {product.description}
+                {offerGroup.description}
               </p>
             ) : null}
           </div>
@@ -86,15 +112,15 @@ export function NightlyOfferBanner({
           <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="text-xs text-zinc-400 line-through sm:text-sm">
-                {formatBRL(pricing.originalBasePrice)}
+                {originalPriceLabel}
               </span>
               <span className="text-lg font-bold text-emerald-600 sm:text-xl">
-                {formatBRL(pricing.effectiveBasePrice)}
+                {formatBRL(offerGroup.promoPrice)}
               </span>
             </div>
 
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white shadow-xs transition group-hover:bg-emerald-700">
-              Aproveitar
+              {offerGroup.isMultiProduct ? "Escolher opção" : "Aproveitar"}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
           </div>

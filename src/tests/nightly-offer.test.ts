@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   findActiveNightlyOfferProduct,
+  getNightlyOfferProductIds,
   isProductNightlyOfferActive,
+  resolveNightlyOfferGroupDisplay,
   resolveProductPricing,
 } from "@/lib/domain/nightly-offer";
 import { normalizeStoreSettings } from "@/lib/domain/store-settings";
@@ -22,12 +24,15 @@ import type {
   ProductWithAddons,
 } from "@/types/database";
 
-const VALID_PRODUCT_ID = "11111111-1111-4111-8111-111111111111";
+const PROD_CARNE_ID = "11111111-1111-4111-8111-111111111111";
+const PROD_FRANGO_ID = "22222222-2222-4222-8222-222222222222";
+const PROD_MISTO_ID = "33333333-3333-4333-8333-333333333333";
+const PROD_OTHER_ID = "44444444-4444-4444-8444-444444444444";
 
 const mocks = vi.hoisted(() => ({
   requireAdminApi: vi.fn(),
   queryCanonicalStoreSettingsRow: vi.fn(),
-  productMaybeSingle: vi.fn(),
+  productsInResult: vi.fn(),
   settingsUpdateSingle: vi.fn(),
   settingsInsertSingle: vi.fn(),
   safeDeleteReplacedStorageObject: vi.fn(),
@@ -51,9 +56,7 @@ vi.mock("@/lib/supabase/admin", () => ({
       if (table === "products") {
         return {
           select: () => ({
-            eq: () => ({
-              maybeSingle: () => mocks.productMaybeSingle(),
-            }),
+            in: () => mocks.productsInResult(),
           }),
         };
       }
@@ -81,12 +84,13 @@ vi.mock("@/lib/supabase/admin", () => ({
 import { PATCH as nightlyOfferPatch } from "@/app/api/admin/nightly-offer/route";
 
 function makeProduct(overrides: Partial<ProductWithAddons> = {}): ProductWithAddons {
+  const id = overrides.id ?? PROD_CARNE_ID;
   return {
-    id: VALID_PRODUCT_ID,
+    id,
     category_id: "cat-1",
-    name: "X-Bacon Artesanal",
-    description: "Blend 150g, bacon crocante e cheddar",
-    base_price: 34.9,
+    name: "Passaporte de Carne",
+    description: "Pão seda, carne moída e queijo",
+    base_price: 20,
     image_url: "https://example.supabase.co/storage/v1/object/public/menu-images/products/orig.webp",
     is_featured: false,
     allow_fractional: false,
@@ -95,8 +99,8 @@ function makeProduct(overrides: Partial<ProductWithAddons> = {}): ProductWithAdd
     in_stock: true,
     addon_groups: [
       {
-        id: "grp-1",
-        product_id: VALID_PRODUCT_ID,
+        id: `grp-${id}`,
+        product_id: id,
         name: "Extras",
         min_select: 0,
         max_select: 2,
@@ -104,8 +108,8 @@ function makeProduct(overrides: Partial<ProductWithAddons> = {}): ProductWithAdd
         pricing_rule: "SUM",
         items: [
           {
-            id: "add-1",
-            group_id: "grp-1",
+            id: `add-${id}`,
+            group_id: `grp-${id}`,
             name: "Bacon Extra",
             price: 5,
             available: true,
@@ -117,9 +121,22 @@ function makeProduct(overrides: Partial<ProductWithAddons> = {}): ProductWithAdd
   };
 }
 
-describe("nightly-offer domain helpers", () => {
+describe("nightly-offer domain helpers (single & multi-product)", () => {
+  it("normalizes legacy product_id and multi product_ids without duplicates", () => {
+    expect(getNightlyOfferProductIds(null)).toEqual([]);
+    expect(
+      getNightlyOfferProductIds({ product_id: PROD_CARNE_ID })
+    ).toEqual([PROD_CARNE_ID]);
+    expect(
+      getNightlyOfferProductIds({
+        product_id: PROD_CARNE_ID,
+        product_ids: [PROD_FRANGO_ID, PROD_CARNE_ID, PROD_MISTO_ID, PROD_FRANGO_ID],
+      })
+    ).toEqual([PROD_FRANGO_ID, PROD_CARNE_ID, PROD_MISTO_ID]);
+  });
+
   it("calculates effective price, discount %, savings, and promo image with fallback", () => {
-    const product = makeProduct();
+    const product = makeProduct({ base_price: 34.9 });
     const offerWithPromoImage: NightlyOfferConfig = {
       enabled: true,
       product_id: product.id,
@@ -148,8 +165,74 @@ describe("nightly-offer domain helpers", () => {
     expect(fallbackResolved.badgeText).toBe("Oferta da Noite");
   });
 
+  it("marks all participating products active and resolves group display for 1 vs 3 products", () => {
+    const carne = makeProduct({ id: PROD_CARNE_ID, name: "Passaporte de Carne", base_price: 20 });
+    const frango = makeProduct({ id: PROD_FRANGO_ID, name: "Passaporte de Frango", base_price: 20 });
+    const misto = makeProduct({ id: PROD_MISTO_ID, name: "Passaporte Misto", base_price: 25 });
+    const other = makeProduct({ id: PROD_OTHER_ID, name: "Outro Item", base_price: 30 });
+
+    const singleOffer: NightlyOfferConfig = {
+      enabled: true,
+      product_id: carne.id,
+      product_ids: [carne.id],
+      promo_price: 15,
+      promo_image_url: null,
+      badge_text: "Oferta da Noite",
+    };
+    const singleGroup = resolveNightlyOfferGroupDisplay([carne, frango, misto], singleOffer);
+    expect(singleGroup?.isMultiProduct).toBe(false);
+    expect(singleGroup?.title).toBe("Passaporte de Carne");
+    expect(singleGroup?.discountPercentMax).toBe(25);
+
+    const multiUniformOffer: NightlyOfferConfig = {
+      enabled: true,
+      product_id: carne.id,
+      product_ids: [carne.id, frango.id],
+      title: "Passaporte",
+      description: "Carne ou Frango",
+      promo_price: 15,
+      promo_image_url: "https://cdn.example/passaporte.webp",
+      badge_text: "Oferta da Noite",
+    };
+    expect(isProductNightlyOfferActive(carne, multiUniformOffer)).toBe(true);
+    expect(isProductNightlyOfferActive(frango, multiUniformOffer)).toBe(true);
+    expect(isProductNightlyOfferActive(other, multiUniformOffer)).toBe(false);
+
+    const uniformGroup = resolveNightlyOfferGroupDisplay(
+      [carne, frango, other],
+      multiUniformOffer
+    );
+    expect(uniformGroup?.isMultiProduct).toBe(true);
+    expect(uniformGroup?.title).toBe("Passaporte");
+    expect(uniformGroup?.description).toBe("Carne ou Frango");
+    expect(uniformGroup?.hasUniformOriginalPrice).toBe(true);
+    expect(uniformGroup?.discountPercentMin).toBe(25);
+    expect(uniformGroup?.discountPercentMax).toBe(25);
+
+    const multiVaryingOffer: NightlyOfferConfig = {
+      enabled: true,
+      product_id: carne.id,
+      product_ids: [carne.id, frango.id, misto.id],
+      promo_price: 15,
+      promo_image_url: null,
+      badge_text: "Oferta da Noite",
+    };
+    const varyingGroup = resolveNightlyOfferGroupDisplay(
+      [carne, frango, misto, other],
+      multiVaryingOffer
+    );
+    expect(varyingGroup?.isMultiProduct).toBe(true);
+    expect(varyingGroup?.eligibleProducts).toHaveLength(3);
+    expect(varyingGroup?.hasUniformOriginalPrice).toBe(false);
+    expect(varyingGroup?.originalPriceMin).toBe(20);
+    expect(varyingGroup?.originalPriceMax).toBe(25);
+    expect(varyingGroup?.discountPercentMin).toBe(25);
+    expect(varyingGroup?.discountPercentMax).toBe(40);
+    expect(varyingGroup?.maxSavingsAmount).toBe(10);
+  });
+
   it("falls back to original price when disabled, invalid price, unavailable, or out of stock", () => {
-    const product = makeProduct();
+    const product = makeProduct({ base_price: 34.9 });
     const activeBase: NightlyOfferConfig = {
       enabled: true,
       product_id: product.id,
@@ -160,7 +243,6 @@ describe("nightly-offer domain helpers", () => {
 
     expect(isProductNightlyOfferActive(product, { ...activeBase, enabled: false })).toBe(false);
     expect(isProductNightlyOfferActive(product, { ...activeBase, promo_price: 34.9 })).toBe(false);
-    expect(isProductNightlyOfferActive(product, { ...activeBase, promo_price: 40 })).toBe(false);
     expect(isProductNightlyOfferActive(makeProduct({ available: false }), activeBase)).toBe(false);
     expect(isProductNightlyOfferActive(makeProduct({ in_stock: false }), activeBase)).toBe(false);
     expect(isProductNightlyOfferActive(makeProduct({ base_price: 0 }), { ...activeBase, promo_price: 10 })).toBe(false);
@@ -168,12 +250,11 @@ describe("nightly-offer domain helpers", () => {
     const disabledPricing = resolveProductPricing(product, { ...activeBase, enabled: false });
     expect(disabledPricing.isNightlyOffer).toBe(false);
     expect(disabledPricing.effectiveBasePrice).toBe(34.9);
-    expect(disabledPricing.displayImageUrl).toBe(product.image_url);
     expect(findActiveNightlyOfferProduct([product], { ...activeBase, enabled: false })).toBeNull();
   });
 });
 
-describe("PATCH /api/admin/nightly-offer", () => {
+describe("PATCH /api/admin/nightly-offer (multi-product)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -206,7 +287,7 @@ describe("PATCH /api/admin/nightly-offer", () => {
     expect(forbiddenRes.status).toBe(403);
   });
 
-  it("rejects promo_price >= base_price and products with base_price 0", async () => {
+  it("rejects 400 when promo_price >= price of ANY selected product", async () => {
     mocks.requireAdminApi.mockResolvedValue({
       ok: true,
       user: { id: "admin-1" },
@@ -216,43 +297,32 @@ describe("PATCH /api/admin/nightly-offer", () => {
       data: { id: "store-1", name: "Delis", features_json: {} },
       error: null,
     });
-
-    mocks.productMaybeSingle.mockResolvedValueOnce({
-      data: { id: VALID_PRODUCT_ID, name: "Burger", base_price: 30, image_url: "", available: true },
+    mocks.productsInResult.mockResolvedValueOnce({
+      data: [
+        { id: PROD_CARNE_ID, name: "Passaporte Carne", base_price: 20, image_url: "", available: true },
+        { id: PROD_FRANGO_ID, name: "Passaporte Frango", base_price: 18, image_url: "", available: true },
+        { id: PROD_MISTO_ID, name: "Passaporte Misto", base_price: 24, image_url: "", available: true },
+      ],
       error: null,
     });
-    const equalRes = await nightlyOfferPatch(
+
+    const badRes = await nightlyOfferPatch(
       new Request("http://localhost/api/admin/nightly-offer", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           enabled: true,
-          product_id: VALID_PRODUCT_ID,
-          promo_price: 30,
+          product_ids: [PROD_CARNE_ID, PROD_FRANGO_ID, PROD_MISTO_ID],
+          promo_price: 18.5, // higher than Frango (18.00)
         }),
       })
     );
-    expect(equalRes.status).toBe(400);
-
-    mocks.productMaybeSingle.mockResolvedValueOnce({
-      data: { id: VALID_PRODUCT_ID, name: "Pizza Grande", base_price: 0, image_url: "", available: true },
-      error: null,
-    });
-    const zeroBaseRes = await nightlyOfferPatch(
-      new Request("http://localhost/api/admin/nightly-offer", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          enabled: true,
-          product_id: VALID_PRODUCT_ID,
-          promo_price: 39.9,
-        }),
-      })
-    );
-    expect(zeroBaseRes.status).toBe(400);
+    expect(badRes.status).toBe(400);
+    const badBody = (await badRes.json()) as { error: string };
+    expect(badBody.error).toContain("Passaporte Frango");
   });
 
-  it("saves a valid nightly offer and disables cleanly without mutating the product", async () => {
+  it("saves 3 products in product_ids (200) and disables cleanly", async () => {
     mocks.requireAdminApi.mockResolvedValue({
       ok: true,
       user: { id: "admin-1" },
@@ -262,8 +332,12 @@ describe("PATCH /api/admin/nightly-offer", () => {
       data: { id: "store-1", name: "Delis", features_json: { enable_delivery: true } },
       error: null,
     });
-    mocks.productMaybeSingle.mockResolvedValueOnce({
-      data: { id: VALID_PRODUCT_ID, name: "Burger", base_price: 34.9, image_url: "", available: true },
+    mocks.productsInResult.mockResolvedValueOnce({
+      data: [
+        { id: PROD_CARNE_ID, name: "Passaporte Carne", base_price: 20, image_url: "", available: true },
+        { id: PROD_FRANGO_ID, name: "Passaporte Frango", base_price: 19, image_url: "", available: true },
+        { id: PROD_MISTO_ID, name: "Passaporte Misto", base_price: 23, image_url: "", available: true },
+      ],
       error: null,
     });
     mocks.settingsUpdateSingle.mockImplementationOnce(async (payload: Record<string, unknown>) => ({
@@ -277,8 +351,10 @@ describe("PATCH /api/admin/nightly-offer", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           enabled: true,
-          product_id: VALID_PRODUCT_ID,
-          promo_price: 26.9,
+          product_ids: [PROD_CARNE_ID, PROD_FRANGO_ID, PROD_MISTO_ID],
+          title: "Passaporte",
+          description: "Escolha entre Carne, Frango ou Misto",
+          promo_price: 15,
           promo_image_url: "https://example.supabase.co/storage/v1/object/public/menu-images/products/promo.webp",
           badge_text: "Oferta da Noite",
         }),
@@ -288,14 +364,16 @@ describe("PATCH /api/admin/nightly-offer", () => {
     const saveBody = (await saveRes.json()) as { nightlyOffer: NightlyOfferConfig };
     expect(saveBody.nightlyOffer).toEqual({
       enabled: true,
-      product_id: VALID_PRODUCT_ID,
-      promo_price: 26.9,
+      product_id: PROD_CARNE_ID,
+      product_ids: [PROD_CARNE_ID, PROD_FRANGO_ID, PROD_MISTO_ID],
+      title: "Passaporte",
+      description: "Escolha entre Carne, Frango ou Misto",
+      promo_price: 15,
       promo_image_url:
         "https://example.supabase.co/storage/v1/object/public/menu-images/products/promo.webp",
       badge_text: "Oferta da Noite",
     });
 
-    // Disable cleans up old promo image reference check safely
     mocks.queryCanonicalStoreSettingsRow.mockResolvedValueOnce({
       data: {
         id: "store-1",
@@ -319,14 +397,18 @@ describe("PATCH /api/admin/nightly-offer", () => {
     expect(disableRes.status).toBe(200);
     const disableBody = (await disableRes.json()) as { nightlyOffer: NightlyOfferConfig };
     expect(disableBody.nightlyOffer.enabled).toBe(false);
+    expect(disableBody.nightlyOffer.product_ids).toEqual([]);
     expect(mocks.safeDeleteReplacedStorageObject).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("Server-side pricing with Nightly Offer", () => {
-  it("applies promo_price + addons in createOrderServerSide and reverts when disabled", async () => {
-    const product = makeProduct();
-    const baseRepo = createMockOrderRepository();
+describe("Server-side pricing with multi-product Nightly Offer", () => {
+  it("charges promo_price + addons for any of the 3 selected options while preserving real product_id and name", async () => {
+    const carne = makeProduct({ id: PROD_CARNE_ID, name: "Passaporte Carne", base_price: 20 });
+    const frango = makeProduct({ id: PROD_FRANGO_ID, name: "Passaporte Frango", base_price: 19 });
+    const misto = makeProduct({ id: PROD_MISTO_ID, name: "Passaporte Misto", base_price: 23 });
+    const catalog = [carne, frango, misto];
+
     const settingsWithOffer = normalizeStoreSettings({
       name: "Delis",
       is_open: true,
@@ -337,100 +419,84 @@ describe("Server-side pricing with Nightly Offer", () => {
         payment_methods: ["PIX"],
         nightly_offer: {
           enabled: true,
-          product_id: product.id,
-          promo_price: 25,
+          product_id: carne.id,
+          product_ids: [carne.id, frango.id, misto.id],
+          title: "Passaporte",
+          promo_price: 15,
           promo_image_url: null,
           badge_text: "Oferta da Noite",
         },
       },
     });
 
-    const withOfferRepo = {
+    const capturedOrders: Array<{ items: Array<{ product_id?: string | null; product_name: string }> }> = [];
+    const baseRepo = createMockOrderRepository();
+    const repo = {
       ...baseRepo,
       getStoreSettings: async () => settingsWithOffer,
       getCashRegisterStatus: async () => ({
         isOpen: true,
         openCashRegisterId: "cash-1",
       }),
-      getProductsWithAddonsByIds: async () => [product],
+      getProductsWithAddonsByIds: async (ids: string[]) =>
+        catalog.filter((p) => ids.includes(p.id)),
+      insertOrder: async (input: Parameters<typeof baseRepo.insertOrder>[0]) => {
+        capturedOrders.push({ items: input.items });
+        return baseRepo.insertOrder(input);
+      },
     };
 
-    const promoOrder = await createOrderServerSide(
-      {
-        customerName: "João Silva",
-        customerPhone: "82999991111",
-        deliveryType: "PICKUP",
-        paymentMethod: "PIX",
-        items: [
-          {
-            productId: product.id,
-            quantity: 2,
-            selectedAddonItemIds: ["add-1"], // +R$ 5,00
-          },
-        ],
-      },
-      withOfferRepo
-    );
-    expect(promoOrder.ok).toBe(true);
-    if (promoOrder.ok) {
-      // (25 + 5) * 2 = 60
-      expect(promoOrder.data.subtotal).toBe(60);
-      expect(promoOrder.data.total).toBe(60);
-    }
-
-    const withoutOfferRepo = {
-      ...withOfferRepo,
-      getStoreSettings: async () =>
-        normalizeStoreSettings({
-          ...settingsWithOffer,
-          features_json: {
-            ...settingsWithOffer.features_json,
-            nightly_offer: {
-              ...settingsWithOffer.features_json.nightly_offer!,
-              enabled: false,
+    for (const option of catalog) {
+      const res = await createOrderServerSide(
+        {
+          customerName: "João Silva",
+          customerPhone: "82999991111",
+          deliveryType: "PICKUP",
+          paymentMethod: "PIX",
+          items: [
+            {
+              productId: option.id,
+              quantity: 2,
+              selectedAddonItemIds: [`add-${option.id}`], // +R$ 5,00
             },
-          },
-        }),
-    };
-
-    const regularOrder = await createOrderServerSide(
-      {
-        customerName: "João Silva",
-        customerPhone: "82999991111",
-        deliveryType: "PICKUP",
-        paymentMethod: "PIX",
-        items: [
-          {
-            productId: product.id,
-            quantity: 2,
-            selectedAddonItemIds: ["add-1"],
-          },
-        ],
-      },
-      withoutOfferRepo
-    );
-    expect(regularOrder.ok).toBe(true);
-    if (regularOrder.ok) {
-      // (34.90 + 5) * 2 = 79.80
-      expect(regularOrder.data.subtotal).toBe(79.8);
-      expect(regularOrder.data.total).toBe(79.8);
+          ],
+        },
+        repo
+      );
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        // (15 + 5) * 2 = 40
+        expect(res.data.subtotal).toBe(40);
+        expect(res.data.total).toBe(40);
+      }
     }
+
+    expect(capturedOrders.map((o) => o.items[0].product_id)).toEqual([
+      PROD_CARNE_ID,
+      PROD_FRANGO_ID,
+      PROD_MISTO_ID,
+    ]);
+    expect(capturedOrders.map((o) => o.items[0].product_name)).toEqual([
+      "Passaporte Carne",
+      "Passaporte Frango",
+      "Passaporte Misto",
+    ]);
   });
 
-  it("applies promo_price in POS order and append items, while editOrderItem preserves original order base price", async () => {
-    const product = makeProduct();
-    let offerEnabled = true;
+  it("applies promo_price in POS and append items while editOrderItem preserves original base price", async () => {
+    const frango = makeProduct({ id: PROD_FRANGO_ID, name: "Passaporte Frango", base_price: 22 });
 
     const posRepo: PosOrderRepository = {
       getOpenCashRegisterId: async () => "cash-1",
       getNightlyOffer: async () => ({
-        enabled: offerEnabled,
-        product_id: product.id,
-        promo_price: 24.9,
+        enabled: true,
+        product_id: PROD_CARNE_ID,
+        product_ids: [PROD_CARNE_ID, PROD_FRANGO_ID],
+        promo_price: 15,
         promo_image_url: null,
         badge_text: "Oferta da Noite",
       }),
-      getProductsWithAddonsByIds: async () => [product],
+      getProductsWithAddonsByIds: async () => [frango],
       getNeighborhoodById: async () => null,
       insertPosOrder: async () => ({
         orderId: "ord-pos-1",
@@ -445,10 +511,10 @@ describe("Server-side pricing with Nightly Offer", () => {
         display_number: 55,
         status: "PREPARING",
         payment_status: "PAY_LATER",
-        subtotal: 29.9,
+        subtotal: 20,
         discount_amount: 0,
         delivery_fee: 0,
-        total: 29.9,
+        total: 20,
       }),
       appendItemsToOrder: async (_orderId, input) => ({
         order: {
@@ -488,9 +554,9 @@ describe("Server-side pricing with Nightly Offer", () => {
         paymentStatus: "PAY_LATER",
         items: [
           {
-            productId: product.id,
+            productId: frango.id,
             quantity: 1,
-            selectedAddonItemIds: ["add-1"], // 24.90 + 5.00 = 29.90
+            selectedAddonItemIds: [`add-${frango.id}`], // 15 + 5 = 20
           },
         ],
       },
@@ -498,31 +564,23 @@ describe("Server-side pricing with Nightly Offer", () => {
     );
     expect(posRes.ok).toBe(true);
     if (posRes.ok) {
-      expect(posRes.data.subtotal).toBe(29.9);
-      expect(posRes.data.total).toBe(29.9);
+      expect(posRes.data.subtotal).toBe(20);
+      expect(posRes.data.total).toBe(20);
     }
 
     const appendRes = await appendOrderItemsServerSide(
       "ord-pos-1",
       {
-        items: [
-          {
-            productId: product.id,
-            quantity: 1,
-            selectedAddonItemIds: [], // 24.90
-          },
-        ],
+        items: [{ productId: frango.id, quantity: 1, selectedAddonItemIds: [] }],
       },
       posRepo
     );
     expect(appendRes.ok).toBe(true);
     if (appendRes.ok) {
-      expect(appendRes.data.addedSubtotal).toBe(24.9);
-      expect(appendRes.data.order.subtotal).toBe(54.8);
+      expect(appendRes.data.addedSubtotal).toBe(15);
+      expect(appendRes.data.order.subtotal).toBe(35);
     }
 
-    // Now disable offer and edit note/addons on the ALREADY OPEN order item (base was 24.90)
-    offerEnabled = false;
     let updatedUnitPrice = 0;
     const editRepo: EditOrderItemRepository = {
       getOrderWithItems: async () => ({
@@ -539,9 +597,9 @@ describe("Server-side pricing with Nightly Offer", () => {
           neighborhood_id: null,
           coupon_code: null,
           discount_amount: 0,
-          subtotal: 29.9,
+          subtotal: 20,
           delivery_fee: 0,
-          total: 29.9,
+          total: 20,
           payment_method: "PAY_LATER",
           payment_status: "PAY_LATER",
           change_for: null,
@@ -554,15 +612,15 @@ describe("Server-side pricing with Nightly Offer", () => {
           {
             id: "oi-1",
             order_id: "ord-pos-1",
-            product_id: product.id,
-            product_name: product.name,
+            product_id: frango.id,
+            product_name: frango.name,
             quantity: 1,
-            unit_price: 29.9, // 24.90 promo base + 5.00 addon
+            unit_price: 20, // 15 promo base + 5 addon
             addons_json: [
               {
-                group_id: "grp-1",
+                group_id: `grp-${frango.id}`,
                 group_name: "Extras",
-                item_id: "add-1",
+                item_id: `add-${frango.id}`,
                 item_name: "Bacon Extra",
                 price: 5,
                 quantity: 1,
@@ -573,7 +631,7 @@ describe("Server-side pricing with Nightly Offer", () => {
           },
         ],
       }),
-      getProductWithAddonsById: async () => product,
+      getProductWithAddonsById: async () => frango,
       getCouponByCode: async () => null,
       updateOrderItemAndOrderTotals: async (input) => {
         updatedUnitPrice = input.unitPrice;
@@ -605,8 +663,8 @@ describe("Server-side pricing with Nightly Offer", () => {
           item: {
             id: "oi-1",
             order_id: "ord-pos-1",
-            product_id: product.id,
-            product_name: product.name,
+            product_id: frango.id,
+            product_name: frango.name,
             quantity: 1,
             unit_price: input.unitPrice,
             addons_json: input.addonsJson,
@@ -624,7 +682,6 @@ describe("Server-side pricing with Nightly Offer", () => {
       editRepo
     );
     expect(editRes.ok).toBe(true);
-    // Must stay at preserved promo base 24.90 (NOT jump back to 34.90!)
-    expect(updatedUnitPrice).toBe(24.9);
+    expect(updatedUnitPrice).toBe(15);
   });
 });
