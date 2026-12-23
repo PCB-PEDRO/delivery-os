@@ -2,9 +2,13 @@
 
 import * as React from "react";
 import {
+  Banknote,
   BellRing,
+  CheckCircle2,
   ChefHat,
   Clock3,
+  CreditCard,
+  DollarSign,
   Flame,
   LayoutDashboard,
   Lock,
@@ -15,6 +19,7 @@ import {
   RefreshCw,
   Search,
   ShoppingBag,
+  Smartphone,
   Trash2,
   Unlock,
   Volume2,
@@ -26,6 +31,7 @@ import { AddOrderItemsModal } from "@/components/admin/add-order-items-modal";
 import { AdminAddonGroupsPicker } from "@/components/admin/admin-addon-groups-picker";
 import { EditOrderItemModal } from "@/components/admin/edit-order-item-modal";
 import { playOrderReadyChime } from "@/components/admin/order-sound";
+import { SettlePaymentModal } from "@/components/admin/settle-payment-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -135,8 +141,10 @@ export function WaiterApp({
   const [customerName, setCustomerName] = React.useState("");
   const [paymentNotes, setPaymentNotes] = React.useState("");
   const [payLater, setPayLater] = React.useState(true);
-  const [paymentMethod, setPaymentMethod] =
-    React.useState<PaymentMethod>("PIX");
+  const [paymentOption, setPaymentOption] = React.useState<
+    "PIX" | "CASH" | "CARD_CREDIT" | "CARD_DEBIT"
+  >("PIX");
+  const [cashReceivedStr, setCashReceivedStr] = React.useState("");
   const [cart, setCart] = React.useState<WaiterCartLine[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
 
@@ -148,13 +156,19 @@ export function WaiterApp({
   const [addonQty, setAddonQty] = React.useState(1);
   const [addonNotes, setAddonNotes] = React.useState("");
 
-  // Append items, edit & remote print modals state
+  // Append items, edit, settle payment & remote print modals state
   const [appendTarget, setAppendTarget] = React.useState<OrderWithItems | null>(
     null
   );
   const [editTarget, setEditTarget] = React.useState<OrderWithItems | null>(
     null
   );
+  const [settleTarget, setSettleTarget] = React.useState<OrderWithItems | null>(
+    null
+  );
+  const [concludingOrderId, setConcludingOrderId] = React.useState<
+    string | null
+  >(null);
   const [printTarget, setPrintTarget] = React.useState<OrderWithItems | null>(
     null
   );
@@ -522,9 +536,67 @@ export function WaiterApp({
   const cartTotal = roundCurrency(
     cart.reduce((sum, line) => sum + line.totalPrice, 0)
   );
+  const paymentMethod: PaymentMethod =
+    paymentOption === "PIX"
+      ? "PIX"
+      : paymentOption === "CASH"
+      ? "CASH"
+      : "CARD_ON_DELIVERY";
+  const parsedCashReceived = React.useMemo(() => {
+    const trimmed = cashReceivedStr.trim().replace(",", ".");
+    if (!trimmed) return null;
+    const val = Number(trimmed);
+    if (!Number.isFinite(val) || val <= 0) return Number.NaN;
+    return roundCurrency(val);
+  }, [cashReceivedStr]);
+  const newOrderCashInvalid =
+    !payLater &&
+    paymentMethod === "CASH" &&
+    parsedCashReceived !== null &&
+    (Number.isNaN(parsedCashReceived) || parsedCashReceived < cartTotal);
+  const newOrderChangeAmount =
+    !payLater &&
+    paymentMethod === "CASH" &&
+    parsedCashReceived !== null &&
+    !Number.isNaN(parsedCashReceived) &&
+    parsedCashReceived >= cartTotal
+      ? roundCurrency(parsedCashReceived - cartTotal)
+      : 0;
   const addonValidation = addonProduct
     ? validateAddonSelections(addonProduct.addon_groups, addonSelections)
     : null;
+
+  const formatWaiterPaymentLabel = (method: OrderPaymentMethod): string => {
+    if (method === "PIX") return "PIX";
+    if (method === "CARD_ON_DELIVERY") return "Cartão";
+    if (method === "CASH") return "Dinheiro";
+    return "Em aberto";
+  };
+
+  const handleConcludePaidOrder = async (order: OrderWithItems) => {
+    if (concludingOrderId) return;
+    setConcludingOrderId(order.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${order.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "CONCLUDED" }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(body.error ?? "Não foi possível liberar a mesa.");
+        return;
+      }
+      setSuccessMsg(`Mesa #${order.display_number} liberada!`);
+      setTimeout(() => setSuccessMsg(null), 4000);
+      await fetchOrders();
+    } catch {
+      setError("Erro de conexão ao liberar a mesa.");
+    } finally {
+      setConcludingOrderId(null);
+    }
+  };
 
   const handleSendToKitchen = async () => {
     if (submitting) return;
@@ -546,6 +618,13 @@ export function WaiterApp({
       return;
     }
 
+    if (newOrderCashInvalid) {
+      setError(
+        `Valor recebido em dinheiro menor que o total (${formatBRL(cartTotal)}).`
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const effectiveMethod: OrderPaymentMethod = payLater
@@ -560,6 +639,10 @@ export function WaiterApp({
           customerName: customerName.trim() || undefined,
           paymentMethod: effectiveMethod,
           paymentStatus: payLater ? "PAY_LATER" : "PAID",
+          changeFor:
+            !payLater && paymentMethod === "CASH" && parsedCashReceived !== null
+              ? parsedCashReceived
+              : null,
           paymentNotes: paymentNotes.trim() || undefined,
           items: cart.map((line) => ({
             productId: line.product.id,
@@ -583,8 +666,9 @@ export function WaiterApp({
       setCart([]);
       setCustomerName("");
       setPaymentNotes("");
+      setCashReceivedStr("");
       setSuccessMsg(
-        `Enviado para a cozinha! Pedido #${body.displayNumber ?? ""}`
+        `Pedido #${body.displayNumber ?? ""} enviado à cozinha e impresso no balcão`
       );
       await fetchOrders();
       setTimeout(() => setSuccessMsg(null), 4000);
@@ -902,52 +986,130 @@ export function WaiterApp({
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={() => setPayLater((prev) => !prev)}
-                className={`flex min-h-[44px] w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                  payLater
-                    ? "border-amber-500 bg-amber-50 text-amber-950"
-                    : "border-gray-200 bg-gray-50 text-gray-700"
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <Clock3 className="h-4 w-4 text-amber-600" />
-                  Comanda Aberta (Pagar ao final)
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayLater(true)}
+                  className={`flex min-h-[46px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-center text-xs font-semibold transition cursor-pointer ${
                     payLater
-                      ? "bg-amber-600 text-white"
-                      : "bg-gray-200 text-gray-600"
+                      ? "border-amber-500 bg-amber-50 text-amber-950 ring-1 ring-amber-400"
+                      : "border-gray-200 bg-gray-50 text-gray-600"
                   }`}
                 >
-                  {payLater ? "Ativo" : "Pago no ato"}
-                </span>
-              </button>
+                  <span className="flex items-center gap-1.5">
+                    <Clock3 className="h-3.5 w-3.5 text-amber-600" />
+                    Conta da Mesa
+                  </span>
+                  <span className="text-[10px] font-normal text-gray-500">
+                    Pagar depois
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPayLater(false)}
+                  className={`flex min-h-[46px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-center text-xs font-semibold transition cursor-pointer ${
+                    !payLater
+                      ? "border-emerald-600 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-500"
+                      : "border-gray-200 bg-gray-50 text-gray-600"
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <DollarSign className="h-3.5 w-3.5 text-emerald-700" />
+                    Receber agora
+                  </span>
+                  <span className="text-[10px] font-normal text-gray-500">
+                    Já pago
+                  </span>
+                </button>
+              </div>
 
               {!payLater ? (
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: "PIX", label: "PIX" },
-                      { id: "CARD_ON_DELIVERY", label: "Cartão" },
-                      { id: "CASH", label: "Dinheiro" },
-                    ] as const
-                  ).map((pm) => (
-                    <button
-                      key={pm.id}
-                      type="button"
-                      onClick={() => setPaymentMethod(pm.id)}
-                      className={`min-h-[40px] rounded-lg border text-xs font-semibold cursor-pointer ${
-                        paymentMethod === pm.id
-                          ? "border-emerald-700 bg-emerald-700 text-white"
-                          : "border-gray-200 bg-white text-gray-700"
-                      }`}
-                    >
-                      {pm.label}
-                    </button>
-                  ))}
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: "PIX", label: "PIX", icon: Smartphone },
+                        { id: "CASH", label: "Dinheiro", icon: Banknote },
+                        {
+                          id: "CARD_CREDIT",
+                          label: "Crédito",
+                          icon: CreditCard,
+                        },
+                        {
+                          id: "CARD_DEBIT",
+                          label: "Débito",
+                          icon: CreditCard,
+                        },
+                      ] as const
+                    ).map((pm) => {
+                      const Icon = pm.icon;
+                      return (
+                        <button
+                          key={pm.id}
+                          type="button"
+                          onClick={() => setPaymentOption(pm.id)}
+                          className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                            paymentOption === pm.id
+                              ? "border-emerald-700 bg-emerald-700 text-white"
+                              : "border-gray-200 bg-white text-gray-700"
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          {pm.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {paymentMethod === "CASH" ? (
+                    <div className="space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-2.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCashReceivedStr(
+                              cartTotal > 0 ? cartTotal.toFixed(2) : ""
+                            )
+                          }
+                          className="min-h-[32px] rounded-md border border-black/15 bg-white px-2 text-[11px] font-semibold text-gray-800 cursor-pointer"
+                        >
+                          Exato
+                        </button>
+                        {[20, 50, 100].map((bill) => (
+                          <button
+                            key={bill}
+                            type="button"
+                            onClick={() => setCashReceivedStr(bill.toFixed(2))}
+                            className="min-h-[32px] rounded-md border border-black/15 bg-white px-2 text-[11px] font-semibold text-gray-800 cursor-pointer"
+                          >
+                            {formatBRL(bill)}
+                          </button>
+                        ))}
+                      </div>
+                      <Input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.01"
+                        value={cashReceivedStr}
+                        onChange={(e) => setCashReceivedStr(e.target.value)}
+                        placeholder={`Valor recebido (ex: ${Math.max(50, cartTotal).toFixed(2)})`}
+                        className="h-10 bg-white text-xs font-semibold"
+                      />
+                      {newOrderCashInvalid ? (
+                        <p className="text-[11px] font-semibold text-rose-700">
+                          Valor menor que o total ({formatBRL(cartTotal)}).
+                        </p>
+                      ) : parsedCashReceived !== null && cartTotal > 0 ? (
+                        <div className="flex items-center justify-between rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                          <span className="font-semibold">Troco</span>
+                          <span className="font-bold">
+                            {formatBRL(newOrderChangeAmount)}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1168,7 +1330,13 @@ export function WaiterApp({
               waiterOrders.map((order) => {
                 const isConcludedOrReady =
                   order.status === "CONCLUDED" || order.status === "READY";
-                const isPayLater = order.payment_status === "PAY_LATER";
+                const isPaid = order.payment_status === "PAID";
+                const canReceivePayment =
+                  !isPaid && order.status !== "CANCELLED";
+                const canReleaseTable =
+                  isPaid &&
+                  order.delivery_type !== "DELIVERY" &&
+                  (order.status === "PREPARING" || order.status === "READY");
                 return (
                   <article
                     key={order.id}
@@ -1197,11 +1365,15 @@ export function WaiterApp({
                               ? "Pronto"
                               : getOrderStatusLabel(order.status)}
                           </Badge>
-                          {isPayLater ? (
+                          {!isPaid ? (
                             <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                              Comanda Aberta
+                              Em aberto (A pagar)
                             </span>
-                          ) : null}
+                          ) : (
+                            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                              Pago • {formatWaiterPaymentLabel(order.payment_method)}
+                            </span>
+                          )}
                         </div>
                         <p className="mt-0.5 text-sm font-semibold text-gray-800">
                           {order.customer_name}
@@ -1255,46 +1427,73 @@ export function WaiterApp({
                         cooldownTick;
 
                       return (
-                        <div className="flex flex-wrap gap-2">
-                          {canEditOrder ? (
+                        <div className="space-y-2">
+                          {canReceivePayment ? (
+                            <Button
+                              type="button"
+                              disabled={!isCashOpen}
+                              onClick={() => setSettleTarget(order)}
+                              data-testid={`waiter-pay-order-${order.display_number}`}
+                              className="min-h-[44px] w-full bg-emerald-700 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              <DollarSign className="h-4 w-4" />
+                              Receber pagamento
+                            </Button>
+                          ) : canReleaseTable ? (
                             <Button
                               type="button"
                               variant="outline"
-                              disabled={!isCashOpen}
-                              onClick={() => setEditTarget(order)}
-                              className="min-h-[44px] flex-1 border-black/15 text-xs font-semibold"
+                              disabled={concludingOrderId === order.id}
+                              onClick={() => void handleConcludePaidOrder(order)}
+                              className="min-h-[40px] w-full border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
-                              Editar
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {concludingOrderId === order.id
+                                ? "Liberando..."
+                                : "Entregue / Liberar mesa"}
                             </Button>
                           ) : null}
-                          {canAppend ? (
+                          <div className="flex flex-wrap gap-2">
+                            {canEditOrder ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={!isCashOpen}
+                                onClick={() => setEditTarget(order)}
+                                className="min-h-[44px] flex-1 border-black/15 text-xs font-semibold"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Editar
+                              </Button>
+                            ) : null}
+                            {canAppend ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={!isCashOpen}
+                                onClick={() => setAppendTarget(order)}
+                                className="min-h-[44px] flex-1 border-black/15 text-xs font-semibold"
+                              >
+                                <Plus className="h-4 w-4" />
+                                Acréscimo
+                              </Button>
+                            ) : null}
                             <Button
                               type="button"
                               variant="outline"
-                              disabled={!isCashOpen}
-                              onClick={() => setAppendTarget(order)}
-                              className="min-h-[44px] flex-1 border-black/15 text-xs font-semibold"
+                              disabled={isInPrintCooldown || requestingPrint}
+                              onClick={() => {
+                                setPrintRequestError(null);
+                                setLastPrintType(null);
+                                setPrintTarget(order);
+                              }}
+                              data-testid={`waiter-print-order-${order.display_number}`}
+                              className="min-h-[44px] border-black/15 px-3 text-xs font-semibold"
                             >
-                              <Plus className="h-4 w-4" />
-                              Adicionar Itens
+                              <Printer className="h-3.5 w-3.5" />
+                              {isInPrintCooldown ? "Enviado!" : "Imprimir"}
                             </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={isInPrintCooldown || requestingPrint}
-                            onClick={() => {
-                              setPrintRequestError(null);
-                              setLastPrintType(null);
-                              setPrintTarget(order);
-                            }}
-                            data-testid={`waiter-print-order-${order.display_number}`}
-                            className="min-h-[44px] border-black/15 px-3 text-xs font-semibold"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            {isInPrintCooldown ? "Enviado!" : "Imprimir"}
-                          </Button>
+                          </div>
                         </div>
                       );
                     })()}
@@ -1312,7 +1511,9 @@ export function WaiterApp({
           <div className="mb-2 flex items-center justify-between text-xs">
             <span className="text-gray-600">
               {cart.reduce((s, l) => s + l.quantity, 0)} item(ns) •{" "}
-              {payLater ? "Comanda Aberta" : paymentMethod}
+              {payLater
+                ? "Conta da Mesa"
+                : formatWaiterPaymentLabel(paymentMethod)}
             </span>
             <span className="text-base font-bold text-gray-900">
               {formatBRL(cartTotal)}
@@ -1320,7 +1521,12 @@ export function WaiterApp({
           </div>
           <Button
             type="button"
-            disabled={submitting || cart.length === 0 || !isCashOpen}
+            disabled={
+              submitting ||
+              cart.length === 0 ||
+              !isCashOpen ||
+              newOrderCashInvalid
+            }
             onClick={handleSendToKitchen}
             className="min-h-[46px] w-full bg-zinc-900 text-sm font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
           >
@@ -1452,6 +1658,24 @@ export function WaiterApp({
             payload.divergenceMessage
               ? `Alteração enviada para a cozinha! (${payload.divergenceMessage})`
               : `Alteração enviada para a cozinha! Pedido #${payload.displayNumber}`
+          );
+          setTimeout(() => setSuccessMsg(null), 5000);
+          await fetchOrders();
+        }}
+      />
+
+      {/* Shared Settle Payment Modal (Independent Waiter Checkout) */}
+      <SettlePaymentModal
+        order={settleTarget}
+        isWaiterMode
+        onOpenChange={(open) => {
+          if (!open) setSettleTarget(null);
+        }}
+        onSettled={async (result) => {
+          setSuccessMsg(
+            result?.printQueued
+              ? "Pagamento recebido! Comprovante enviado para a impressora do balcão"
+              : "Pagamento recebido com sucesso!"
           );
           setTimeout(() => setSuccessMsg(null), 5000);
           await fetchOrders();

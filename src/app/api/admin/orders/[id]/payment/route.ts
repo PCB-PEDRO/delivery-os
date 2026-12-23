@@ -6,6 +6,12 @@ import {
 } from "@/lib/orders/pos-order";
 import { isSafeUuid } from "@/lib/utils/security";
 
+export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+};
+
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -17,7 +23,7 @@ export async function PATCH(
   if (!isSafeUuid(id)) {
     return NextResponse.json(
       { error: "ID de pedido inválido." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -27,27 +33,32 @@ export async function PATCH(
   } catch {
     return NextResponse.json(
       { error: "Payload JSON inválido." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
   try {
     const repo = new SupabasePosOrderRepository();
-    const result = await settleOrderPaymentServerSide(id, rawBody, repo);
+    const result = await settleOrderPaymentServerSide(id, rawBody, repo, new Date(), {
+      requestedBy: auth.user.id,
+    });
 
     if (!result.ok) {
       return NextResponse.json(
         { error: result.error },
-        { status: result.status }
+        { status: result.status, headers: NO_STORE_HEADERS }
       );
     }
 
-    return NextResponse.json(result.data, { status: 200 });
+    return NextResponse.json(result.data, {
+      status: 200,
+      headers: NO_STORE_HEADERS,
+    });
   } catch (err) {
     console.error("[api/admin/orders/[id]/payment] PATCH error:", err);
     return NextResponse.json(
       { error: "Erro ao registrar recebimento do pedido." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

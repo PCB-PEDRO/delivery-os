@@ -86,7 +86,7 @@ export function buildRemotePrintQueueJobs(
       orderId: job.order_id,
       displayNumber,
       url: buildReceiptUrl(job.order_id, entry.receiptType, false),
-      toastMessage: `Reimpressão garçom (${entry.label}) — ${labelSuffix}`,
+      toastMessage: `Impressão garçom (${entry.label}) — ${labelSuffix}`,
       remotePrintJobId: job.id,
     });
   }

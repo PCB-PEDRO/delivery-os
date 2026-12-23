@@ -892,7 +892,7 @@ describe("Part 3 & 4: 80mm Receipt triggers, SequentialPrintQueue, 24h dedup, an
 
     const settled = await settleOrderPaymentServerSide(
       "ord-tab-1",
-      { paymentMethod: "PIX" },
+      { paymentMethod: "PIX", concludeOrder: true },
       posRepo as PosOrderRepository,
       new Date("2026-12-15T13:00:00.000Z")
     );

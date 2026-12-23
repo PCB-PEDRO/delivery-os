@@ -20,6 +20,7 @@ import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { safeDeductInventoryForOrderItems } from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
+import { isMissingTableError } from "@/lib/orders/supabase-order-repository";
 import type { PersistedOrderItem } from "@/lib/orders/types";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
@@ -38,6 +39,7 @@ import type {
   OrderPaymentStatus,
   OrderStatus,
   PaymentMethod,
+  PrintJobReceiptType,
   Product,
   ProductWithAddons,
   SelectedAddon,
@@ -144,7 +146,14 @@ export const appendOrderItemsSchema = z.object({
 
 export const settleOrderPaymentSchema = z.object({
   paymentMethod: z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]),
+  changeFor: z
+    .number({ invalid_type_error: "Informe um valor recebido válido." })
+    .positive("Valor recebido deve ser maior que zero.")
+    .nullable()
+    .optional(),
   paymentNotes: z.string().trim().max(300).optional(),
+  concludeOrder: z.boolean().optional(),
+  autoPrintReceipt: z.boolean().optional(),
 });
 
 export interface PersistPosOrderInput {
@@ -174,8 +183,10 @@ export interface PersistPosOrderInput {
 
 export interface OrderPaymentSnapshot {
   id: string;
+  display_number?: number;
   status: OrderStatus;
   delivery_type?: OrderDeliveryType;
+  total?: number;
   payment_status: OrderPaymentStatus;
   payment_notes: string | null;
 }
@@ -220,11 +231,17 @@ export interface PosOrderRepository {
       payment_status: "PAID";
       paid_at: string;
       payment_notes: string | null;
+      change_for?: number | null;
       cash_register_id?: string;
       status?: OrderStatus;
       delivered_at?: string;
     }
   ): Promise<Order>;
+  enqueuePrintJob?(input: {
+    orderId: string;
+    receiptType: PrintJobReceiptType;
+    requestedBy?: string | null;
+  }): Promise<{ id: string } | null>;
   getOrderAppendSnapshot?(orderId: string): Promise<OrderAppendSnapshot | null>;
   appendItemsToOrder?(
     orderId: string,
@@ -492,7 +509,9 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
   ): Promise<OrderPaymentSnapshot | null> {
     const { data, error } = await this.client
       .from("orders")
-      .select("id, status, delivery_type, payment_status, payment_notes")
+      .select(
+        "id, display_number, status, delivery_type, total, payment_status, payment_notes"
+      )
       .eq("id", orderId)
       .maybeSingle();
 
@@ -501,8 +520,10 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
 
     return {
       id: String(data.id),
+      display_number: Number(data.display_number ?? 0),
       status: data.status as OrderStatus,
       delivery_type: (data.delivery_type ?? "COUNTER") as OrderDeliveryType,
+      total: Number(data.total ?? 0),
       payment_status: (data.payment_status ?? "PENDING") as OrderPaymentStatus,
       payment_notes: data.payment_notes ?? null,
     };
@@ -515,6 +536,7 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       payment_status: "PAID";
       paid_at: string;
       payment_notes: string | null;
+      change_for?: number | null;
       cash_register_id?: string;
       status?: OrderStatus;
       delivered_at?: string;
@@ -526,6 +548,9 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
       paid_at: payload.paid_at,
       payment_notes: payload.payment_notes,
     };
+    if (payload.change_for !== undefined) {
+      updatePayload.change_for = payload.change_for;
+    }
     if (payload.cash_register_id) {
       updatePayload.cash_register_id = payload.cash_register_id;
     }
@@ -561,6 +586,43 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
     }
 
     return data as Order;
+  }
+
+  async enqueuePrintJob(input: {
+    orderId: string;
+    receiptType: PrintJobReceiptType;
+    requestedBy?: string | null;
+  }): Promise<{ id: string } | null> {
+    try {
+      const { data, error } = await this.client
+        .from("print_jobs")
+        .insert({
+          order_id: input.orderId,
+          receipt_type: input.receiptType,
+          status: "PENDING",
+          requested_by: input.requestedBy ?? null,
+        })
+        .select("id")
+        .single();
+
+      if (error) {
+        if (!isMissingTableError(error)) {
+          console.warn(
+            "[SupabasePosOrderRepository.enqueuePrintJob] non-blocking error:",
+            error
+          );
+        }
+        return null;
+      }
+
+      return data?.id ? { id: String(data.id) } : null;
+    } catch (err) {
+      console.warn(
+        "[SupabasePosOrderRepository.enqueuePrintJob] non-blocking exception:",
+        err
+      );
+      return null;
+    }
   }
 
   async getOrderAppendSnapshot(
@@ -1142,14 +1204,24 @@ export async function appendOrderItemsServerSide(
 }
 
 export type SettleOrderPaymentResult =
-  | { ok: true; status: 200; data: { order: Order } }
+  | {
+      ok: true;
+      status: 200;
+      data: {
+        order: Order;
+        changeAmount: number;
+        printJobId: string | null;
+        printQueued: boolean;
+      };
+    }
   | { ok: false; status: 400 | 404 | 409; error: string };
 
 export async function settleOrderPaymentServerSide(
   orderId: string,
   rawBody: unknown,
   repo: PosOrderRepository,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { requestedBy?: string | null }
 ): Promise<SettleOrderPaymentResult> {
   let openCashRegisterId: string | null = null;
   try {
@@ -1201,29 +1273,69 @@ export async function settleOrderPaymentServerSide(
     };
   }
 
+  const orderTotal = roundCurrency(Number(snapshot.total ?? 0));
+  const rawChangeFor =
+    parsed.data.paymentMethod === "CASH" &&
+    parsed.data.changeFor !== null &&
+    parsed.data.changeFor !== undefined
+      ? roundCurrency(parsed.data.changeFor)
+      : null;
+
+  let changeAmount = 0;
+  if (parsed.data.paymentMethod === "CASH" && rawChangeFor !== null) {
+    const changeValidation = validateChangeFor("CASH", rawChangeFor, orderTotal);
+    if (!changeValidation.valid) {
+      return {
+        ok: false,
+        status: 400,
+        error: changeValidation.error ?? "Valor recebido inferior ao total.",
+      };
+    }
+    changeAmount = roundCurrency(Math.max(0, rawChangeFor - orderTotal));
+  }
+
   const nextNotes =
     parsed.data.paymentNotes?.trim() || snapshot.payment_notes || null;
   const nowIso = now.toISOString();
+
+  const isLocalOrder = snapshot.delivery_type !== "DELIVERY";
   const shouldConcludeDirectly =
-    snapshot.delivery_type !== "DELIVERY" &&
-    (snapshot.status === "PENDING" ||
-      snapshot.status === "PREPARING" ||
-      snapshot.status === "READY");
+    isLocalOrder &&
+    (snapshot.status === "READY"
+      ? parsed.data.concludeOrder !== false
+      : snapshot.status === "PENDING" || snapshot.status === "PREPARING"
+      ? parsed.data.concludeOrder === true
+      : false);
 
   const updatedOrder = await repo.markOrderPaid(orderId, {
     payment_method: parsed.data.paymentMethod,
     payment_status: "PAID",
     paid_at: nowIso,
     payment_notes: nextNotes,
+    change_for: parsed.data.paymentMethod === "CASH" ? rawChangeFor : null,
     cash_register_id: openCashRegisterId,
     ...(shouldConcludeDirectly
       ? { status: "CONCLUDED" as const, delivered_at: nowIso }
       : {}),
   });
 
+  let queuedJob: { id: string } | null = null;
+  if (parsed.data.autoPrintReceipt === true && repo.enqueuePrintJob) {
+    queuedJob = await repo.enqueuePrintJob({
+      orderId,
+      receiptType: "customer",
+      requestedBy: options?.requestedBy ?? null,
+    });
+  }
+
   return {
     ok: true,
     status: 200,
-    data: { order: updatedOrder },
+    data: {
+      order: updatedOrder,
+      changeAmount,
+      printJobId: queuedJob?.id ?? null,
+      printQueued: Boolean(queuedJob?.id),
+    },
   };
 }

@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireStaffApi } from "@/lib/auth/server-admin";
+import { requireAdminApi } from "@/lib/auth/server-admin";
 import { recordCashMovementService } from "@/lib/domain/cash-register";
 import { SupabaseCashRegisterRepository } from "@/lib/orders/supabase-cash-register-repository";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const auth = await requireStaffApi();
+  const auth = await requireAdminApi();
   if (!auth.ok) return auth.response;
 
   let rawBody: unknown;
