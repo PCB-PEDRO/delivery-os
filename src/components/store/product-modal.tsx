@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Image from "next/image";
-import { AlertCircle, Check, Minus, Plus, Search, X } from "lucide-react";
+import { AlertCircle, Check, Flame, Minus, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,11 +17,13 @@ import {
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import { useCartStore } from "@/lib/store/cart-store";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
   AddonGroupWithItems,
   AddonItem,
+  NightlyOfferConfig,
   ProductWithAddons,
   SelectedAddon,
 } from "@/types/database";
@@ -30,6 +32,7 @@ interface ProductModalProps {
   product: ProductWithAddons | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  nightlyOffer?: NightlyOfferConfig | null;
 }
 
 function getGroupRuleLabel(group: AddonGroupWithItems): string {
@@ -51,6 +54,7 @@ export function ProductModal({
   product,
   open,
   onOpenChange,
+  nightlyOffer,
 }: ProductModalProps) {
   const addItem = useCartStore((state) => state.addItem);
 
@@ -74,6 +78,7 @@ export function ProductModal({
     return null;
   }
 
+  const pricing = resolveProductPricing(product, nightlyOffer);
   const displayPrice = getProductDisplayPrice(product);
   const validation = validateAddonSelections(product.addon_groups, selections);
 
@@ -98,7 +103,7 @@ export function ProductModal({
   }
 
   const { unitPrice, totalPrice } = calculateItemPrice({
-    basePrice: product.base_price,
+    basePrice: pricing.effectiveBasePrice,
     selectedAddons: selectedAddonsList,
     quantity,
     addonGroups: product.addon_groups,
@@ -144,8 +149,8 @@ export function ProductModal({
     addItem({
       product_id: product.id,
       product_name: product.name,
-      product_image: product.image_url,
-      base_price: product.base_price,
+      product_image: pricing.displayImageUrl,
+      base_price: pricing.effectiveBasePrice,
       quantity,
       selected_addons: selectedAddonsList,
       unit_price: unitPrice,
@@ -154,7 +159,7 @@ export function ProductModal({
     onOpenChange(false);
   };
 
-  const hasImage = Boolean(product.image_url);
+  const hasImage = Boolean(pricing.displayImageUrl);
 
   return (
     <BottomSheetModal
@@ -186,11 +191,17 @@ export function ProductModal({
             className="hidden md:relative md:block md:col-span-5 md:h-full md:w-full md:overflow-hidden md:border-r"
           >
             <Image
-              src={product.image_url}
+              src={pricing.displayImageUrl}
               alt={product.name}
               fill
               className="object-cover object-center"
             />
+            {pricing.isNightlyOffer ? (
+              <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm">
+                <Flame className="h-3.5 w-3.5" />
+                {pricing.badgeText} • -{pricing.discountPercent}%
+              </span>
+            ) : null}
           </div>
         ) : null}
 
@@ -239,11 +250,17 @@ export function ProductModal({
                 }}
               >
                 <Image
-                  src={product.image_url}
+                  src={pricing.displayImageUrl}
                   alt={product.name}
                   fill
                   className="object-cover object-center"
                 />
+                {pricing.isNightlyOffer ? (
+                  <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm">
+                    <Flame className="h-3.5 w-3.5" />
+                    {pricing.badgeText} • -{pricing.discountPercent}%
+                  </span>
+                ) : null}
               </div>
             ) : null}
 
@@ -254,15 +271,33 @@ export function ProductModal({
                   {product.description}
                 </p>
               ) : null}
-              <p
-                className={`${
-                  product.description ? "mt-2.5" : ""
-                } text-base font-semibold`}
-              >
-                {displayPrice.isStartingFrom
-                  ? `A partir de ${formatBRL(displayPrice.price)}`
-                  : formatBRL(displayPrice.price)}
-              </p>
+              {pricing.isNightlyOffer ? (
+                <div
+                  className={`${
+                    product.description ? "mt-2.5" : ""
+                  } flex flex-wrap items-baseline gap-2`}
+                >
+                  <span className="text-sm text-zinc-400 line-through">
+                    {formatBRL(pricing.originalBasePrice)}
+                  </span>
+                  <span className="text-lg font-bold text-emerald-600">
+                    {formatBRL(pricing.effectiveBasePrice)}
+                  </span>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                    -{pricing.discountPercent}%
+                  </span>
+                </div>
+              ) : (
+                <p
+                  className={`${
+                    product.description ? "mt-2.5" : ""
+                  } text-base font-semibold`}
+                >
+                  {displayPrice.isStartingFrom
+                    ? `A partir de ${formatBRL(displayPrice.price)}`
+                    : formatBRL(displayPrice.price)}
+                </p>
+              )}
             </div>
 
             {/* Addon Groups */}

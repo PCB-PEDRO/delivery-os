@@ -7,6 +7,7 @@ import {
   CopyPlus,
   Download,
   Edit2,
+  Flame,
   Layers,
   Loader2,
   Package,
@@ -19,6 +20,7 @@ import {
 import { ApplyAddonGroupModal } from "@/components/admin/apply-addon-group-modal";
 import { ImportAddonGroupsModal } from "@/components/admin/import-addon-groups-modal";
 import { MenuQrModal } from "@/components/admin/menu-qr-modal";
+import { NightlyOfferModal } from "@/components/admin/nightly-offer-modal";
 import type { ApplyAddonGroupSummary } from "@/lib/domain/addon-group-replication";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,6 +36,10 @@ import {
   kgToGrams,
   type InventoryMovementInputUnit,
 } from "@/lib/domain/inventory";
+import {
+  findActiveNightlyOfferProduct,
+  resolveProductPricing,
+} from "@/lib/domain/nightly-offer";
 import { compressImageToWebpInBrowser } from "@/lib/utils/client-image-optimizer";
 import { formatBRL } from "@/lib/utils/currency";
 import type {
@@ -43,6 +49,7 @@ import type {
   Category,
   InventoryItem,
   InventoryUnitType,
+  NightlyOfferConfig,
   Product,
   ProductInventoryRecipe,
   UserRole,
@@ -58,6 +65,11 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
   const [products, setProducts] = React.useState<Product[]>([]);
   const [addonGroups, setAddonGroups] = React.useState<AddonGroup[]>([]);
   const [addonItems, setAddonItems] = React.useState<AddonItem[]>([]);
+  const [nightlyOffer, setNightlyOffer] =
+    React.useState<NightlyOfferConfig | null>(null);
+  const [nightlyOfferModalOpen, setNightlyOfferModalOpen] =
+    React.useState(false);
+  const [togglingNightlyOffer, setTogglingNightlyOffer] = React.useState(false);
   const [inventoryItems, setInventoryItems] = React.useState<InventoryItem[]>([]);
   const [productRecipes, setProductRecipes] = React.useState<
     ProductInventoryRecipe[]
@@ -158,6 +170,10 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       setProducts(data.products ?? []);
       setAddonGroups(data.addonGroups ?? []);
       setAddonItems(data.addonItems ?? []);
+      setNightlyOffer(
+        (data as { nightlyOffer?: NightlyOfferConfig | null }).nightlyOffer ??
+          null
+      );
 
       if (!isAttendant) {
         try {
@@ -182,6 +198,38 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
       setLoading(false);
     }
   }, [isAttendant]);
+
+  const disableNightlyOffer = async () => {
+    if (togglingNightlyOffer) return;
+    setTogglingNightlyOffer(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/nightly-offer", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: false }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        nightlyOffer?: NightlyOfferConfig;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(body.error ?? "Não foi possível desativar a Oferta da Noite.");
+        return;
+      }
+      setNightlyOffer(body.nightlyOffer ?? null);
+      setFeedbackMessage("Oferta da Noite desativada.");
+    } catch {
+      setError("Erro de conexão ao desativar a Oferta da Noite.");
+    } finally {
+      setTogglingNightlyOffer(false);
+    }
+  };
+
+  const activeNightlyOffer = React.useMemo(
+    () => findActiveNightlyOfferProduct(products, nightlyOffer),
+    [products, nightlyOffer]
+  );
 
   React.useEffect(() => {
     loadMenu();
@@ -909,6 +957,83 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         </div>
       ) : null}
 
+      {/* Nightly Offer Quick Card */}
+      <section className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50/90 via-white to-white p-4 shadow-xs">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            {activeNightlyOffer?.pricing.displayImageUrl ? (
+              <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-emerald-200 bg-white">
+                <Image
+                  src={activeNightlyOffer.pricing.displayImageUrl}
+                  alt={activeNightlyOffer.product.name}
+                  fill
+                  className="object-cover"
+                />
+              </div>
+            ) : (
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+                <Flame className="h-5 w-5" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-gray-900">
+                <span>Oferta da Noite</span>
+                {activeNightlyOffer ? (
+                  <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                    -{activeNightlyOffer.pricing.discountPercent}%
+                  </span>
+                ) : null}
+              </p>
+              {activeNightlyOffer ? (
+                <p className="truncate text-xs text-gray-700">
+                  Ativa: <strong>{activeNightlyOffer.product.name}</strong> — de{" "}
+                  <span className="text-zinc-400 line-through">
+                    {formatBRL(activeNightlyOffer.pricing.originalBasePrice)}
+                  </span>{" "}
+                  por{" "}
+                  <strong className="text-emerald-600">
+                    {formatBRL(activeNightlyOffer.pricing.effectiveBasePrice)}
+                  </strong>{" "}
+                  (-{activeNightlyOffer.pricing.discountPercent}%)
+                </p>
+              ) : (
+                <p className="text-xs text-gray-500">
+                  Nenhuma oferta ativa hoje.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {!isAttendant ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {activeNightlyOffer ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={togglingNightlyOffer}
+                  onClick={disableNightlyOffer}
+                  className="border-rose-200 text-rose-700 hover:bg-rose-50"
+                >
+                  Desativar
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setNightlyOfferModalOpen(true)}
+                className="bg-emerald-600 text-white hover:bg-emerald-700"
+              >
+                <Flame className="h-3.5 w-3.5" />
+                {activeNightlyOffer
+                  ? "Configurar / Trocar oferta"
+                  : "Configurar oferta"}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
       {/* Categories Strip */}
       <section className="rounded-xl border border-black/10 bg-white p-4 shadow-xs">
         <h2 className="mb-3 text-sm font-semibold text-gray-800">
@@ -1000,13 +1125,32 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold text-gray-900">
-                        {prod.name}
+                      <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-gray-900">
+                        <span>{prod.name}</span>
+                        {resolveProductPricing(prod, nightlyOffer).isNightlyOffer ? (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            <Flame className="h-2.5 w-2.5" />
+                            -{resolveProductPricing(prod, nightlyOffer).discountPercent}%
+                          </span>
+                        ) : null}
                       </p>
                       <p className="text-[11px] text-gray-500">
                         {categoryNameMap.get(prod.category_id) ?? "Sem categoria"}{" "}
                         •{" "}
                         {(() => {
+                          const pricing = resolveProductPricing(prod, nightlyOffer);
+                          if (pricing.isNightlyOffer) {
+                            return (
+                              <>
+                                <span className="text-zinc-400 line-through">
+                                  {formatBRL(pricing.originalBasePrice)}
+                                </span>{" "}
+                                <strong className="text-emerald-600">
+                                  {formatBRL(pricing.effectiveBasePrice)}
+                                </strong>
+                              </>
+                            );
+                          }
                           const prodGroups = addonGroups
                             .filter((g) => g.product_id === prod.id)
                             .map((g) => ({
@@ -2236,6 +2380,16 @@ export function MenuManager({ userRole = "ADMIN" }: MenuManagerProps) {
         onImported={async (message) => {
           setFeedbackMessage(message);
           await loadMenu();
+        }}
+      />
+      <NightlyOfferModal
+        open={nightlyOfferModalOpen}
+        onOpenChange={setNightlyOfferModalOpen}
+        products={products}
+        currentOffer={nightlyOffer}
+        onSaved={(nextOffer) => {
+          setNightlyOffer(nextOffer);
+          setFeedbackMessage("Oferta da Noite atualizada com sucesso!");
         }}
       />
       <MenuQrModal open={qrModalOpen} onOpenChange={setQrModalOpen} />

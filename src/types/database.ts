@@ -39,6 +39,14 @@ export interface OpeningHourSlot {
 export type PaymentMethod = "PIX" | "CARD_ON_DELIVERY" | "CASH";
 export type DeliveryType = "DELIVERY" | "PICKUP" | "DINE_IN";
 
+export interface NightlyOfferConfig {
+  enabled: boolean;
+  product_id: string | null;
+  promo_price: number | null;
+  promo_image_url: string | null;
+  badge_text: string;
+}
+
 export interface FeaturesConfig {
   enable_delivery: boolean;
   enable_pickup: boolean;
@@ -47,6 +55,7 @@ export interface FeaturesConfig {
   require_courier_on_dispatch: boolean;
   enable_waiter_ready_alert: boolean;
   auto_accept_orders: boolean;
+  nightly_offer?: NightlyOfferConfig;
   payment_methods: PaymentMethod[];
   card_brands: string[];
   pix_key: string;

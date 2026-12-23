@@ -10,6 +10,7 @@ import {
   validateChangeFor,
   validateCoupon,
 } from "@/lib/domain/checkout";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import { isStoreCurrentlyOpen } from "@/lib/domain/store-hours";
 import { roundCurrency } from "@/lib/utils/currency";
 import {
@@ -158,6 +159,7 @@ export async function createOrderServerSide(
   const dbProducts = await repo.getProductsWithAddonsByIds(uniqueProductIds);
   const productMap = new Map(dbProducts.map((p) => [p.id, p]));
 
+  const nightlyOffer = settings.features_json.nightly_offer ?? null;
   const persistedItems: PersistedOrderItem[] = [];
   const summaryCartItems: CartItem[] = [];
 
@@ -246,8 +248,9 @@ export async function createOrderServerSide(
       };
     }
 
+    const pricing = resolveProductPricing(dbProduct, nightlyOffer);
     const { unitPrice, totalPrice } = calculateItemPrice({
-      basePrice: Number(dbProduct.base_price),
+      basePrice: pricing.effectiveBasePrice,
       selectedAddons,
       quantity: reqItem.quantity,
       addonGroups: dbProduct.addon_groups,
@@ -268,8 +271,8 @@ export async function createOrderServerSide(
       cartItemId: dbProduct.id,
       product_id: dbProduct.id,
       product_name: dbProduct.name,
-      product_image: dbProduct.image_url,
-      base_price: Number(dbProduct.base_price),
+      product_image: pricing.displayImageUrl,
+      base_price: pricing.effectiveBasePrice,
       quantity: reqItem.quantity,
       selected_addons: selectedAddons,
       unit_price: unitPrice,

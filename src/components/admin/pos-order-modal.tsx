@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   Clock3,
   CreditCard,
+  Flame,
   Lock,
   Minus,
   Plus,
@@ -30,6 +31,7 @@ import {
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
 import { formatPhoneDisplay } from "@/lib/domain/customers";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   AddonGroup,
@@ -38,6 +40,7 @@ import type {
   Category,
   Customer,
   Neighborhood,
+  NightlyOfferConfig,
   OrderPaymentMethod,
   PaymentMethod,
   Product,
@@ -78,6 +81,8 @@ export function PosOrderModal({
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [products, setProducts] = React.useState<ProductWithAddons[]>([]);
+  const [nightlyOffer, setNightlyOffer] =
+    React.useState<NightlyOfferConfig | null>(null);
   const [neighborhoods, setNeighborhoods] = React.useState<Neighborhood[]>([]);
 
   const [search, setSearch] = React.useState("");
@@ -145,6 +150,7 @@ export function PosOrderModal({
         products?: Product[];
         addonGroups?: AddonGroup[];
         addonItems?: AddonItem[];
+        nightlyOffer?: NightlyOfferConfig | null;
       };
       const neighBody = neighRes.ok
         ? ((await neighRes.json()) as { neighborhoods?: Neighborhood[] })
@@ -177,6 +183,7 @@ export function PosOrderModal({
 
       setCategories(activeCategories);
       setProducts(composedProducts);
+      setNightlyOffer(menuBody.nightlyOffer ?? null);
       setNeighborhoods(activeNeighborhoods);
       if (activeNeighborhoods.length > 0) {
         setNeighborhoodId((prev) => prev || activeNeighborhoods[0].id);
@@ -336,6 +343,7 @@ export function PosOrderModal({
             };
           });
         }
+        const pricing = resolveProductPricing(product, nightlyOffer);
         return [
           ...prev,
           {
@@ -343,8 +351,8 @@ export function PosOrderModal({
             product,
             quantity: 1,
             selectedAddons: [],
-            unitPrice: Number(product.base_price),
-            totalPrice: Number(product.base_price),
+            unitPrice: pricing.effectiveBasePrice,
+            totalPrice: pricing.effectiveBasePrice,
             notes: "",
           },
         ];
@@ -386,8 +394,9 @@ export function PosOrderModal({
       }
     }
 
+    const pricing = resolveProductPricing(addonModalProduct, nightlyOffer);
     const { unitPrice, totalPrice } = calculateItemPrice({
-      basePrice: Number(addonModalProduct.base_price),
+      basePrice: pricing.effectiveBasePrice,
       selectedAddons,
       quantity: addonQty,
       addonGroups: addonModalProduct.addon_groups,
@@ -643,6 +652,7 @@ export function PosOrderModal({
                 ) : (
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                     {filteredProducts.map((product) => {
+                      const pricing = resolveProductPricing(product, nightlyOffer);
                       const hasAddons = product.addon_groups.some(
                         (g) => g.items.length > 0
                       );
@@ -651,13 +661,23 @@ export function PosOrderModal({
                           key={product.id}
                           type="button"
                           onClick={() => handleProductClick(product)}
-                          className="flex flex-col justify-between rounded-lg border border-black/10 bg-white p-3 text-left shadow-xs transition hover:border-zinc-900 hover:bg-amber-50/40 active:scale-[0.99] cursor-pointer"
+                          className={`flex flex-col justify-between rounded-lg border bg-white p-3 text-left shadow-xs transition hover:border-zinc-900 hover:bg-amber-50/40 active:scale-[0.99] cursor-pointer ${
+                            pricing.isNightlyOffer
+                              ? "border-emerald-400 ring-1 ring-emerald-200"
+                              : "border-black/10"
+                          }`}
                         >
                           <div>
                             <p className="line-clamp-2 text-xs font-semibold text-gray-900">
                               {product.name}
                             </p>
                             <div className="mt-1 flex flex-wrap gap-1">
+                              {pricing.isNightlyOffer ? (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  <Flame className="h-2.5 w-2.5" />-
+                                  {pricing.discountPercent}%
+                                </span>
+                              ) : null}
                               {hasAddons ? (
                                 <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
                                   + Adicionais
@@ -671,16 +691,27 @@ export function PosOrderModal({
                             </div>
                           </div>
                           <div className="mt-2.5 flex items-center justify-between">
-                            {(() => {
-                              const display = getProductDisplayPrice(product);
-                              return (
-                                <span className="text-sm font-bold text-zinc-900">
-                                  {display.isStartingFrom
-                                    ? `A partir de ${formatBRL(display.price)}`
-                                    : formatBRL(display.price)}
+                            {pricing.isNightlyOffer ? (
+                              <div className="flex flex-col leading-tight">
+                                <span className="text-[10px] text-zinc-400 line-through">
+                                  {formatBRL(pricing.originalBasePrice)}
                                 </span>
-                              );
-                            })()}
+                                <span className="text-sm font-bold text-emerald-600">
+                                  {formatBRL(pricing.effectiveBasePrice)}
+                                </span>
+                              </div>
+                            ) : (
+                              (() => {
+                                const display = getProductDisplayPrice(product);
+                                return (
+                                  <span className="text-sm font-bold text-zinc-900">
+                                    {display.isStartingFrom
+                                      ? `A partir de ${formatBRL(display.price)}`
+                                      : formatBRL(display.price)}
+                                  </span>
+                                );
+                              })()
+                            )}
                             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 text-zinc-800">
                               <Plus className="h-3.5 w-3.5" />
                             </span>
@@ -702,6 +733,22 @@ export function PosOrderModal({
                       </h4>
                       <p className="text-xs text-gray-500">
                         {(() => {
+                          const pricing = resolveProductPricing(
+                            addonModalProduct,
+                            nightlyOffer
+                          );
+                          if (pricing.isNightlyOffer) {
+                            return (
+                              <span className="flex items-baseline gap-1.5">
+                                <span className="text-zinc-400 line-through">
+                                  {formatBRL(pricing.originalBasePrice)}
+                                </span>
+                                <span className="font-bold text-emerald-600">
+                                  {formatBRL(pricing.effectiveBasePrice)}
+                                </span>
+                              </span>
+                            );
+                          }
                           const display = getProductDisplayPrice(addonModalProduct);
                           return display.isStartingFrom
                             ? `A partir de ${formatBRL(display.price)}`
@@ -724,7 +771,10 @@ export function PosOrderModal({
                       selections={addonSelections}
                       validation={addonValidation}
                       onChange={setAddonSelections}
-                      productBasePrice={Number(addonModalProduct.base_price)}
+                      productBasePrice={
+                        resolveProductPricing(addonModalProduct, nightlyOffer)
+                          .effectiveBasePrice
+                      }
                     />
 
                     <div>

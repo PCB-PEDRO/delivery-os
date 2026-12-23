@@ -1,7 +1,12 @@
+import {
+  DEFAULT_NIGHTLY_OFFER_BADGE,
+  DEFAULT_NIGHTLY_OFFER_CONFIG,
+} from "@/lib/domain/nightly-offer";
 import { getContrastTextColor } from "@/lib/utils/theme";
 import type {
   FeaturesConfig,
   ManualOverride,
+  NightlyOfferConfig,
   OpeningHourSlot,
   PaymentMethod,
   PromoBanner,
@@ -40,6 +45,7 @@ export const DEFAULT_FEATURES_CONFIG: FeaturesConfig = {
   require_courier_on_dispatch: true,
   enable_waiter_ready_alert: false,
   auto_accept_orders: false,
+  nightly_offer: { ...DEFAULT_NIGHTLY_OFFER_CONFIG },
   payment_methods: ["PIX", "CARD_ON_DELIVERY", "CASH"],
   card_brands: ["Visa", "Mastercard", "Elo", "Hipercard"],
   pix_key: "",
@@ -312,6 +318,47 @@ function normalizePaymentMethods(value: unknown): PaymentMethod[] {
     : [...DEFAULT_FEATURES_CONFIG.payment_methods];
 }
 
+function normalizeNightlyOfferConfig(value: unknown): NightlyOfferConfig {
+  if (!value || typeof value !== "object") {
+    return { ...DEFAULT_NIGHTLY_OFFER_CONFIG };
+  }
+  const rec = value as Record<string, unknown>;
+  const rawProductId =
+    typeof rec.product_id === "string" && rec.product_id.trim().length > 0
+      ? rec.product_id.trim()
+      : null;
+
+  let promoPrice: number | null = null;
+  if (rec.promo_price !== null && rec.promo_price !== undefined && rec.promo_price !== "") {
+    const parsed = Number(rec.promo_price);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      promoPrice = Math.round(parsed * 100) / 100;
+    }
+  }
+
+  let promoImageUrl: string | null = null;
+  if (
+    typeof rec.promo_image_url === "string" &&
+    rec.promo_image_url.trim().length > 0 &&
+    isSafeAssetUrl(rec.promo_image_url.trim())
+  ) {
+    promoImageUrl = rec.promo_image_url.trim();
+  }
+
+  const badgeText =
+    typeof rec.badge_text === "string" && rec.badge_text.trim().length > 0
+      ? rec.badge_text.trim().slice(0, 32)
+      : DEFAULT_NIGHTLY_OFFER_BADGE;
+
+  return {
+    enabled: Boolean(rec.enabled) && Boolean(rawProductId) && promoPrice !== null,
+    product_id: rawProductId,
+    promo_price: promoPrice,
+    promo_image_url: promoImageUrl,
+    badge_text: badgeText,
+  };
+}
+
 function normalizeFeaturesConfig(value: unknown): FeaturesConfig {
   const rec = (value && typeof value === "object" ? value : {}) as Record<
     string,
@@ -346,6 +393,7 @@ function normalizeFeaturesConfig(value: unknown): FeaturesConfig {
       rec.auto_accept_orders !== undefined
         ? Boolean(rec.auto_accept_orders)
         : DEFAULT_FEATURES_CONFIG.auto_accept_orders,
+    nightly_offer: normalizeNightlyOfferConfig(rec.nightly_offer),
     payment_methods: normalizePaymentMethods(rec.payment_methods),
     card_brands: Array.isArray(rec.card_brands)
       ? rec.card_brands.map((b) => String(b)).filter(Boolean)
@@ -387,6 +435,9 @@ export function normalizeStoreSettings(
       },
       features_json: {
         ...fallback.features_json,
+        nightly_offer: fallback.features_json.nightly_offer
+          ? { ...fallback.features_json.nightly_offer }
+          : { ...DEFAULT_NIGHTLY_OFFER_CONFIG },
         payment_methods: [...fallback.features_json.payment_methods],
         card_brands: [...fallback.features_json.card_brands],
       },

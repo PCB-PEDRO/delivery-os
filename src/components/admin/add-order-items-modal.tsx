@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Lock, Minus, Plus, Printer, Search, Trash2, X } from "lucide-react";
+import { Flame, Lock, Minus, Plus, Printer, Search, Trash2, X } from "lucide-react";
 import type { OrderWithItems } from "@/app/api/admin/orders/route";
 import { AdminAddonGroupsPicker } from "@/components/admin/admin-addon-groups-picker";
 import { Button } from "@/components/ui/button";
@@ -16,12 +16,14 @@ import {
   validateAddonSelections,
   type AddonSelectionsMap,
 } from "@/lib/domain/addons";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import { formatBRL, roundCurrency } from "@/lib/utils/currency";
 import type {
   AddonGroup,
   AddonGroupWithItems,
   AddonItem,
   Category,
+  NightlyOfferConfig,
   Product,
   ProductWithAddons,
   SelectedAddon,
@@ -67,6 +69,8 @@ export function AddOrderItemsModal({
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [products, setProducts] = React.useState<ProductWithAddons[]>([]);
+  const [nightlyOffer, setNightlyOffer] =
+    React.useState<NightlyOfferConfig | null>(null);
 
   const [search, setSearch] = React.useState("");
   const [selectedCategoryId, setSelectedCategoryId] = React.useState("ALL");
@@ -93,6 +97,7 @@ export function AddOrderItemsModal({
         products?: Product[];
         addonGroups?: AddonGroup[];
         addonItems?: AddonItem[];
+        nightlyOffer?: NightlyOfferConfig | null;
       };
 
       const activeCats = (body.categories ?? []).filter((c) => c.active);
@@ -115,6 +120,7 @@ export function AddOrderItemsModal({
 
       setCategories(activeCats);
       setProducts(composed);
+      setNightlyOffer(body.nightlyOffer ?? null);
       setCatalogLoaded(true);
     } catch {
       setError("Não foi possível carregar o cardápio.");
@@ -168,6 +174,7 @@ export function AddOrderItemsModal({
             };
           });
         }
+        const pricing = resolveProductPricing(product, nightlyOffer);
         return [
           ...prev,
           {
@@ -175,8 +182,8 @@ export function AddOrderItemsModal({
             product,
             quantity: 1,
             selectedAddons: [],
-            unitPrice: Number(product.base_price),
-            totalPrice: Number(product.base_price),
+            unitPrice: pricing.effectiveBasePrice,
+            totalPrice: pricing.effectiveBasePrice,
             notes: "",
           },
         ];
@@ -218,8 +225,9 @@ export function AddOrderItemsModal({
       }
     }
 
+    const pricing = resolveProductPricing(addonModalProduct, nightlyOffer);
     const { unitPrice, totalPrice } = calculateItemPrice({
-      basePrice: Number(addonModalProduct.base_price),
+      basePrice: pricing.effectiveBasePrice,
       selectedAddons,
       quantity: addonQty,
       addonGroups: addonModalProduct.addon_groups,
@@ -393,33 +401,59 @@ export function AddOrderItemsModal({
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {filteredProducts.map((product) => (
-                      <button
-                        key={product.id}
-                        type="button"
-                        onClick={() => handleProductClick(product)}
-                        className="flex flex-col justify-between rounded-lg border border-black/10 bg-white p-3 text-left shadow-xs hover:border-zinc-900 cursor-pointer"
-                      >
-                        <p className="line-clamp-2 text-xs font-semibold text-gray-900">
-                          {product.name}
-                        </p>
-                        <div className="mt-2 flex items-center justify-between">
-                          {(() => {
-                            const display = getProductDisplayPrice(product);
-                            return (
-                              <span className="text-sm font-bold text-zinc-900">
-                                {display.isStartingFrom
-                                  ? `A partir de ${formatBRL(display.price)}`
-                                  : formatBRL(display.price)}
+                    {filteredProducts.map((product) => {
+                      const pricing = resolveProductPricing(product, nightlyOffer);
+                      return (
+                        <button
+                          key={product.id}
+                          type="button"
+                          onClick={() => handleProductClick(product)}
+                          className={`flex flex-col justify-between rounded-lg border bg-white p-3 text-left shadow-xs hover:border-zinc-900 cursor-pointer ${
+                            pricing.isNightlyOffer
+                              ? "border-emerald-400 ring-1 ring-emerald-200"
+                              : "border-black/10"
+                          }`}
+                        >
+                          <div>
+                            <p className="line-clamp-2 text-xs font-semibold text-gray-900">
+                              {product.name}
+                            </p>
+                            {pricing.isNightlyOffer ? (
+                              <span className="mt-1 inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                <Flame className="h-2.5 w-2.5" />-
+                                {pricing.discountPercent}%
                               </span>
-                            );
-                          })()}
-                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 text-zinc-800">
-                            <Plus className="h-3.5 w-3.5" />
-                          </span>
-                        </div>
-                      </button>
-                    ))}
+                            ) : null}
+                          </div>
+                          <div className="mt-2 flex items-center justify-between">
+                            {pricing.isNightlyOffer ? (
+                              <div className="flex flex-col leading-tight">
+                                <span className="text-[10px] text-zinc-400 line-through">
+                                  {formatBRL(pricing.originalBasePrice)}
+                                </span>
+                                <span className="text-sm font-bold text-emerald-600">
+                                  {formatBRL(pricing.effectiveBasePrice)}
+                                </span>
+                              </div>
+                            ) : (
+                              (() => {
+                                const display = getProductDisplayPrice(product);
+                                return (
+                                  <span className="text-sm font-bold text-zinc-900">
+                                    {display.isStartingFrom
+                                      ? `A partir de ${formatBRL(display.price)}`
+                                      : formatBRL(display.price)}
+                                  </span>
+                                );
+                              })()
+                            )}
+                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-100 text-zinc-800">
+                              <Plus className="h-3.5 w-3.5" />
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -433,6 +467,22 @@ export function AddOrderItemsModal({
                       </h4>
                       <p className="text-xs text-gray-500">
                         {(() => {
+                          const pricing = resolveProductPricing(
+                            addonModalProduct,
+                            nightlyOffer
+                          );
+                          if (pricing.isNightlyOffer) {
+                            return (
+                              <span className="flex items-baseline gap-1.5">
+                                <span className="text-zinc-400 line-through">
+                                  {formatBRL(pricing.originalBasePrice)}
+                                </span>
+                                <span className="font-bold text-emerald-600">
+                                  {formatBRL(pricing.effectiveBasePrice)}
+                                </span>
+                              </span>
+                            );
+                          }
                           const display = getProductDisplayPrice(addonModalProduct);
                           return display.isStartingFrom
                             ? `A partir de ${formatBRL(display.price)}`
@@ -455,7 +505,10 @@ export function AddOrderItemsModal({
                       selections={addonSelections}
                       validation={addonValidation}
                       onChange={setAddonSelections}
-                      productBasePrice={Number(addonModalProduct.base_price)}
+                      productBasePrice={
+                        resolveProductPricing(addonModalProduct, nightlyOffer)
+                          .effectiveBasePrice
+                      }
                     />
 
                     <Input

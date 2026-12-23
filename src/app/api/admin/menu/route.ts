@@ -5,8 +5,10 @@ import {
   applyLinkedProductAvailability,
   evaluateMenuStockAvailability,
 } from "@/lib/domain/inventory";
+import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { isMissingTableError } from "@/lib/orders/supabase-order-repository";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import type {
   AddonGroup,
   AddonInventoryRecipe,
@@ -16,32 +18,52 @@ import type {
   ProductInventoryRecipe,
 } from "@/types/database";
 
+async function safeQuerySettingsRow(admin: ReturnType<typeof createAdminClient>) {
+  try {
+    return await queryCanonicalStoreSettingsRow(
+      admin as unknown as Parameters<typeof queryCanonicalStoreSettingsRow>[0],
+      "features_json"
+    );
+  } catch {
+    return { data: null, error: null };
+  }
+}
+
 export async function GET() {
   const auth = await requireStaffApi();
   if (!auth.ok) return auth.response;
 
   const admin = createAdminClient();
 
-  const [catRes, prodRes, grpRes, itemRes, invRes, prodRecRes, addonRecRes] =
-    await Promise.all([
-      admin
-        .from("categories")
-        .select("*")
-        .order("sort_order", { ascending: true }),
-      admin.from("products").select("*").order("name", { ascending: true }),
-      admin
-        .from("addon_groups")
-        .select("*")
-        .order("sort_order", { ascending: true }),
-      admin.from("addon_items").select("*").order("name", { ascending: true }),
-      admin.from("inventory_items").select("*"),
-      admin
-        .from("product_inventory_recipes")
-        .select("product_id, inventory_item_id, quantity_consumed"),
-      admin
-        .from("addon_inventory_recipes")
-        .select("addon_item_id, inventory_item_id, quantity_consumed"),
-    ]);
+  const [
+    catRes,
+    prodRes,
+    grpRes,
+    itemRes,
+    invRes,
+    prodRecRes,
+    addonRecRes,
+    settingsRes,
+  ] = await Promise.all([
+    admin
+      .from("categories")
+      .select("*")
+      .order("sort_order", { ascending: true }),
+    admin.from("products").select("*").order("name", { ascending: true }),
+    admin
+      .from("addon_groups")
+      .select("*")
+      .order("sort_order", { ascending: true }),
+    admin.from("addon_items").select("*").order("name", { ascending: true }),
+    admin.from("inventory_items").select("*"),
+    admin
+      .from("product_inventory_recipes")
+      .select("product_id, inventory_item_id, quantity_consumed"),
+    admin
+      .from("addon_inventory_recipes")
+      .select("addon_item_id, inventory_item_id, quantity_consumed"),
+    safeQuerySettingsRow(admin),
+  ]);
 
   const firstError =
     catRes.error ?? prodRes.error ?? grpRes.error ?? itemRes.error;
@@ -152,6 +174,9 @@ export async function GET() {
     });
   }
 
+  const nightlyOffer =
+    normalizeStoreSettings(settingsRes?.data).features_json.nightly_offer ?? null;
+
   return NextResponse.json(
     {
       categories: (catRes.data ?? []).map((c) => ({
@@ -161,6 +186,7 @@ export async function GET() {
       products,
       addonGroups,
       addonItems,
+      nightlyOffer,
     },
     {
       headers: {

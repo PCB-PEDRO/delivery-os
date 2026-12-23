@@ -210,6 +210,61 @@ export const couponSchema = z
     }
   });
 
+export const nightlyOfferConfigSchema = z.object({
+  enabled: z.boolean(),
+  product_id: z.string().uuid("Produto inválido.").nullable().default(null),
+  promo_price: z
+    .number()
+    .positive("O valor promocional deve ser maior que zero.")
+    .nullable()
+    .default(null),
+  promo_image_url: z
+    .string()
+    .trim()
+    .max(500, "URL de imagem muito longa.")
+    .refine(
+      isSafeAssetUrl,
+      "URL de imagem inválida. Use um caminho interno (/...) ou endereço http(s)://."
+    )
+    .nullable()
+    .default(null),
+  badge_text: z
+    .string()
+    .trim()
+    .max(32, "O rótulo da oferta deve ter no máximo 32 caracteres.")
+    .default("Oferta da Noite"),
+});
+
+export const nightlyOfferMutationSchema = z.object({
+  enabled: z.boolean(),
+  product_id: z.string().trim().nullable().optional().default(null),
+  promo_price: z
+    .union([z.number(), z.null()])
+    .optional()
+    .default(null)
+    .refine(
+      (val) => val === null || (Number.isFinite(val) && val > 0),
+      "Informe um valor promocional maior que zero."
+    ),
+  promo_image_url: z
+    .string()
+    .trim()
+    .max(500, "URL de imagem muito longa.")
+    .refine(
+      isSafeAssetUrl,
+      "URL de imagem inválida. Use um caminho interno (/...) ou endereço http(s)://."
+    )
+    .nullable()
+    .optional()
+    .default(null),
+  badge_text: z
+    .string()
+    .trim()
+    .max(32, "O rótulo da oferta deve ter no máximo 32 caracteres.")
+    .optional()
+    .default("Oferta da Noite"),
+});
+
 export const storeSettingsUpdateSchema = z
   .object({
     name: z.string().trim().min(2, "Nome da loja obrigatório.").max(100),
@@ -283,6 +338,7 @@ export const storeSettingsUpdateSchema = z
       require_courier_on_dispatch: z.boolean().default(true),
       enable_waiter_ready_alert: z.boolean().default(false),
       auto_accept_orders: z.boolean().default(false),
+      nightly_offer: nightlyOfferConfigSchema.optional(),
       payment_methods: z
         .array(z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]))
         .min(1, "Selecione ao menos 1 forma de pagamento."),
@@ -379,6 +435,7 @@ export const storeSettingsPatchSchema = z
         require_courier_on_dispatch: z.boolean(),
         enable_waiter_ready_alert: z.boolean(),
         auto_accept_orders: z.boolean(),
+        nightly_offer: nightlyOfferConfigSchema,
         payment_methods: z
           .array(z.enum(["PIX", "CARD_ON_DELIVERY", "CASH"]))
           .min(1, "Selecione ao menos 1 forma de pagamento."),

@@ -12,11 +12,14 @@ import {
   type OrderItemForInventory,
 } from "@/lib/domain/inventory";
 import { isOrderOpenForItemAppend } from "@/lib/domain/order-status";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
+import { normalizeStoreSettings } from "@/lib/domain/store-settings";
 import { safeDeductInventoryForOrderItems } from "@/lib/orders/inventory-service";
 import { getOpenCashRegisterStatusServer } from "@/lib/orders/supabase-cash-register-repository";
 import { safeUpsertCustomerFromOrder } from "@/lib/orders/supabase-customer-repository";
 import type { PersistedOrderItem } from "@/lib/orders/types";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { queryCanonicalStoreSettingsRow } from "@/lib/supabase/store-settings";
 import { roundCurrency } from "@/lib/utils/currency";
 import { sanitizePhoneDigits } from "@/lib/utils/whatsapp";
 import type {
@@ -24,6 +27,7 @@ import type {
   AddonGroup,
   AddonItem,
   Neighborhood,
+  NightlyOfferConfig,
   Order,
   OrderDeliveryType,
   OrderItem,
@@ -192,6 +196,7 @@ export interface AppendOrderItemsPersistenceResult {
 
 export interface PosOrderRepository {
   getOpenCashRegisterId(): Promise<string | null>;
+  getNightlyOffer?(): Promise<NightlyOfferConfig | null>;
   getProductsWithAddonsByIds(ids: string[]): Promise<ProductWithAddons[]>;
   getNeighborhoodById(id: string): Promise<Neighborhood | null>;
   insertPosOrder(input: PersistPosOrderInput): Promise<{
@@ -238,6 +243,17 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
   async getOpenCashRegisterId(): Promise<string | null> {
     const status = await getOpenCashRegisterStatusServer();
     return status.isOpen ? status.openCashRegisterId : null;
+  }
+
+  async getNightlyOffer(): Promise<NightlyOfferConfig | null> {
+    const { data, error } = await queryCanonicalStoreSettingsRow(
+      this.client as unknown as Parameters<
+        typeof queryCanonicalStoreSettingsRow
+      >[0],
+      "features_json"
+    );
+    if (error || !data) return null;
+    return normalizeStoreSettings(data).features_json.nightly_offer ?? null;
   }
 
   async getProductsWithAddonsByIds(
@@ -672,7 +688,7 @@ export class SupabasePosOrderRepository implements PosOrderRepository {
 
 async function resolveValidatedOrderItems(
   items: PosOrderItemInput[],
-  repo: Pick<PosOrderRepository, "getProductsWithAddonsByIds">
+  repo: Pick<PosOrderRepository, "getProductsWithAddonsByIds" | "getNightlyOffer">
 ): Promise<
   | { ok: true; persistedItems: PersistedOrderItem[]; subtotal: number }
   | { ok: false; status: 400; error: string }
@@ -685,6 +701,10 @@ async function resolveValidatedOrderItems(
 
   const persistedItems: PersistedOrderItem[] = [];
   let subtotalAccumulator = 0;
+
+  const nightlyOffer = repo.getNightlyOffer
+    ? await repo.getNightlyOffer().catch(() => null)
+    : null;
 
   for (const reqItem of items) {
     const dbProduct = productMap.get(reqItem.productId);
@@ -770,8 +790,9 @@ async function resolveValidatedOrderItems(
       };
     }
 
+    const pricing = resolveProductPricing(dbProduct, nightlyOffer);
     const { unitPrice, totalPrice } = calculateItemPrice({
-      basePrice: Number(dbProduct.base_price),
+      basePrice: pricing.effectiveBasePrice,
       selectedAddons,
       quantity: reqItem.quantity,
       addonGroups: dbProduct.addon_groups,

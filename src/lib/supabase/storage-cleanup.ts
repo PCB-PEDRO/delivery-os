@@ -17,7 +17,7 @@ export async function isStorageUrlStillReferenced(
     admin.from("products").select("id, image_url").eq("image_url", normalizedTarget),
     admin
       .from("store_settings")
-      .select("id, logo_url, banner_url, favicon_url, theme_json"),
+      .select("id, logo_url, banner_url, favicon_url, theme_json, features_json"),
   ]);
 
   if (!productsRes.error && Array.isArray(productsRes.data)) {
@@ -39,6 +39,12 @@ export async function isStorageUrlStillReferenced(
       if (
         row.theme_json &&
         JSON.stringify(row.theme_json).includes(normalizedTarget)
+      ) {
+        return true;
+      }
+      if (
+        row.features_json &&
+        JSON.stringify(row.features_json).includes(normalizedTarget)
       ) {
         return true;
       }

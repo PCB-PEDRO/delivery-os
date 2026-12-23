@@ -5,6 +5,7 @@ import {
   BellRing,
   ChefHat,
   Clock3,
+  Flame,
   LayoutDashboard,
   Lock,
   Minus,
@@ -44,6 +45,7 @@ import {
   type RealtimeConnectionState,
   type WaiterReadyTrackerState,
 } from "@/lib/domain/kds-realtime";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import {
   formatMaceioTime,
   getOrderStatusLabel,
@@ -57,6 +59,7 @@ import type {
   AddonGroupWithItems,
   AddonItem,
   Category,
+  NightlyOfferConfig,
   OrderPaymentMethod,
   PaymentMethod,
   Product,
@@ -118,6 +121,8 @@ export function WaiterApp({
   // Catalog state
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [products, setProducts] = React.useState<ProductWithAddons[]>([]);
+  const [nightlyOffer, setNightlyOffer] =
+    React.useState<NightlyOfferConfig | null>(null);
   const [loadingMenu, setLoadingMenu] = React.useState(true);
   const [search, setSearch] = React.useState("");
   const [selectedCategoryId, setSelectedCategoryId] = React.useState("ALL");
@@ -181,6 +186,7 @@ export function WaiterApp({
         products?: Product[];
         addonGroups?: AddonGroup[];
         addonItems?: AddonItem[];
+        nightlyOffer?: NightlyOfferConfig | null;
       };
 
       const activeCats = (body.categories ?? []).filter((c) => c.active);
@@ -203,6 +209,7 @@ export function WaiterApp({
 
       setCategories(activeCats);
       setProducts(composed);
+      setNightlyOffer(body.nightlyOffer ?? null);
     } finally {
       setLoadingMenu(false);
     }
@@ -405,6 +412,7 @@ export function WaiterApp({
             };
           });
         }
+        const pricing = resolveProductPricing(product, nightlyOffer);
         return [
           ...prev,
           {
@@ -412,8 +420,8 @@ export function WaiterApp({
             product,
             quantity: 1,
             selectedAddons: [],
-            unitPrice: Number(product.base_price),
-            totalPrice: Number(product.base_price),
+            unitPrice: pricing.effectiveBasePrice,
+            totalPrice: pricing.effectiveBasePrice,
             notes: "",
           },
         ];
@@ -455,8 +463,9 @@ export function WaiterApp({
       }
     }
 
+    const pricing = resolveProductPricing(addonProduct, nightlyOffer);
     const { unitPrice, totalPrice } = calculateItemPrice({
-      basePrice: Number(addonProduct.base_price),
+      basePrice: pricing.effectiveBasePrice,
       selectedAddons,
       quantity: addonQty,
       addonGroups: addonProduct.addon_groups,
@@ -1010,40 +1019,66 @@ export function WaiterApp({
               </p>
             ) : (
               <div className="grid grid-cols-2 gap-2.5">
-                {filteredProducts.map((product) => (
-                  <button
-                    key={product.id}
-                    type="button"
-                    onClick={() => handleProductClick(product)}
-                    className="flex min-h-[88px] flex-col justify-between rounded-xl border border-black/10 bg-white p-3 text-left shadow-xs active:scale-[0.98] cursor-pointer"
-                  >
-                    <div>
-                      <p className="line-clamp-2 text-xs font-bold text-gray-900">
-                        {product.name}
-                      </p>
-                      {product.in_stock === false ? (
-                        <span className="mt-1 inline-block rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
-                          Esgotado (0)
+                {filteredProducts.map((product) => {
+                  const pricing = resolveProductPricing(product, nightlyOffer);
+                  return (
+                    <button
+                      key={product.id}
+                      type="button"
+                      onClick={() => handleProductClick(product)}
+                      className={`flex min-h-[88px] flex-col justify-between rounded-xl border bg-white p-3 text-left shadow-xs active:scale-[0.98] cursor-pointer ${
+                        pricing.isNightlyOffer
+                          ? "border-emerald-400 ring-1 ring-emerald-200"
+                          : "border-black/10"
+                      }`}
+                    >
+                      <div>
+                        <p className="line-clamp-2 text-xs font-bold text-gray-900">
+                          {product.name}
+                        </p>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {pricing.isNightlyOffer ? (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              <Flame className="h-2.5 w-2.5" />-
+                              {pricing.discountPercent}%
+                            </span>
+                          ) : null}
+                          {product.in_stock === false ? (
+                            <span className="inline-block rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                              Esgotado (0)
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between">
+                        {pricing.isNightlyOffer ? (
+                          <div className="flex flex-col leading-tight">
+                            <span className="text-[10px] text-zinc-400 line-through">
+                              {formatBRL(pricing.originalBasePrice)}
+                            </span>
+                            <span className="text-sm font-bold text-emerald-600">
+                              {formatBRL(pricing.effectiveBasePrice)}
+                            </span>
+                          </div>
+                        ) : (
+                          (() => {
+                            const display = getProductDisplayPrice(product);
+                            return (
+                              <span className="text-sm font-bold text-zinc-900">
+                                {display.isStartingFrom
+                                  ? `A partir de ${formatBRL(display.price)}`
+                                  : formatBRL(display.price)}
+                              </span>
+                            );
+                          })()
+                        )}
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-white">
+                          <Plus className="h-4 w-4" />
                         </span>
-                      ) : null}
-                    </div>
-                    <div className="mt-2 flex items-center justify-between">
-                      {(() => {
-                        const display = getProductDisplayPrice(product);
-                        return (
-                          <span className="text-sm font-bold text-zinc-900">
-                            {display.isStartingFrom
-                              ? `A partir de ${formatBRL(display.price)}`
-                              : formatBRL(display.price)}
-                          </span>
-                        );
-                      })()}
-                      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-white">
-                        <Plus className="h-4 w-4" />
-                      </span>
-                    </div>
-                  </button>
-                ))}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1208,6 +1243,19 @@ export function WaiterApp({
               </h3>
               <p className="text-xs text-gray-500">
                 {(() => {
+                  const pricing = resolveProductPricing(addonProduct, nightlyOffer);
+                  if (pricing.isNightlyOffer) {
+                    return (
+                      <span className="flex items-baseline gap-1.5">
+                        <span className="text-zinc-400 line-through">
+                          {formatBRL(pricing.originalBasePrice)}
+                        </span>
+                        <span className="font-bold text-emerald-600">
+                          {formatBRL(pricing.effectiveBasePrice)}
+                        </span>
+                      </span>
+                    );
+                  }
                   const display = getProductDisplayPrice(addonProduct);
                   return display.isStartingFrom
                     ? `A partir de ${formatBRL(display.price)}`
@@ -1231,7 +1279,10 @@ export function WaiterApp({
               validation={addonValidation}
               onChange={setAddonSelections}
               touchSize="md"
-              productBasePrice={Number(addonProduct.base_price)}
+              productBasePrice={
+                resolveProductPricing(addonProduct, nightlyOffer)
+                  .effectiveBasePrice
+              }
             />
 
             <Input

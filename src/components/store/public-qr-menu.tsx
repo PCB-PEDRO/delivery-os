@@ -4,12 +4,14 @@ import * as React from "react";
 import Image from "next/image";
 import {
   ChevronRight,
+  Flame,
   Instagram,
   MapPin,
   MessageCircle,
   Search,
   X,
 } from "lucide-react";
+import { NightlyOfferBanner } from "@/components/store/nightly-offer-banner";
 import { PromoBanners } from "@/components/store/promo-banners";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -19,6 +21,7 @@ import {
   isSplitPricingGroup,
   normalizeAddonGroupPricingRule,
 } from "@/lib/domain/addons";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import {
   formatInstagramDisplayLabel,
   normalizeInstagramInput,
@@ -221,6 +224,13 @@ export function PublicQrMenu({
           banners={settings.theme_json.promo_banners}
           show={settings.theme_json.show_promo_banners}
         />
+        {!search.trim() ? (
+          <NightlyOfferBanner
+            products={products}
+            nightlyOffer={settings.features_json.nightly_offer}
+            onSelectProduct={setInspectProduct}
+          />
+        ) : null}
       </div>
 
       {/* Search + Sticky Categories */}
@@ -334,6 +344,10 @@ export function PublicQrMenu({
                 }
               >
                 {items.map((product) => {
+                  const pricing = resolveProductPricing(
+                    product,
+                    settings.features_json.nightly_offer
+                  );
                   const availableGroups = product.addon_groups.filter(
                     (g) => g.items.some((it) => it.available)
                   );
@@ -344,7 +358,9 @@ export function PublicQrMenu({
                       onClick={() => setInspectProduct(product)}
                       style={{
                         backgroundColor: "var(--brand-surface)",
-                        borderColor: "var(--brand-border)",
+                        borderColor: pricing.isNightlyOffer
+                          ? "rgba(16, 185, 129, 0.45)"
+                          : "var(--brand-border)",
                         color: "var(--brand-text)",
                       }}
                       className={
@@ -353,7 +369,7 @@ export function PublicQrMenu({
                           : "flex w-full items-start gap-3 rounded-xl border p-3 text-left shadow-xs transition hover:opacity-95 cursor-pointer lg:p-3.5"
                       }
                     >
-                      {product.image_url ? (
+                      {pricing.displayImageUrl ? (
                         <div
                           style={{
                             backgroundColor: "var(--brand-surface-muted)",
@@ -365,31 +381,56 @@ export function PublicQrMenu({
                           }
                         >
                           <Image
-                            src={product.image_url}
+                            src={pricing.displayImageUrl}
                             alt={product.name}
                             fill
                             className="object-cover"
                           />
+                          {pricing.isNightlyOffer ? (
+                            <span className="absolute left-1 top-1 inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
+                              <Flame className="h-2.5 w-2.5" />-
+                              {pricing.discountPercent}%
+                            </span>
+                          ) : null}
                         </div>
                       ) : null}
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-bold">{product.name}</p>
-                          <span
-                            style={{
-                              backgroundColor: "var(--brand-primary-soft)",
-                              color: "var(--brand-text)",
-                            }}
-                            className="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold"
-                          >
-                            {(() => {
-                              const display = getProductDisplayPrice(product);
-                              return display.isStartingFrom
-                                ? `A partir de ${formatBRL(display.price)}`
-                                : formatBRL(display.price);
-                            })()}
-                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold">{product.name}</p>
+                            {pricing.isNightlyOffer ? (
+                              <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-emerald-600 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                                <Flame className="h-2.5 w-2.5" />
+                                {pricing.badgeText}
+                              </span>
+                            ) : null}
+                          </div>
+                          {pricing.isNightlyOffer ? (
+                            <div className="shrink-0 text-right leading-tight">
+                              <span className="block text-[10px] text-zinc-400 line-through">
+                                {formatBRL(pricing.originalBasePrice)}
+                              </span>
+                              <span className="text-xs font-bold text-emerald-600">
+                                {formatBRL(pricing.effectiveBasePrice)}
+                              </span>
+                            </div>
+                          ) : (
+                            <span
+                              style={{
+                                backgroundColor: "var(--brand-primary-soft)",
+                                color: "var(--brand-text)",
+                              }}
+                              className="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold"
+                            >
+                              {(() => {
+                                const display = getProductDisplayPrice(product);
+                                return display.isStartingFrom
+                                  ? `A partir de ${formatBRL(display.price)}`
+                                  : formatBRL(display.price);
+                              })()}
+                            </span>
+                          )}
                         </div>
 
                         {product.description ? (
@@ -492,43 +533,78 @@ export function PublicQrMenu({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              {inspectProduct.image_url ? (
-                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-zinc-100">
-                  <Image
-                    src={inspectProduct.image_url}
-                    alt={inspectProduct.name}
-                    fill
-                    className="object-cover object-center"
-                  />
-                </div>
-              ) : null}
+              {(() => {
+                const inspectPricing = resolveProductPricing(
+                  inspectProduct,
+                  settings.features_json.nightly_offer
+                );
+                return (
+                  <>
+                    {inspectPricing.displayImageUrl ? (
+                      <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-zinc-100">
+                        <Image
+                          src={inspectPricing.displayImageUrl}
+                          alt={inspectProduct.name}
+                          fill
+                          className="object-cover object-center"
+                        />
+                        {inspectPricing.isNightlyOffer ? (
+                          <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white shadow-sm">
+                            <Flame className="h-3.5 w-3.5" />
+                            {inspectPricing.badgeText} • -
+                            {inspectPricing.discountPercent}%
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
 
-              <div>
-                {(() => {
-                  const display = getProductDisplayPrice(inspectProduct);
-                  return (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-                        {display.isStartingFrom ? "A partir de" : "Valor base"}
-                      </span>
-                      <span
-                        style={{
-                          backgroundColor: "var(--brand-primary)",
-                          color: "var(--brand-primary-foreground)",
-                        }}
-                        className="rounded-md px-2.5 py-0.5 text-sm font-bold"
-                      >
-                        {formatBRL(display.price)}
-                      </span>
+                    <div>
+                      {inspectPricing.isNightlyOffer ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                            {inspectPricing.badgeText}
+                          </span>
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-xs text-zinc-400 line-through">
+                              {formatBRL(inspectPricing.originalBasePrice)}
+                            </span>
+                            <span className="rounded-md bg-emerald-600 px-2.5 py-0.5 text-sm font-bold text-white">
+                              {formatBRL(inspectPricing.effectiveBasePrice)}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        (() => {
+                          const display = getProductDisplayPrice(inspectProduct);
+                          return (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                                {display.isStartingFrom
+                                  ? "A partir de"
+                                  : "Valor base"}
+                              </span>
+                              <span
+                                style={{
+                                  backgroundColor: "var(--brand-primary)",
+                                  color: "var(--brand-primary-foreground)",
+                                }}
+                                className="rounded-md px-2.5 py-0.5 text-sm font-bold"
+                              >
+                                {formatBRL(display.price)}
+                              </span>
+                            </div>
+                          );
+                        })()
+                      )}
+                      {inspectProduct.description ? (
+                        <p className="mt-2 text-sm leading-relaxed text-zinc-600">
+                          {inspectProduct.description}
+                        </p>
+                      ) : null}
                     </div>
-                  );
-                })()}
-                {inspectProduct.description ? (
-                  <p className="mt-2 text-sm leading-relaxed text-zinc-600">
-                    {inspectProduct.description}
-                  </p>
-                ) : null}
-              </div>
+                  </>
+                );
+              })()}
 
             {inspectProduct.addon_groups.length > 0 ? (
               <div className="space-y-3 border-t border-zinc-200 pt-3">

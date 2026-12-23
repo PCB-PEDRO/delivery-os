@@ -1,22 +1,26 @@
 "use client";
 
 import Image from "next/image";
-import { Plus } from "lucide-react";
+import { Flame, Plus } from "lucide-react";
 import { getProductDisplayPrice } from "@/lib/domain/addons";
+import { resolveProductPricing } from "@/lib/domain/nightly-offer";
 import { formatBRL } from "@/lib/utils/currency";
-import type { ProductWithAddons } from "@/types/database";
+import type { NightlyOfferConfig, ProductWithAddons } from "@/types/database";
 
 interface ProductCardProps {
   product: ProductWithAddons;
   layoutMode: "list" | "grid";
+  nightlyOffer?: NightlyOfferConfig | null;
   onSelect: (product: ProductWithAddons) => void;
 }
 
 export function ProductCard({
   product,
   layoutMode,
+  nightlyOffer,
   onSelect,
 }: ProductCardProps) {
+  const pricing = resolveProductPricing(product, nightlyOffer);
   const displayPrice = getProductDisplayPrice(product);
   const priceLabel = displayPrice.isStartingFrom
     ? `A partir de ${formatBRL(displayPrice.price)}`
@@ -29,7 +33,9 @@ export function ProductCard({
         onClick={() => onSelect(product)}
         style={{
           backgroundColor: "var(--brand-surface)",
-          borderColor: "var(--brand-border)",
+          borderColor: pricing.isNightlyOffer
+            ? "rgba(16, 185, 129, 0.45)"
+            : "var(--brand-border)",
           color: "var(--brand-text)",
         }}
         className="flex h-full flex-col overflow-hidden rounded-lg border p-2 text-left shadow-xs transition hover:opacity-95 active:scale-[0.99] cursor-pointer lg:p-3"
@@ -38,15 +44,19 @@ export function ProductCard({
           className="relative h-32 w-full overflow-hidden rounded-lg lg:h-40"
           style={{ backgroundColor: "var(--brand-surface-muted)" }}
         >
-          {product.image_url ? (
+          {pricing.displayImageUrl ? (
             <Image
-              src={product.image_url}
+              src={pricing.displayImageUrl}
               alt={product.name}
               fill
               className="object-cover object-center"
             />
           ) : null}
-          {product.is_featured ? (
+          {pricing.isNightlyOffer ? (
+            <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+              <Flame className="h-2.5 w-2.5" />-{pricing.discountPercent}%
+            </span>
+          ) : product.is_featured ? (
             <span
               className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold"
               style={{
@@ -68,18 +78,29 @@ export function ProductCard({
             </p>
           </div>
           <div className="mt-2.5 flex items-center justify-between gap-2">
-            <p className="text-base font-semibold leading-6">
-              {displayPrice.isStartingFrom ? (
-                <span className="flex flex-col leading-tight">
-                  <span className="text-[11px] font-normal opacity-75">
-                    A partir de
-                  </span>
-                  <span>{formatBRL(displayPrice.price)}</span>
+            {pricing.isNightlyOffer ? (
+              <div className="flex flex-col leading-tight">
+                <span className="text-[11px] text-zinc-400 line-through">
+                  {formatBRL(pricing.originalBasePrice)}
                 </span>
-              ) : (
-                priceLabel
-              )}
-            </p>
+                <span className="text-base font-bold text-emerald-600">
+                  {formatBRL(pricing.effectiveBasePrice)}
+                </span>
+              </div>
+            ) : (
+              <p className="text-base font-semibold leading-6">
+                {displayPrice.isStartingFrom ? (
+                  <span className="flex flex-col leading-tight">
+                    <span className="text-[11px] font-normal opacity-75">
+                      A partir de
+                    </span>
+                    <span>{formatBRL(displayPrice.price)}</span>
+                  </span>
+                ) : (
+                  priceLabel
+                )}
+              </p>
+            )}
             <span
               aria-hidden="true"
               style={{
@@ -102,7 +123,9 @@ export function ProductCard({
       onClick={() => onSelect(product)}
       style={{
         backgroundColor: "var(--brand-surface)",
-        borderColor: "var(--brand-border)",
+        borderColor: pricing.isNightlyOffer
+          ? "rgba(16, 185, 129, 0.45)"
+          : "var(--brand-border)",
         color: "var(--brand-text)",
       }}
       className="flex min-h-28 w-full items-stretch justify-between gap-2 rounded-lg border p-2 text-left shadow-xs transition hover:opacity-95 active:scale-[0.995] cursor-pointer lg:gap-4 lg:p-3"
@@ -113,7 +136,12 @@ export function ProductCard({
             <h3 className="line-clamp-2 text-base font-medium leading-6">
               {product.name}
             </h3>
-            {product.is_featured ? (
+            {pricing.isNightlyOffer ? (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                <Flame className="h-2.5 w-2.5" />
+                {pricing.badgeText} • -{pricing.discountPercent}%
+              </span>
+            ) : product.is_featured ? (
               <span
                 className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
                 style={{
@@ -131,7 +159,18 @@ export function ProductCard({
         </div>
 
         <div className="mt-3 flex items-center gap-2">
-          <p className="text-base font-semibold leading-6">{priceLabel}</p>
+          {pricing.isNightlyOffer ? (
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <span className="text-xs text-zinc-400 line-through">
+                {formatBRL(pricing.originalBasePrice)}
+              </span>
+              <span className="text-base font-bold leading-6 text-emerald-600">
+                {formatBRL(pricing.effectiveBasePrice)}
+              </span>
+            </div>
+          ) : (
+            <p className="text-base font-semibold leading-6">{priceLabel}</p>
+          )}
           <span
             aria-hidden="true"
             style={{
@@ -145,17 +184,22 @@ export function ProductCard({
         </div>
       </div>
 
-      {product.image_url ? (
+      {pricing.displayImageUrl ? (
         <div
           className="relative h-28 w-28 shrink-0 self-center overflow-hidden rounded-lg"
           style={{ backgroundColor: "var(--brand-surface-muted)" }}
         >
           <Image
-            src={product.image_url}
+            src={pricing.displayImageUrl}
             alt={product.name}
             fill
             className="object-cover object-center"
           />
+          {pricing.isNightlyOffer ? (
+            <span className="absolute left-1.5 top-1.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+              -{pricing.discountPercent}%
+            </span>
+          ) : null}
         </div>
       ) : null}
     </button>

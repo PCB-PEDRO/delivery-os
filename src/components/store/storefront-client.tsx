@@ -8,6 +8,7 @@ import { CartDrawer } from "@/components/store/cart-drawer";
 import { CategoryNav } from "@/components/store/category-nav";
 import { DesktopCartSidebar } from "@/components/store/desktop-cart-sidebar";
 import { FeaturedSection } from "@/components/store/featured-section";
+import { NightlyOfferBanner } from "@/components/store/nightly-offer-banner";
 import { ProductCard } from "@/components/store/product-card";
 import { ProductModal } from "@/components/store/product-modal";
 import { PromoBanners } from "@/components/store/promo-banners";
@@ -222,6 +223,14 @@ export function StorefrontClient({
             show={settings.theme_json.show_promo_banners}
           />
 
+          {!normalizedQuery ? (
+            <NightlyOfferBanner
+              products={products}
+              nightlyOffer={settings.features_json.nightly_offer}
+              onSelectProduct={handleOpenProduct}
+            />
+          ) : null}
+
           <CategoryNav
             categories={activeCategories}
             activeCategoryId={activeCategoryId}
@@ -234,6 +243,7 @@ export function StorefrontClient({
             <FeaturedSection
               products={products}
               show={settings.theme_json.show_featured}
+              nightlyOffer={settings.features_json.nightly_offer}
               onSelectProduct={handleOpenProduct}
             />
           ) : null}
@@ -279,6 +289,7 @@ export function StorefrontClient({
                         key={product.id}
                         product={product}
                         layoutMode={layoutMode}
+                        nightlyOffer={settings.features_json.nightly_offer}
                         onSelect={handleOpenProduct}
                       />
                     ))}
@@ -372,6 +383,7 @@ export function StorefrontClient({
         product={selectedProduct}
         open={isProductModalOpen}
         onOpenChange={setIsProductModalOpen}
+        nightlyOffer={settings.features_json.nightly_offer}
       />
 
       {activeTrackedOrder ? (
