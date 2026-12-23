@@ -12,6 +12,7 @@ export interface KitchenAutoPrintSettings {
   printAdditions: boolean;
   printEdits: boolean;
   printMarketplaceAutoAccepted: boolean;
+  printRemoteWaiterRequests: boolean;
 }
 
 export const DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS: KitchenAutoPrintSettings = {
@@ -20,6 +21,7 @@ export const DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS: KitchenAutoPrintSettings = {
   printAdditions: true,
   printEdits: true,
   printMarketplaceAutoAccepted: true,
+  printRemoteWaiterRequests: true,
 };
 
 export function parseKitchenAutoPrintSettings(
@@ -49,6 +51,10 @@ export function parseKitchenAutoPrintSettings(
         parsed.printMarketplaceAutoAccepted !== undefined
           ? Boolean(parsed.printMarketplaceAutoAccepted)
           : DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS.printMarketplaceAutoAccepted,
+      printRemoteWaiterRequests:
+        parsed.printRemoteWaiterRequests !== undefined
+          ? Boolean(parsed.printRemoteWaiterRequests)
+          : DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS.printRemoteWaiterRequests,
     };
   } catch {
     return { ...DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS };
@@ -117,7 +123,8 @@ export type KitchenPrintJobKind =
   | "NEW_ORDER"
   | "ADDITION"
   | "EDIT"
-  | "MARKETPLACE";
+  | "MARKETPLACE"
+  | "REMOTE_REPRINT";
 
 export interface KitchenPrintJob {
   eventKey: string;
@@ -126,6 +133,7 @@ export interface KitchenPrintJob {
   displayNumber: number;
   url: string;
   toastMessage: string;
+  remotePrintJobId?: string;
 }
 
 function buildSnapshotFromOrders(

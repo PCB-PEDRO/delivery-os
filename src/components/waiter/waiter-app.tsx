@@ -11,6 +11,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShoppingBag,
@@ -28,6 +29,7 @@ import { playOrderReadyChime } from "@/components/admin/order-sound";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BottomSheetModal } from "@/components/ui/modal-sheet";
 import {
   calculateItemPrice,
   expandSelectedAddonIds,
@@ -62,6 +64,7 @@ import type {
   NightlyOfferConfig,
   OrderPaymentMethod,
   PaymentMethod,
+  PrintJobReceiptType,
   Product,
   ProductWithAddons,
   SelectedAddon,
@@ -144,13 +147,25 @@ export function WaiterApp({
   const [addonQty, setAddonQty] = React.useState(1);
   const [addonNotes, setAddonNotes] = React.useState("");
 
-  // Append items & edit modals state
+  // Append items, edit & remote print modals state
   const [appendTarget, setAppendTarget] = React.useState<OrderWithItems | null>(
     null
   );
   const [editTarget, setEditTarget] = React.useState<OrderWithItems | null>(
     null
   );
+  const [printTarget, setPrintTarget] = React.useState<OrderWithItems | null>(
+    null
+  );
+  const [requestingPrint, setRequestingPrint] = React.useState(false);
+  const [printRequestError, setPrintRequestError] = React.useState<
+    string | null
+  >(null);
+  const [lastPrintType, setLastPrintType] =
+    React.useState<PrintJobReceiptType | null>(null);
+  const [printCooldownUntilByOrder, setPrintCooldownUntilByOrder] =
+    React.useState<Record<string, number>>({});
+  const [cooldownTick, setCooldownTick] = React.useState(() => Date.now());
 
   const readyTrackerRef = React.useRef<WaiterReadyTrackerState | null>(null);
   const soundEnabledRef = React.useRef(soundEnabled);
@@ -583,17 +598,76 @@ export function WaiterApp({
     setActiveReadyAlerts((prev) => prev.filter((a) => a.alertKey !== alertKey));
   };
 
-  // Merge active local orders + all non-cancelled PAY_LATER open tabs (including CONCLUDED)
+  React.useEffect(() => {
+    const activeEntries = Object.values(printCooldownUntilByOrder).some(
+      (until) => until > Date.now()
+    );
+    if (!activeEntries) return;
+    const timer = setInterval(() => {
+      setCooldownTick(Date.now());
+    }, 500);
+    return () => clearInterval(timer);
+  }, [printCooldownUntilByOrder]);
+
+  const requestRemotePrint = async (
+    order: OrderWithItems,
+    receiptType: PrintJobReceiptType
+  ) => {
+    if (requestingPrint) return;
+    setRequestingPrint(true);
+    setPrintRequestError(null);
+    setLastPrintType(receiptType);
+    try {
+      const res = await fetch("/api/admin/print-jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id, receiptType }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setPrintRequestError(
+          body.error ?? "Não foi possível enviar para a impressora do caixa."
+        );
+        return;
+      }
+
+      const until = Date.now() + 3000;
+      setPrintCooldownUntilByOrder((prev) => ({
+        ...prev,
+        [order.id]: until,
+      }));
+      setCooldownTick(Date.now());
+      setPrintTarget(null);
+      setPrintRequestError(null);
+      setSuccessMsg("Enviado para a impressora do caixa");
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch {
+      setPrintRequestError(
+        "Sem conexão ao solicitar impressão. Verifique a internet e tente novamente."
+      );
+    } finally {
+      setRequestingPrint(false);
+    }
+  };
+
+  // Merge active local orders + all non-cancelled PAY_LATER open tabs + recently concluded local orders (30m)
   const waiterOrders = React.useMemo(() => {
     const map = new Map<string, OrderWithItems>();
+    const recentConcludedCutoffMs = Date.now() - 30 * 60 * 1000;
     for (const o of orders) {
-      if (
-        o.delivery_type !== "DELIVERY" &&
-        (o.status === "PREPARING" ||
+      if (o.delivery_type !== "DELIVERY") {
+        if (
+          o.status === "PREPARING" ||
           o.status === "PENDING" ||
-          o.status === "READY")
-      ) {
-        map.set(o.id, o);
+          o.status === "READY"
+        ) {
+          map.set(o.id, o);
+        } else if (o.status === "CONCLUDED") {
+          const refTs = new Date(o.delivered_at ?? o.created_at).getTime();
+          if (!Number.isNaN(refTs) && refTs >= recentConcludedCutoffMs) {
+            map.set(o.id, o);
+          }
+        }
       }
     }
     for (const o of payLaterOrders) {
@@ -1171,10 +1245,12 @@ export function WaiterApp({
                         order.status === "PREPARING" ||
                         order.status === "READY";
                       const canAppend = isOrderOpenForItemAppend(order);
-                      if (!canEditOrder && !canAppend) return null;
+                      const isInPrintCooldown =
+                        (printCooldownUntilByOrder[order.id] ?? 0) >
+                        cooldownTick;
 
                       return (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           {canEditOrder ? (
                             <Button
                               type="button"
@@ -1199,6 +1275,21 @@ export function WaiterApp({
                               Adicionar Itens
                             </Button>
                           ) : null}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isInPrintCooldown || requestingPrint}
+                            onClick={() => {
+                              setPrintRequestError(null);
+                              setLastPrintType(null);
+                              setPrintTarget(order);
+                            }}
+                            data-testid={`waiter-print-order-${order.display_number}`}
+                            className="min-h-[44px] border-black/15 px-3 text-xs font-semibold"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            {isInPrintCooldown ? "Enviado!" : "Imprimir"}
+                          </Button>
                         </div>
                       );
                     })()}
@@ -1361,6 +1452,109 @@ export function WaiterApp({
           await fetchOrders();
         }}
       />
+
+      {/* Remote Print Sheet Modal */}
+      <BottomSheetModal
+        open={Boolean(printTarget)}
+        onOpenChange={(open) => {
+          if (!open && !requestingPrint) {
+            setPrintTarget(null);
+            setPrintRequestError(null);
+          }
+        }}
+        title={
+          printTarget ? `Imprimir Pedido #${printTarget.display_number}` : "Imprimir"
+        }
+        description="Escolha qual via enviar para a impressora térmica do caixa."
+        className="sm:max-w-md"
+      >
+        {printTarget ? (
+          <div className="p-5 space-y-3">
+            <div className="pr-8">
+              <h3 className="text-base font-bold text-gray-900">
+                Imprimir Pedido #{printTarget.display_number}
+              </h3>
+              <p className="text-xs text-gray-500">
+                {printTarget.customer_name} • {formatBRL(printTarget.total)}
+              </p>
+            </div>
+
+            {printRequestError ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700 space-y-2"
+              >
+                <p className="font-medium">{printRequestError}</p>
+                {lastPrintType ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={requestingPrint}
+                    onClick={() => requestRemotePrint(printTarget, lastPrintType)}
+                    className="h-8 border-rose-300 bg-white text-rose-800 hover:bg-rose-100"
+                  >
+                    Tentar novamente
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={requestingPrint}
+                onClick={() => requestRemotePrint(printTarget, "customer")}
+                className="flex min-h-[52px] w-full items-center justify-between rounded-xl border border-black/15 bg-white px-4 text-left text-sm font-semibold text-gray-900 transition hover:bg-gray-50 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Printer className="h-4 w-4 text-emerald-700" />
+                  <span>
+                    <span className="block">Via do Cliente / Conta</span>
+                    <span className="block text-[11px] font-normal text-gray-500">
+                      Conferência com preços e total
+                    </span>
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={requestingPrint}
+                onClick={() => requestRemotePrint(printTarget, "kitchen")}
+                className="flex min-h-[52px] w-full items-center justify-between rounded-xl border border-black/15 bg-white px-4 text-left text-sm font-semibold text-gray-900 transition hover:bg-gray-50 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Printer className="h-4 w-4 text-amber-700" />
+                  <span>
+                    <span className="block">Via da Cozinha</span>
+                    <span className="block text-[11px] font-normal text-gray-500">
+                      Comanda de produção sem valores
+                    </span>
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={requestingPrint}
+                onClick={() => requestRemotePrint(printTarget, "both")}
+                className="flex min-h-[52px] w-full items-center justify-between rounded-xl bg-zinc-900 px-4 text-left text-sm font-semibold text-white transition hover:bg-zinc-800 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Printer className="h-4 w-4 text-amber-400" />
+                  <span>
+                    <span className="block">Ambas (Cozinha + Cliente)</span>
+                    <span className="block text-[11px] font-normal text-zinc-300">
+                      Imprime as duas vias em sequência
+                    </span>
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </BottomSheetModal>
 
       {!isCashOpen ? (
         <span className="sr-only">

@@ -187,6 +187,20 @@ export interface AddressData {
   neighborhood_name: string;
 }
 
+export type PrintJobReceiptType = "kitchen" | "customer" | "both";
+export type PrintJobStatus = "PENDING" | "PRINTED" | "FAILED";
+
+export interface PrintJob {
+  id: string;
+  order_id: string;
+  receipt_type: PrintJobReceiptType;
+  status: PrintJobStatus;
+  requested_by: string | null;
+  created_at: string;
+  printed_at: string | null;
+  order_display_number?: number | null;
+}
+
 export interface Order {
   id: string;
   display_number: number;

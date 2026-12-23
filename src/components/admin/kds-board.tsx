@@ -77,10 +77,19 @@ import {
   buildReceiptUrl,
   getAutoPrintReceiptTypesForTransition,
 } from "@/lib/domain/receipt";
+import {
+  buildRemotePrintQueueJobs,
+  isRemotePrintJobFresh,
+} from "@/lib/domain/remote-print-jobs";
 import { createClient } from "@/lib/supabase/client";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/config";
 import { formatBRL } from "@/lib/utils/currency";
-import type { CourierLocation, OrderStatus, Profile } from "@/types/database";
+import type {
+  CourierLocation,
+  OrderStatus,
+  PrintJob,
+  Profile,
+} from "@/types/database";
 
 type KdsTab = "operation" | "dispatched" | "pay_later" | "concluded";
 
@@ -622,6 +631,7 @@ export function KdsBoard({
   const togglingAutoAcceptRef = React.useRef(false);
   const autoAcceptingOrderIdsRef = React.useRef<Set<string>>(new Set());
   const autoPrintSettingsRef = React.useRef(autoPrintSettings);
+  const claimingRemoteJobIdsRef = React.useRef<Set<string>>(new Set());
   const ordersRef = React.useRef<OrderWithItems[]>(orders);
   const isCashOpenRef = React.useRef(Boolean(openCashRegister));
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
@@ -669,6 +679,13 @@ export function KdsBoard({
       async (job) => {
         const res = await printUrlViaHiddenIframe(job.url);
         if (!res.ok) {
+          if (job.remotePrintJobId) {
+            void fetch(`/api/admin/print-jobs/${job.remotePrintJobId}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ status: "FAILED" }),
+            }).catch(() => {});
+          }
           setPrintError({
             message: res.error,
             retryJob: job,
@@ -759,6 +776,62 @@ export function KdsBoard({
   const fetchOrdersRef = React.useRef<
     (options?: { silent?: boolean }) => Promise<void>
   >(async () => {});
+
+  const fetchAndConsumeRemotePrintJobs = React.useCallback(async () => {
+    const settings = autoPrintSettingsRef.current;
+    if (!settings.enabled || !settings.printRemoteWaiterRequests) {
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/admin/print-jobs/pending?_t=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as { printJobs?: PrintJob[] };
+      const pendingJobs = body.printJobs ?? [];
+      const nowMs = Date.now();
+
+      for (const remoteJob of pendingJobs) {
+        if (!isRemotePrintJobFresh(remoteJob, nowMs)) continue;
+        if (claimingRemoteJobIdsRef.current.has(remoteJob.id)) continue;
+
+        const queueJobs = buildRemotePrintQueueJobs(
+          remoteJob,
+          printedEventsRef.current,
+          nowMs
+        );
+        if (queueJobs.length === 0) continue;
+
+        claimingRemoteJobIdsRef.current.add(remoteJob.id);
+        try {
+          const claimRes = await fetch(`/api/admin/print-jobs/${remoteJob.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "PRINTED" }),
+          });
+          if (claimRes.status === 409) {
+            // Already claimed by another KDS workstation
+            continue;
+          }
+          if (!claimRes.ok) {
+            continue;
+          }
+
+          enqueuePrintJobs(queueJobs);
+        } finally {
+          claimingRemoteJobIdsRef.current.delete(remoteJob.id);
+        }
+      }
+    } catch {
+      // Transient polling error ignored; next tick retries within 5 min window
+    }
+  }, [enqueuePrintJobs]);
+
+  const fetchRemotePrintJobsRef = React.useRef(fetchAndConsumeRemotePrintJobs);
+  React.useEffect(() => {
+    fetchRemotePrintJobsRef.current = fetchAndConsumeRemotePrintJobs;
+  }, [fetchAndConsumeRemotePrintJobs]);
 
   const autoAcceptPendingOrder = React.useCallback(
     async (order: OrderWithItems) => {
@@ -970,6 +1043,8 @@ export function KdsBoard({
         for (const pendingOrder of eligibleForAutoAccept) {
           void autoAcceptPendingOrder(pendingOrder);
         }
+
+        void fetchRemotePrintJobsRef.current();
       } catch {
         setError("Erro de conexão ao buscar pedidos.");
       } finally {
@@ -1075,6 +1150,15 @@ export function KdsBoard({
             "postgres_changes",
             { event: "*", schema: "public", table: "courier_locations" },
             scheduleSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "INSERT", schema: "public", table: "print_jobs" },
+            () => {
+              if (!disposed) {
+                void fetchRemotePrintJobsRef.current();
+              }
+            }
           )
           .subscribe((status) => {
             if (!disposed) {
@@ -1389,6 +1473,10 @@ export function KdsBoard({
                       [
                         "printMarketplaceAutoAccepted",
                         "Pedidos aceitos / auto-aceitos (Site, iFood, 99Food)",
+                      ],
+                      [
+                        "printRemoteWaiterRequests",
+                        "Reimpressões solicitadas pelo Garçom (celular)",
                       ],
                     ] as const
                   ).map(([key, label]) => (
