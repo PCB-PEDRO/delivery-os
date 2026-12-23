@@ -716,13 +716,18 @@ describe("Part 3 & 4: 80mm Receipt triggers, SequentialPrintQueue, 24h dedup, an
       {},
       now + 1000
     );
-    expect(step2.jobs).toHaveLength(1);
+    expect(step2.jobs).toHaveLength(2);
     expect(step2.jobs[0].kind).toBe("NEW_ORDER");
+    expect(step2.jobs[0].eventKey).toBe("order:ord-11:kitchen");
     expect(step2.jobs[0].url).toContain("type=kitchen");
+    expect(step2.jobs[1].kind).toBe("NEW_ORDER");
+    expect(step2.jobs[1].eventKey).toBe("order:ord-11:customer");
+    expect(step2.jobs[1].url).toContain("type=delivery");
 
     // 3. Re-poll with printedEvents recorded -> deduplicated (0 jobs)
     const printed: Record<string, number> = {
       [step2.jobs[0].eventKey]: now + 1000,
+      [step2.jobs[1].eventKey]: now + 1000,
     };
     const step3 = detectKitchenAutoPrintJobs(
       init.nextSnapshot, // even if snapshot reset (e.g., F5 after recording)

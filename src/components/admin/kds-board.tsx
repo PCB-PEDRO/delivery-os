@@ -53,7 +53,7 @@ import {
   buildAcceptedOrderPrintJobs,
   buildAdditionPrintEventKey,
   buildOrderItemFingerprint,
-  buildOrderPrintEventKey,
+  DEFAULT_INTER_PRINT_DELAY_MS,
   DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS,
   detectKitchenAutoPrintJobs,
   KITCHEN_AUTO_PRINT_SETTINGS_KEY,
@@ -692,6 +692,7 @@ export function KdsBoard({
         onJobStart: (job) => {
           showPrintToast(job.toastMessage);
         },
+        interJobDelayMs: DEFAULT_INTER_PRINT_DELAY_MS,
       }
     );
   }
@@ -925,12 +926,14 @@ export function KdsBoard({
       if (persisted) {
         if (
           !autoPrintSettingsRef.current.enabled ||
-          !autoPrintSettingsRef.current.printMarketplaceAutoAccepted
+          !autoPrintSettingsRef.current.printMarketplaceAutoAccepted ||
+          !autoPrintSettingsRef.current.printNewWaiterOrders
         ) {
           updateAutoPrintSettings((p) => ({
             ...p,
             enabled: true,
             printMarketplaceAutoAccepted: true,
+            printNewWaiterOrders: true,
           }));
         }
         const existingPendingCount = ordersRef.current.filter(
@@ -2172,18 +2175,15 @@ export function KdsBoard({
         isCashRegisterOpen={!cashRegisterLoaded || Boolean(openCashRegister)}
         onOrderCreated={() => fetchOrders({ silent: true })}
         onPrintKitchenOrder={(orderId, displayNumber) => {
-          enqueuePrintJobs([
-            {
-              eventKey: buildOrderPrintEventKey(orderId, "kitchen"),
-              kind: "NEW_ORDER",
-              orderId,
-              displayNumber: displayNumber ?? 0,
-              url: buildReceiptUrl(orderId, "kitchen", false),
-              toastMessage: displayNumber
-                ? `Imprimindo cozinha — Pedido #${displayNumber}`
-                : "Imprimindo cozinha...",
-            },
-          ]);
+          const jobs = buildAcceptedOrderPrintJobs(
+            { id: orderId, display_number: displayNumber ?? 0 },
+            ["kitchen", "delivery"],
+            printedEventsRef.current,
+            "NEW_ORDER"
+          );
+          if (jobs.length > 0) {
+            enqueuePrintJobs(jobs);
+          }
         }}
       />
 

@@ -163,7 +163,7 @@ describe("Dual 80mm receipt printing on accept & zero print on dispatch", () => 
     ]);
   });
 
-  it("prints only kitchen slip for local waiter/tab orders, and kitchen + customer for marketplace auto-accepted orders", () => {
+  it("prints kitchen + customer slips for new waiter/tab orders AND marketplace auto-accepted orders", () => {
     const now = new Date("2026-12-22T20:05:00.000Z").getTime();
     const settings = {
       ...DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS,
@@ -210,10 +210,143 @@ describe("Dual 80mm receipt printing on accept & zero print on dispatch", () => 
     const keys = detected.jobs.map((j) => j.eventKey);
     expect(keys).toEqual([
       "order:ord-waiter:kitchen",
+      "order:ord-waiter:customer",
       "order:ord-ifood:kitchen",
       "order:ord-ifood:customer",
       "order:ord-99:kitchen",
       "order:ord-99:customer",
+    ]);
+  });
+
+  it("regression: waiter COUNTER + PAY_LATER order enqueues kitchen then customer with distinct keys, inter-job delay, and deduplicates subsequent events", async () => {
+    const now = new Date("2026-12-22T22:50:00.000Z").getTime();
+    const settings = {
+      ...DEFAULT_KITCHEN_AUTO_PRINT_SETTINGS,
+      enabled: true,
+      printNewWaiterOrders: true,
+    };
+
+    const existing = makeOrder({ id: "ord-existing", status: "PREPARING" });
+    const initialLoad = detectKitchenAutoPrintJobs(null, [existing], settings, {}, now);
+    expect(initialLoad.jobs).toHaveLength(0);
+
+    // Exact shape produced by /garcom -> POST /api/admin/orders/pos
+    const waiterOrder = makeOrder({
+      id: "ord-garcom-99",
+      display_number: 305,
+      origin: "COUNTER",
+      delivery_type: "COUNTER",
+      status: "PREPARING",
+      payment_method: "PAY_LATER",
+      payment_status: "PAY_LATER",
+      created_by: "waiter-1",
+    });
+
+    // 1. Realtime INSERT triggers fetchOrders -> detectKitchenAutoPrintJobs
+    const firstPass = detectKitchenAutoPrintJobs(
+      initialLoad.nextSnapshot,
+      [waiterOrder, existing],
+      settings,
+      {},
+      now + 1000
+    );
+    expect(firstPass.jobs).toHaveLength(2);
+    expect(firstPass.jobs[0].eventKey).toBe("order:ord-garcom-99:kitchen");
+    expect(firstPass.jobs[0].url).toBe(
+      "/admin/pedidos/ord-garcom-99/cupom?type=kitchen"
+    );
+    expect(firstPass.jobs[1].eventKey).toBe("order:ord-garcom-99:customer");
+    expect(firstPass.jobs[1].url).toBe(
+      "/admin/pedidos/ord-garcom-99/cupom?type=delivery"
+    );
+
+    // 2. SequentialPrintQueue executes kitchen -> wait(interJobDelayMs) -> customer
+    const timestamps: Record<string, number> = {};
+    const trace: string[] = [];
+    const queue = new SequentialPrintQueue<KitchenPrintJob>(
+      async (job) => {
+        timestamps[`start:${job.eventKey}`] = Date.now();
+        trace.push(`start:${job.eventKey}`);
+        await new Promise((r) => setTimeout(r, 10));
+        timestamps[`end:${job.eventKey}`] = Date.now();
+        trace.push(`end:${job.eventKey}`);
+      },
+      { interJobDelayMs: 40 }
+    );
+
+    expect(queue.enqueue(firstPass.jobs)).toBe(2);
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(trace).toEqual([
+      "start:order:ord-garcom-99:kitchen",
+      "end:order:ord-garcom-99:kitchen",
+      "start:order:ord-garcom-99:customer",
+      "end:order:ord-garcom-99:customer",
+    ]);
+    const gapMs =
+      timestamps["start:order:ord-garcom-99:customer"] -
+      timestamps["end:order:ord-garcom-99:kitchen"];
+    expect(gapMs).toBeGreaterThanOrEqual(30);
+
+    // 3. Subsequent polling / duplicate event does NOT reprint either slip (even if snapshot resets)
+    const persistedPrinted: Record<string, number> = {
+      "order:ord-garcom-99:kitchen": now + 1000,
+      "order:ord-garcom-99:customer": now + 1000,
+    };
+    const secondPoll = detectKitchenAutoPrintJobs(
+      firstPass.nextSnapshot,
+      [waiterOrder, existing],
+      settings,
+      persistedPrinted,
+      now + 11000
+    );
+    expect(secondPoll.jobs).toHaveLength(0);
+
+    const afterReload = detectKitchenAutoPrintJobs(
+      initialLoad.nextSnapshot,
+      [waiterOrder, existing],
+      settings,
+      persistedPrinted,
+      now + 15000
+    );
+    expect(afterReload.jobs).toHaveLength(0);
+
+    // 4. Paid waiter orders across COUNTER, PICKUP, DELIVERY also print both slips
+    const paidCounter = makeOrder({
+      id: "ord-g-paid-counter",
+      origin: "COUNTER",
+      delivery_type: "COUNTER",
+      status: "PREPARING",
+      payment_status: "PAID",
+    });
+    const paidPickup = makeOrder({
+      id: "ord-g-paid-pickup",
+      origin: "COUNTER",
+      delivery_type: "PICKUP",
+      status: "PREPARING",
+      payment_status: "PAID",
+    });
+    const paidDelivery = makeOrder({
+      id: "ord-g-paid-delivery",
+      origin: "COUNTER",
+      delivery_type: "DELIVERY",
+      status: "PREPARING",
+      payment_status: "PAID",
+    });
+    const paidDetection = detectKitchenAutoPrintJobs(
+      initialLoad.nextSnapshot,
+      [paidCounter, paidPickup, paidDelivery, existing],
+      settings,
+      {},
+      now + 20000
+    );
+    expect(paidDetection.jobs.map((j) => j.eventKey)).toEqual([
+      "order:ord-g-paid-counter:kitchen",
+      "order:ord-g-paid-counter:customer",
+      "order:ord-g-paid-pickup:kitchen",
+      "order:ord-g-paid-pickup:customer",
+      "order:ord-g-paid-delivery:kitchen",
+      "order:ord-g-paid-delivery:customer",
     ]);
   });
 });

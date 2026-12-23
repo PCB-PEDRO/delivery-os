@@ -5,6 +5,7 @@ import type { OrderItem, OrderStatus } from "@/types/database";
 export const KITCHEN_AUTO_PRINT_SETTINGS_KEY = "kds_auto_print_kitchen";
 export const KITCHEN_PRINTED_EVENTS_KEY = "kds_printed_kitchen_events_v1";
 export const PRINTED_EVENT_TTL_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_INTER_PRINT_DELAY_MS = 500;
 
 export interface KitchenAutoPrintSettings {
   enabled: boolean;
@@ -248,26 +249,8 @@ export function detectKitchenAutoPrintJobs(
       (!prevOrder || prevOrder.status === "PENDING");
 
     if (transitionedIntoPreparing) {
-      const isLocalCounterOrTab =
-        isCounterOrWaiter &&
-        (order.payment_status === "PAY_LATER" ||
-          order.delivery_type === "COUNTER" ||
-          order.delivery_type === "TABLE" ||
-          order.delivery_type === "DINE_IN");
-
-      if (isLocalCounterOrTab) {
-        if (settings.printNewWaiterOrders) {
-          jobs.push(
-            ...buildAcceptedOrderPrintJobs(
-              order,
-              ["kitchen"],
-              prunedPrintedEvents,
-              "NEW_ORDER"
-            )
-          );
-        }
-      } else if (isCounterOrWaiter) {
-        // Paid COUNTER order for DELIVERY or PICKUP
+      if (isCounterOrWaiter) {
+        // New waiter / POS / table orders always print Kitchen + Customer slips in sequence
         if (settings.printNewWaiterOrders) {
           jobs.push(
             ...buildAcceptedOrderPrintJobs(
@@ -384,17 +367,20 @@ export class SequentialPrintQueue<T extends { eventKey: string }> {
   private readonly executor: (job: T) => Promise<void>;
   private readonly onJobStart?: (job: T) => void;
   private readonly onJobError?: (job: T, error: unknown) => void;
+  private readonly interJobDelayMs: number;
 
   constructor(
     executor: (job: T) => Promise<void>,
     hooks?: {
       onJobStart?: (job: T) => void;
       onJobError?: (job: T, error: unknown) => void;
+      interJobDelayMs?: number;
     }
   ) {
     this.executor = executor;
     this.onJobStart = hooks?.onJobStart;
     this.onJobError = hooks?.onJobError;
+    this.interJobDelayMs = Math.max(0, hooks?.interJobDelayMs ?? 0);
   }
 
   enqueue(jobs: T | T[]): number {
@@ -432,6 +418,11 @@ export class SequentialPrintQueue<T extends { eventKey: string }> {
           this.onJobError?.(next, err);
         } finally {
           this.inFlightKey = null;
+        }
+        if (this.interJobDelayMs > 0 && this.queue.length > 0) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, this.interJobDelayMs)
+          );
         }
       }
     } finally {
