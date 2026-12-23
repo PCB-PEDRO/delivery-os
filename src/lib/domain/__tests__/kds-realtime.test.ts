@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import {
   detectNewOrders,
   detectWaiterReadyAlerts,
@@ -11,11 +13,28 @@ import {
 } from "@/lib/domain/kds-realtime";
 import {
   buildReceiptUrl,
+  formatReceiptPaymentMethod,
   getAutoPrintReceiptTypeForTransition,
   getAutoPrintReceiptTypesForTransition,
   parseReceiptItemIds,
   parseReceiptType,
 } from "@/lib/domain/receipt";
+import { DEFAULT_STORE_SETTINGS } from "@/lib/domain/store-settings";
+import type { Order } from "@/types/database";
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...props
+  }: {
+    href: string;
+    children: React.ReactNode;
+    [key: string]: unknown;
+  }) => React.createElement("a", { href, ...props }, children),
+}));
+
+import { ThermalReceipt } from "@/components/admin/thermal-receipt";
 
 describe("kds-realtime helpers", () => {
   it("maps Supabase channel statuses to KDS connection state and badge labels", () => {
@@ -276,5 +295,74 @@ describe("2-stage thermal receipt helpers", () => {
         inFlightOrderIds: new Set(["o-ifood"]),
       }).map((o) => o.id)
     ).toEqual(["o-site", "o-99"]);
+  });
+
+  it("renders clean payment method label without (PAGO)/(Pago) suffix on thermal receipt while preserving cash change", () => {
+    expect(formatReceiptPaymentMethod("PIX")).toBe("PIX");
+    expect(formatReceiptPaymentMethod("CARD_ON_DELIVERY")).toBe("Cartão");
+    expect(formatReceiptPaymentMethod("CASH")).toBe("Dinheiro");
+    expect(formatReceiptPaymentMethod("PAY_LATER")).toBe(
+      "Comanda Aberta (Pagar ao final)"
+    );
+
+    const baseOrder: Order = {
+      id: "ord-receipt-1",
+      display_number: 501,
+      origin: "OWN_MENU",
+      external_id: null,
+      status: "PREPARING",
+      customer_name: "Maria Silva",
+      customer_phone: "82999990000",
+      delivery_type: "DELIVERY",
+      address_json: {
+        street: "Rua Teste",
+        number: "100",
+        neighborhood_name: "Centro",
+      },
+      neighborhood_id: null,
+      coupon_code: null,
+      discount_amount: 0,
+      subtotal: 40,
+      delivery_fee: 6,
+      total: 46,
+      payment_method: "PIX",
+      payment_status: "PAID",
+      change_for: null,
+      courier_id: null,
+      courier_fee: 5,
+      created_at: "2026-12-22T20:00:00.000Z",
+      delivered_at: null,
+    };
+
+    const pixHtml = renderToStaticMarkup(
+      React.createElement(ThermalReceipt, {
+        order: baseOrder,
+        items: [],
+        settings: DEFAULT_STORE_SETTINGS,
+        autoPrint: false,
+        receiptType: "delivery",
+      })
+    );
+    expect(pixHtml).toContain("PIX");
+    expect(pixHtml).not.toMatch(/\(pago\)/i);
+
+    const cashHtml = renderToStaticMarkup(
+      React.createElement(ThermalReceipt, {
+        order: {
+          ...baseOrder,
+          payment_method: "CASH",
+          payment_status: "PAID",
+          change_for: 100,
+        },
+        items: [],
+        settings: DEFAULT_STORE_SETTINGS,
+        autoPrint: false,
+        receiptType: "delivery",
+      })
+    );
+    expect(cashHtml).toContain("Dinheiro");
+    expect(cashHtml).toContain("Troco para:");
+    expect(cashHtml).toContain("100,00");
+    expect(cashHtml).not.toMatch(/\(pago\)/i);
   });
 });

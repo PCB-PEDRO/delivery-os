@@ -54,6 +54,13 @@ export function getAutoPrintReceiptTypeForTransition(
   return getAutoPrintReceiptTypesForTransition(nextStatus, deliveryType)[0] ?? null;
 }
 
+export function formatReceiptPaymentMethod(method: string): string {
+  if (method === "PIX") return "PIX";
+  if (method === "CARD_ON_DELIVERY") return "Cartão";
+  if (method === "PAY_LATER") return "Comanda Aberta (Pagar ao final)";
+  return "Dinheiro";
+}
+
 export function buildReceiptUrl(
   orderId: string,
   type: ReceiptType,

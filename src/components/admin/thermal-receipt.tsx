@@ -11,6 +11,7 @@ import {
 import { formatMaceioDateTime, formatMaceioTime } from "@/lib/domain/order-status";
 import {
   buildReceiptUrl,
+  formatReceiptPaymentMethod,
   type ReceiptMode,
   type ReceiptType,
 } from "@/lib/domain/receipt";
@@ -26,13 +27,6 @@ interface ThermalReceiptProps {
   receiptType?: ReceiptType;
   receiptMode?: ReceiptMode;
   isAddition?: boolean;
-}
-
-function formatPayment(method: string): string {
-  if (method === "PIX") return "PIX";
-  if (method === "CARD_ON_DELIVERY") return "Cartão";
-  if (method === "PAY_LATER") return "Comanda Aberta (Pagar ao final)";
-  return "Dinheiro";
 }
 
 function formatOriginLabel(origin: Order["origin"]): string {
@@ -353,8 +347,8 @@ export function ThermalReceipt({
               </div>
             ) : (
               <p>
-                <strong>Pagamento:</strong> {formatPayment(order.payment_method)}
-                {order.payment_status === "PAID" ? " (PAGO)" : ""}
+                <strong>Pagamento:</strong>{" "}
+                {formatReceiptPaymentMethod(order.payment_method)}
               </p>
             )}
             {order.payment_method === "CASH" && !isPayLater ? (
